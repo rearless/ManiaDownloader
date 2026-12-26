@@ -12,12 +12,14 @@ namespace Mania;
 
 class App : Application
 {
+    internal static bool EndingSession { get; private set; }
     internal static bool SayoCheck { get; private set; }
     internal static bool PackCheck { get; private set; }
     [STAThread]
     public static void Main(string[] args)
     {
         var app = new App();
+        app.SessionEnding += (_, _) => EndingSession = true;
         SayoCheck = args.Length == 2 && args[0] is "--ui-test-sayo" or "--ui-test-official" or "--ui-test-auto";
         PackCheck = args.Length == 2 && args[0] == "--ui-test-packs";
         bool playerCheck = args.Length == 2 && args[0] == "--ui-test-player";

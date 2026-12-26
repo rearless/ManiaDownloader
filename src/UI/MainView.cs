@@ -79,6 +79,7 @@ public partial class MainView : Window
         {
             if (bulkStop != null)
             {
+                if (e.SystemKey == Key.F4) return;
                 if (e.Key == Key.Escape) bulkStop.Cancel();
                 e.Handled = true;
                 return;
@@ -114,7 +115,17 @@ public partial class MainView : Window
                 catch (IOException) { }
         };
         timer.Start();
-        Closing += (_, _) => { StopPlayer(); bulkStop?.Cancel(); vm.CancelSearch(); vm.StopTransfers(); vm.SaveJobs(); };
+        if (preview == null) Closing += AskBeforeClosing;
+        Closed += (_, _) =>
+        {
+            timer.Stop();
+            toastTimer.Stop();
+            StopPlayer();
+            bulkStop?.Cancel();
+            vm.CancelSearch();
+            vm.StopTransfers();
+            vm.SaveJobs();
+        };
         Loaded += async (_, _) =>
         {
             Navigate(0);
@@ -127,6 +138,34 @@ public partial class MainView : Window
             if (preview != null)
                 await Preview();
         };
+    }
+    void AskBeforeClosing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        if (App.EndingSession || e.Cancel) return;
+        e.Cancel = true;
+        var dialog = Modal(this, "关闭 Mania Downloader", 450);
+        dialog.WindowStyle = WindowStyle.None;
+        dialog.ResizeMode = ResizeMode.NoResize;
+        dialog.MinHeight = 0;
+        dialog.SizeToContent = SizeToContent.Height;
+        if (WindowState == WindowState.Minimized)
+            dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+
+        bool minimize = false;
+        var cancel = Flat("取消", dialog.Close);
+        var exit = Btn("退出软件", () => dialog.DialogResult = true, Soft, Light, "", 36);
+        var hide = Hot("最小化", () => { minimize = true; dialog.Close(); }, "\uE921");
+        hide.IsDefault = true;
+        var body = Col(
+            T("要最小化还是退出软件？", 19, Light, true),
+            Para("最小化到任务栏后，下载会继续。\n退出会保存队列，下次打开时可手动继续下载。").Space(0, 10),
+            Dock(cancel, Row(exit, hide.Space(10))).Space(0, 22));
+        cancel.HorizontalAlignment = HorizontalAlignment.Left;
+        dialog.Content = new Border { Child = body, Padding = new Thickness(24, 22, 24, 21),
+            Background = B(Ui.Panel), BorderBrush = B(Line), BorderThickness = new Thickness(1) };
+
+        if (dialog.ShowDialog() == true) e.Cancel = false;
+        else if (minimize) WindowState = WindowState.Minimized;
     }
     void Say(string s)
     {
@@ -211,7 +250,7 @@ public partial class MainView : Window
         scanLabel.TextWrapping = TextWrapping.Wrap;
         scanLabel.MaxHeight = 49;
         bool game = File.Exists(vm.Config.Game);
-        var bottom = Col(Row(T("●", 10, game ? Green : Gold), T(game ? "osu! lazer 已检测" : "未检测到 lazer", 12, Light, true).Space(7)), scanLabel.Space(0, 7), Rule().Space(0, 16, 0, 12), T("Mania Downloader    1.6", 11, Muted)).Space(21, 0, 14, 20);
+        var bottom = Col(Row(T("●", 10, game ? Green : Gold), T(game ? "osu! lazer 已检测" : "未检测到 lazer", 12, Light, true).Space(7)), scanLabel.Space(0, 7), Rule().Space(0, 16, 0, 12), T("Mania Downloader    1.7", 11, Muted)).Space(21, 0, 14, 20);
         nav.Content = Frame(Scroll(links), null, bottom);
     }
     void Navigate(int n, bool refreshSource = true)

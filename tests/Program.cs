@@ -14,6 +14,13 @@ void Check(bool test, string label)
     Console.WriteLine($"PASS {++count}  {label}");
 }
 
+if (args.Contains("--close"))
+{
+    Console.WriteLine("Close UI | " + root);
+    await CloseTests.Run(store, Check).WaitAsync(TimeSpan.FromSeconds(25));
+    Console.WriteLine($"Close UI | completed {count}");
+    return;
+}
 if (args.Contains("--sayo") || args.Contains("--official"))
 {
     bool official = args.Contains("--official");
