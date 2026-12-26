@@ -1,0 +1,46 @@
+PASS 1  Windows protected settings
+PASS 2  stream / rolling NPS / rice
+PASS 3  same column jack
+PASS 4  rotating chords
+PASS 5  overlapping holds
+PASS 6  fast repeat
+PASS 7  4K columns
+PASS 8  ignore malformed input
+PASS 9  7K primary + range + exclusion
+PASS 10  secondary separation
+PASS 11  AND / OR
+PASS 12  unknown fields stay unknown
+PASS 13  date inclusive / keyword / status / percentage
+PASS 14  strict LN presets
+PASS 15  tracker response contract (fixture)
+PASS 16  authorized package indexing independent of ownership
+PASS 17  no file source
+PASS 18  match by set
+PASS 19  cancel preserves resumable prefix
+PASS 20  resume and checksum / original preserved
+PASS 21  never overwrite
+PASS 22  owned set excludes sibling difficulties
+PASS 23  changed prefix recovered
+PASS 24  CRC failure
+PASS 25  game storage write guard
+PASS 26  shift select
+PASS 27  ctrl toggle
+PASS 28  random distinct sets
+PASS 29  coalesce difficulties
+PASS 30  queue persistence
+PASS 31  lazer arguments with injectable launch (no game writes)
+PASS 32  no early clean
+PASS 33  only confirmed staging copy removed in simulated game directory
+PASS 34  skip existing in actual queue
+PASS 35  installed separate from saved
+PASS 36  already installed skips manual import
+PASS 37  automatic queue through staged dispatch
+PASS 38  immediate dedup and preservation
+PASS 39  outstanding imports persist
+PASS 40  coverage bounded
+PASS 41  2 timed retries
+PASS 42  real local mania ownership
+PASS 43  cache read only
+PASS 44  live search 7k + stars + bpm
+PASS 45  live second batch distinct
+PASS 46  live title search

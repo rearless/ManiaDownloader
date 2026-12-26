@@ -1,0 +1,8 @@
+.work/
+**/obj/
+**/bin/
+dist/
+*.user
+*.part
+*.sqlite*
+*.zip

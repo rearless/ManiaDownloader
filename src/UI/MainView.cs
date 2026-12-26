@@ -1,0 +1,408 @@
+using System.Windows.Controls.Primitives;
+using System.Windows.Media.Animation;
+namespace Mania;
+
+public partial class MainView : Window
+{
+    readonly Session vm;
+    readonly CoverCache covers;
+    readonly string? preview;
+    readonly ContentControl content = new(), nav = new(), heading = new(), filters = new(), results = new(), bar = new(), resultTop = new();
+    readonly TextBlock scanLabel = T("", 11, Muted), queueLabel = T("", 12, Pink, true), flash = T("", 13, Light, true);
+    readonly DispatcherTimer toastTimer = new() { Interval = TimeSpan.FromSeconds(5) };
+    readonly Grid shell = new();
+    readonly ScrollViewer scroll = Scroll(new Border());
+    readonly TextBox keyword = Edit(), quantity = Edit("10", 54);
+    readonly List<(Border row, TextBlock mark, Chart c)> visible = [];
+    readonly string[] sources = ["公开目录", "Mania Tracker", "授权文件库", "本地谱库"];
+    const int Size = 24;
+    int tab, selectedPreset = -1, autoPick;
+    bool cards, wasSearching;
+    string order = "综合排序", src;
+    Filter draft = new();
+    string[] titles = ["谱面搜索", "下载队列", "本地谱库", "我的收藏", "历史记录", "筛选预设", "软件设置"];
+    string Current => tab == 2 ? "本地谱库" : tab == 3 ? "我的收藏" : src;
+    bool Browser => tab is 0 or 2 or 3;
+    bool Local => Current is "授权文件库" or "本地谱库" or "我的收藏";
+
+    public MainView(Session model, string? previewPath)
+    {
+        vm = model;
+        preview = previewPath;
+        covers = new(vm.Store);
+        src = vm.Config.Source;
+        Title = "Mania Downloader";
+        StyleWindow(this);
+        Width = Math.Min(1376, SystemParameters.WorkArea.Width * .94);
+        Height = Math.Min(900, SystemParameters.WorkArea.Height * .94);
+        MinWidth = 780;
+        MinHeight = 510;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        if (preview != null)
+        {
+            ShowActivated = false;
+            ShowInTaskbar = false;
+            Width = 1340;
+            Height = 872;
+        }
+        var sidebar = Box(nav, Side, 0, 0);
+        sidebar.Width = 186;
+        shell.Background = B(Bg);
+        shell.Children.Add(Dock(content, null, sidebar));
+        var toast = Box(flash, Line, 14);
+        toast.HorizontalAlignment = HorizontalAlignment.Center;
+        toast.VerticalAlignment = VerticalAlignment.Bottom;
+        toast.Margin = M(0, 0, 0, 80);
+        toast.Visibility = Visibility.Collapsed;
+        toast.MaxWidth = 740;
+        flash.TextWrapping = TextWrapping.Wrap;
+        toastTimer.Tick += (_, _) => { toast.Visibility = Visibility.Collapsed; toastTimer.Stop(); };
+        shell.Children.Add(toast);
+        Content = shell;
+        vm.Alert += s => { flash.Text = s; toast.Visibility = Visibility.Visible; toastTimer.Stop(); toastTimer.Start(); };
+        vm.Changed += Refresh;
+        vm.ScanProgress += () => { scanLabel.Text = vm.ScanStatus; scanLabel.ToolTip = vm.ScanStatus; };
+        SizeChanged += (_, _) =>
+        {
+            double scale = Math.Min(1, Math.Min((ActualWidth - 16) / 1110, (ActualHeight - 36) / 640));
+            shell.LayoutTransform = new ScaleTransform(Math.Max(.5, scale), Math.Max(.5, scale));
+            if (cards && Browser && IsLoaded)
+                Dispatcher.BeginInvoke(() => Render());
+        };
+        keyword.KeyDown += (_, e) => { if (e.Key == Key.Return) Run(); };
+        PreviewKeyDown += (_, e) =>
+        {
+            if (!Browser)
+                return;
+            if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.F)
+            {
+                keyword.Focus();
+                keyword.SelectAll();
+                e.Handled = true;
+            }
+            if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.A && Keyboard.FocusedElement is not TextBox)
+            {
+                SelectAll();
+                e.Handled = true;
+            }
+        };
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
+        int ticks = 0;
+        timer.Tick += (_, _) =>
+        {
+            if (tab == 1)
+                UpdateProgress();
+            if (++ticks % 9 == 0 && vm.Sent.Count > 0)
+                try
+                {
+                    vm.Confirm();
+                }
+                catch (IOException) { }
+        };
+        timer.Start();
+        Closing += (_, _) => { vm.CancelSearch(); vm.SaveJobs(); };
+        Loaded += async (_, _) =>
+        {
+            Navigate(0);
+            if (vm.Config.AutoScan)
+                _ = vm.Scan();
+            await vm.Search(draft with
+            {
+            }, src);
+            if (preview != null)
+                await Preview();
+        };
+    }
+    void Say(string s)
+    {
+        flash.Text = s;
+        ((Border)flash.Parent).Visibility = Visibility.Visible;
+        toastTimer.Stop();
+        toastTimer.Start();
+    }
+    void Refresh()
+    {
+        scanLabel.Text = vm.ScanStatus;
+        scanLabel.ToolTip = vm.ScanStatus;
+        var pending = vm.Jobs.Count(j => !j.Finished);
+        queueLabel.Text = pending > 0 ? pending.ToString() : "";
+        bool updating = wasSearching && vm.Searching;
+        wasSearching = vm.Searching;
+        if (updating && vm.Notice != lastNotice && vm.RemotePage > 0 && Browser)
+        {
+            if (tab == 0)
+                ShowBatchStatus();
+            lastNotice = vm.Notice;
+            return;
+        }
+        lastNotice = vm.Notice;
+        if (Browser)
+        {
+            Header();
+            FilterPanel();
+            Recalculate();
+        }
+        if (tab is 1 or 4)
+            Tasks();
+    }
+    string lastNotice = "";
+    void Navigation()
+    {
+        nav.Content = null;
+        var logo = Row();
+        foreach (var h in new[] { 19, 31, 24, 36, 22 })
+        {
+            var b = Box(null, Pink, 0, 2);
+            b.Height = h;
+            b.Width = 4;
+            b.RenderTransform = new SkewTransform(-9, 0);
+            logo.Children.Add(b.Space(0, 0, 3));
+        }
+        var brand = Row(logo, Col(T("Mania", 20, Light, true), T("DOWNLOADER", 10, Pink, true)).Space(9)).Space(23, 24, 0, 34);
+        var links = Col(brand, T("工作区", 11, Muted, true).Space(25, 0, 0, 10));
+        string[] icons = ["\uE721", "\uE896", "\uE8F1", "\uEB51", "\uE81C", "\uE9E9", "\uE713"];
+        for (int i = 0; i < titles.Length; i++)
+        {
+            if (i == 4)
+            {
+                links.Children.Add(Rule().Space(20, 14, 20, 16));
+                links.Children.Add(T("管理", 11, Muted, true).Space(25, 0, 0, 10));
+            }
+            int n = i;
+            bool on = i == tab;
+            var btn = Btn(titles[i], () => Navigate(n), on ? "#462B40" : "Transparent", on ? Pink : Muted, icons[i], 43);
+            btn.HorizontalContentAlignment = HorizontalAlignment.Left;
+            var layout = (StackPanel)btn.Content;
+            layout.Children[1].SetValue(MarginProperty, M(14));
+            layout.Children[1].SetValue(FontSizeProperty, 14d);
+            if (i == 1)
+            {
+                if (queueLabel.Parent is StackPanel p)
+                    p.Children.Remove(queueLabel);
+                layout.Children.Add(queueLabel.Space(13));
+            }
+            links.Children.Add(btn.Space(12, 1, 12, 1));
+        }
+        if (scanLabel.Parent is StackPanel old)
+            old.Children.Remove(scanLabel);
+        scanLabel.Text = vm.ScanStatus;
+        scanLabel.TextWrapping = TextWrapping.Wrap;
+        scanLabel.MaxHeight = 49;
+        bool game = File.Exists(vm.Config.Game);
+        var bottom = Col(Row(T("●", 10, game ? Green : Gold), T(game ? "osu! lazer 已检测" : "未检测到 lazer", 12, Light, true).Space(7)), scanLabel.Space(0, 7), Rule().Space(0, 16, 0, 12), T("Mania Downloader    1.0", 11, Muted)).Space(21, 0, 14, 20);
+        nav.Content = Frame(Scroll(links), null, bottom);
+    }
+    void Navigate(int n, bool refreshSource = true)
+    {
+        if (n != tab)
+        {
+            vm.Clear();
+            vm.Page = 0;
+            if (n != 0)
+                autoPick = 0;
+        }
+        foreach (var item in new FrameworkElement[] { heading, filters, scroll, resultTop, bar })
+            Detach(item);
+        tab = n;
+        Navigation();
+        Header();
+        content.Content = null;
+        if (Browser)
+        {
+            if (refreshSource && n == 0 && !vm.Searching && src != vm.ActiveSource && vm.ActiveSource != "")
+                _ = vm.Search(draft with
+                {
+                }, src);
+            FilterPanel();
+            content.Content = Frame(Frame(scroll, resultTop), Col(heading, filters), bar).Space(24, 19, 24, 14);
+            Recalculate();
+        }
+        else
+        {
+            if (n is 1 or 4)
+                Tasks();
+            if (n == 5)
+                Presets();
+            if (n == 6)
+                SettingsPage();
+        }
+    }
+    void Header()
+    {
+        string subtitle = tab switch
+        {
+            1 => "按谱面组合并 · 从授权库获取",
+            2 => vm.ScanStatus,
+            3 => "保存在这台电脑",
+            4 => "获取与导入记录",
+            5 => "保存并复用练习条件",
+            6 => "文件库、游戏和数据来源",
+            _ => Current switch
+            {
+                "公开目录" => "osu.direct  /  社区标签",
+                "Mania Tracker" => "官方公开 API",
+                "授权文件库" => "仅显示已授权的本地谱包",
+                _ => vm.ScanStatus
+            }
+        };
+        var buttons = Row();
+        if (tab == 0)
+        {
+            buttons.Children.Add(T("数据源", 12, Muted).Space(0, 0, 9));
+            buttons.Children.Add(Choice(src, sources, s =>
+            {
+                if (vm.Searching)
+                {
+                    Say("请先停止正在进行的搜索");
+                    return;
+                }
+                src = s;
+                vm.Config.Source = s;
+                vm.Store.Save("settings", vm.Config);
+                Run();
+            }));
+        }
+        if (Browser)
+        {
+            if (Local || tab == 2)
+                buttons.Children.Add(Btn(vm.Scanning ? "扫描中" : "重新扫描", () => _ = vm.Scan(), Soft, Light, "\uE72C").Space(8));
+            if (tab == 0)
+                buttons.Children.Add(Flat(selectedPreset < 0 ? "保存预设" : "更新预设", () => SavePreset(selectedPreset), "\uE74E").Space(8));
+        }
+        if (tab == 5)
+            buttons.Children.Add(Hot("新建预设", () => SavePreset(-1), "\uE710"));
+        heading.Content = Dock(Dock(T(subtitle, 12, Muted).Space(15, 6), null, T(titles[tab], 23, Light, true)), buttons).Space(0, 0, 0, 16);
+    }
+    void Run()
+    {
+        if (vm.Searching)
+        {
+            vm.CancelSearch();
+            return;
+        }
+        draft.Query = keyword.Text.Trim();
+        if (!ReadQuick())
+            return;
+        if (tab is 2 or 3)
+        {
+            vm.ActiveSource = Current;
+            vm.Applied = draft with
+            {
+            };
+            vm.Clear();
+            vm.Page = 0;
+            FilterPanel();
+            Recalculate();
+            return;
+        }
+        _ = vm.Search(draft with
+        {
+        }, src);
+    }
+    TextBox loStar = null!, hiStar = null!, loBpm = null!, hiBpm = null!;
+    bool ReadQuick()
+    {
+        if (loStar == null)
+            return true;
+        try
+        {
+            draft.Stars = ReadPair(loStar, hiStar, "星数");
+            draft.Bpm = ReadPair(loBpm, hiBpm, "BPM");
+            return true;
+        }
+        catch (Exception e) { Say(e.Message); return false; }
+    }
+    static RangePair ReadPair(TextBox a, TextBox b, string name, double limit = 100000)
+    {
+        double? Get(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                return null;
+            if (double.TryParse(raw.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var n) && double.IsFinite(n) && n >= 0 && n <= limit)
+                return n;
+            throw new InvalidDataException(name + " 的数值无效");
+        }
+        var l = Get(a.Text);
+        var h = Get(b.Text);
+        if (l > h)
+            throw new InvalidDataException(name + " 下限不能超过上限");
+        return new(l, h);
+    }
+    static string F(double? n) => n?.ToString("R", CultureInfo.InvariantCulture) ?? "";
+    static void Detach(FrameworkElement e)
+    {
+        if (e.Parent is System.Windows.Controls.Panel p)
+            p.Children.Remove(e);
+        else if (e.Parent is Decorator d)
+            d.Child = null;
+        else if (e.Parent is ContentControl c)
+            c.Content = null;
+    }
+    void FilterPanel()
+    {
+        Detach(keyword);
+        filters.Content = null;
+        keyword.Background = B(Input);
+        keyword.BorderThickness = new Thickness(0);
+        keyword.FontSize = 14;
+        keyword.MinHeight = 38;
+        var query = new Grid();
+        query.Children.Add(keyword);
+        var hint = T("搜索歌名、曲师、谱师、难度或 ID", 14, Muted).Space(9);
+        hint.IsHitTestVisible = false;
+        query.Children.Add(hint);
+        hint.SetBinding(VisibilityProperty, new System.Windows.Data.Binding("Text") { Source = keyword, Converter = new EmptyVisibility() });
+        var search = Box(Dock(query, null, I("\uE721", 16).Space(13)), Input, 0, 6);
+        var top = Dock(search, Row(Hot(vm.Searching ? "停止" : "搜索", Run).Space(9), Btn("高级筛选" + (AdvancedActive() ? "  •" : ""), Advanced, Soft, Light, "\uE71C", 36).Space(8), Flat("重置", () => { draft = new(); keyword.Text = ""; loStar = null!; Run(); })));
+        if (loStar == null)
+        {
+            loStar = Edit(F(draft.Stars.Min), 60).Tip("最低星数");
+            hiStar = Edit(F(draft.Stars.Max), 60).Tip("最高星数");
+            loBpm = Edit(F(draft.Bpm.Min), 60).Tip("最低 BPM");
+            hiBpm = Edit(F(draft.Bpm.Max), 60).Tip("最高 BPM");
+            foreach (var f in new[] { loStar, hiStar, loBpm, hiBpm })
+                f.KeyDown += (_, e) => { if (e.Key == Key.Enter) Run(); };
+        }
+        foreach (var f in new[] { loStar, hiStar, loBpm, hiBpm })
+            Detach(f);
+        var basic = Row(T("键数", 12, Muted, true).Space(0, 0, 12));
+        foreach (int k in new[] { 4, 7 })
+            basic.Children.Add(Toggle(k + "K", draft.Keys == k, () => { draft.Keys = k; FilterPanel(); }).Space(0, 0, 5));
+        basic.Children.Add(Choice(draft.Keys is 4 or 7 ? "其他" : draft.Keys == 0 ? "全部" : draft.Keys + "K", new[] { "全部" }.Concat(Enumerable.Range(1, 18).Select(k => k + "K")), s => { draft.Keys = s == "全部" ? 0 : int.Parse(s[..^1]); FilterPanel(); }));
+        basic.Children.Add(Row(T("星数", 12, Muted, true).Space(22, 0, 11), loStar, T("–", 13, Muted).Space(6, 0, 6), hiStar, T("BPM", 12, Muted, true).Space(22, 0, 11), loBpm, T("–", 13, Muted).Space(6, 0, 6), hiBpm));
+        basic.Children.Add(Toggle("排除已有", draft.SkipOwned, () => { draft.SkipOwned = !draft.SkipOwned; FilterPanel(); }, draft.SkipOwned ? "\uE73E" : "\uE739").Space(17));
+        basic.Children.Add(Toggle("仅可获取", draft.ReadyOnly, () => { draft.ReadyOnly = !draft.ReadyOnly; FilterPanel(); }, draft.ReadyOnly ? "\uE73E" : "\uE739").Space(6));
+        var tags = Row(T("键型", 12, Muted, true).Space(0, 0, 12));
+        foreach (string tag in new[] { "Stream", "Chordstream", "Jack", "Technical", "Stamina", "LN", "SV" })
+        {
+            bool on = draft.Include.Contains(tag), off = draft.Exclude.Contains(tag);
+            var b = Btn((off ? "− " : "") + tag, () => { Flip(draft, tag, false); FilterPanel(); }, off ? "#583341" : on ? "#39" + Tone(tag)[1..] : Soft, off ? Pink : on ? Tone(tag) : Light, "", 28);
+            b.MouseRightButtonUp += (_, _) => { Flip(draft, tag, true); FilterPanel(); };
+            tags.Children.Add(b.Tip("左键包含，右键排除").Space(0, 0, 5));
+        }
+        tags.Children.Add(Flat("更多", Advanced, "\uE710"));
+        filters.Content = Box(Col(top, basic.Space(0, 13), Dock(tags, T("右键排除", 11, Muted)).Space(0, 11)), Ui.Panel, 15, 10);
+    }
+    bool AdvancedActive() => draft.Dan.Active || draft.Od.Active || draft.Ln.Active || draft.Seconds.Active || draft.Strength.Active || draft.Role != "不限" || draft.RequireAll || draft.From != "" || draft.Until != "" || draft.Status.Length > 0 || draft.Include.Concat(draft.Exclude).Any(x => !"Stream Chordstream Jack Technical Stamina LN SV".Split().Contains(x));
+    static void Flip(Filter f, string tag, bool exclude)
+    {
+        var list = exclude ? f.Exclude : f.Include;
+        bool exists = list.Contains(tag);
+        f.Include = f.Include.Where(t => t != tag).ToArray();
+        f.Exclude = f.Exclude.Where(t => t != tag).ToArray();
+        if (!exists)
+        {
+            if (exclude)
+                f.Exclude = [.. f.Exclude, tag];
+            else
+                f.Include = [.. f.Include, tag];
+        }
+    }
+}
+class EmptyVisibility : System.Windows.Data.IValueConverter
+{
+    public object Convert(object value, Type type, object parameter, CultureInfo culture) => value is "" ? Visibility.Visible : Visibility.Collapsed;
+    public object ConvertBack(object value, Type type, object parameter, CultureInfo culture) => throw new NotSupportedException();
+}
+
+

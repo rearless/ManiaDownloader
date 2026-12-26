@@ -1,0 +1,42 @@
+# 数据来源、授权和限制
+
+## 公开搜索
+
+默认使用 [osu.direct 文档](https://osu.direct/api/docs) 描述的 [公开搜索接口定义](https://osu.direct/api/docs/json)。仅请求 GET /api/v2/search。每次请求最多读取 100 个谱面组，按 offset 翻页。先传 mania、键数、关键词、状态和可用的数值条件，再逐难度复核，过滤不同模式或同组不匹配的难度。服务端有索引、分页和全文检索限制，整批搜索以服务实际返回的数据为准。
+
+| 显示项 | 取值方式 |
+|---|---|
+| 谱面 ID、谱面组 ID、标题、曲师、谱师、难度 | 难度 id、组 id、title、artist、creator、version。creator 是组上传谱师，客串难度作者未必相同 |
+| 键数、星数、BPM、时长、OD | mania 难度的 cs、difficulty_rating、bpm、total_length、accuracy |
+| LN 占比 | mania 的 count_sliders 除以 count_circles、count_sliders、count_spinners 之和。分母为 0 或缺值时留空。有本地分析时优先使用实际长条数 |
+| 游玩、收藏、Rating | 难度 playcount、组 favourite_count、组 rating。公开端点可能返回 0 占位，Rating 非正时按未知处理 |
+| 发布时间、上架时间 | submitted_date 与 ranked_date 分开。日期截到日，不把上架时间冒充首次发布时间 |
+| 键型和段位 | 公开目录没有统一的完整分类。能按 Beatmap ID 关联时加入本地分析或社区标签，无段位则留空 |
+
+封面根据 Beatmapset ID 从 assets.ppy.sh 的 beatmaps/{id}/covers/cover.jpg 请求，缓存在本机。冷启动、无图或网络故障时保留音符图标，不生成虚构封面。可在设置关闭联网封面。
+
+## Mania Tracker
+
+参考 [7K 搜索页面](https://mania-tracker.com/maps?country=US&sKeys=7k) 和 [公开 API 文档](https://mania-tracker.com/developers)。程序仅访问 api.mania-tracker.com 的 GET /api/public/v1/beatmaps/search，使用用户自己的 Bearer 密钥。按 48 组一页读取，服务端上限 5,000 组。切换到此来源前请先在网站用 osu! 登录并创建密钥。密钥只进入发往该主机的请求头，禁用自动重定向。程序不读取浏览器登录凭据。
+
+- beatmapId、beatmapsetId、keyCount、stars、bpm、length、od、lnShare、status、playCount、dan.value、dan.label 等按接口映射。lnShare 转为百分数。段位范围使用数值阶梯，在单一 4K、6K 或 7K 时同时发送服务端段位条件，按返回的主段位再次检查。未单独提供 LN 副段位筛选。
+- primaryPattern 优先。缺省时用文档所述按强度排列的 patterns 第一项作为主键型。合并 patterns、skillsets 和 vibro 供多选。原标签保留在详情中。tech 显示为 Technical，lnrelease 显示为 Release。原始分类未指定的词不强行合并，例如 quadstream 不自动等同 Chordstream。
+- 仅在接口实际给出 patternStrengths 时显示其百分数，表示各模式的强度。没有主次顺序的社区标签不会凭空产生主键型。Tracker 无标签且本地有相应难度时，改用明确标注的本地估算。
+- 只把接口明确支持的主键型传到服务端，复杂组合在客户端逐难度计算。允许逐批加载，避免请求每一张谱面的详情。Tracker 未提供的评分、日期、收藏等会显示未知，能关联本机公开元数据缓存的日期除外。
+- 本次开发未获得用户个人 API 密钥，已根据文档做响应结构测试。尚未用有效密钥在线验收。若服务调整字段或条件，错误信息会在界面显示。
+
+## 本机和文件获取
+
+- [lazer 文件存储说明](https://github.com/ppy/osu/wiki/User-file-storage) 介绍了内容寻址的文件结构。程序在指定仓库的 files 下只读识别 osu file format 文件头，按谱面内容中的 ID、谱面组和 SHA-256 建索引。不会打开或写入 client.realm。文件仓库可能残留旧版本和待清理文件，识别结果与游戏内实际列表可能有差异。
+- 若存在兼容版本的 online.db，用 SQLite 的只读、immutable 模式读 beatmap_tags、tags、osu_beatmaps、osu_beatmapsets 的公开标签和日期。它不能证明用户拥有某张谱面。缺少或不兼容时跳过补充。仅在本机查询，按 Beatmap ID 关联。缓存更新后可重扫。
+- ICatalog 只提供元数据，Transfer 只在设置指定的授权文件库中匹配 .osz。支持本机、同步盘、Windows 映射盘和共享目录。未设置用户授权来源时保留待获取项。未实现第三方网络谱包下载、账号托管或绕过登录。复制时按组去重，优先依据正数 Beatmapset ID。无组 ID 时按包路径合并，无谱面 ID 时按内容哈希去重。不同版本仍须通过所选难度 ID 校验。
+- 使用 [lazer 桌面入口的文件导入机制](https://github.com/ppy/osu/blob/master/osu.Desktop/Program.cs) 向指定的 osu!.exe 传递独立临时副本路径，最多每批 30 个。只在识别到对应谱面哈希后按设置删除应用自己创建的临时文件。程序不替换原包，不向游戏仓库写文件。文件识别无法确认游戏内审核、音频完整性或可玩性。
+- 程序拒绝跨目录压缩项、单谱超过 16 MiB、解压合计超过 3 GiB 或多于 20,000 项的包。队列源包上限 2 GiB。压缩包按流校验，不解压到游戏目录。对服务请求有超时和最大响应限制。公开目录请求间隔至少 780 毫秒，Tracker 至少 1,150 毫秒，封面间隔至少 350 毫秒、并发最多 3。限流和临时繁忙响应按 Retry-After 退避，长时间等待会提示用户。
+ 
+## 程序结构
+
+- src/Core/Online.cs 包含统一搜索接口、两个适配器和限速客户端。
+- src/Core/Library.cs 负责扫描、只读关联与 ZIP 检查。Analysis.cs 负责特征与估算规则。
+- src/Core/Transfers.cs 负责复制与游戏分发。Session.cs 集中维护选择、查询和队列状态。
+- src/Core/Model.cs 定义模型、筛选和 SQLite 持久化。WPF 界面位于 src/App.cs 与 src/UI，采用 C# 构建控件和事件驱动的视图状态，未引入第三方 MVVM 框架。
+- 软件本身不附带歌曲、谱面和个人数据库。依赖 .NET 10 WPF、Microsoft.Data.Sqlite、SQLitePCLRaw 和 SQLite。SQLitePCLRaw © 2014–2024 SourceGear, LLC，遵循 [Apache 2.0](licenses/Apache-2.0.txt)。其他通知及许可见 licenses 目录。
