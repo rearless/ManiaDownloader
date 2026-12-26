@@ -117,6 +117,57 @@ public partial class MainView
             using var stream = File.Create(Path.Combine(preview!, name + ".png"));
             png.Save(stream);
         }
+        if (src == "本地谱库" && vm.Config.Secret != "")
+        {
+            Navigate(7);
+            async Task WaitPlayer()
+            {
+                while (playerRequest!=null) await Task.Delay(30);
+                if (player==null || playerError!="" || trendError!="" || bestError!="" || recentError!="")
+                    throw new Exception($"个人数据查询失败 {playerError} {trendError} {bestError} {recentError}");
+                if (bestPlays==null || recentPlays==null || historyPoints==null ||
+                    bestPlays.Concat(recentPlays).Any(p=>p.Keys!=playerKeys))
+                    throw new Exception("成绩键数与当前分组不符");
+            }
+            await WaitPlayer();
+            var log = new List<string> { $"Player UI | key modes {player!.Modes.Count} | default {playerKeys}K | skills and history ok | scores ok" };
+            await Save("player");
+            showMsd = true;
+            playerRecent = true;
+            playerAxis = historyPoints!.SelectMany(p=>p.Ratings.Keys).FirstOrDefault(s=>s!="Overall") ?? HistoryOverall;
+            DrawCharts();
+            DrawScores();
+            await Save("msd");
+            playerScroll.ScrollToEnd();
+            await Save("recent");
+            playerScroll.ScrollToHome();
+            if (player.Modes.Count > 1)
+            {
+                var other = player.Modes.Keys.First(k=>k!=playerKeys);
+                await LoadPlayer(playerOverride,other);
+                await WaitPlayer();
+                if (playerKeys!=other) throw new Exception("切换键数失败");
+                Width=930; Height=615;
+                await Save("compact-player");
+                log.Add("Player UI | switch key count and compact layout ok");
+            }
+            var original = player!.Id;
+            await LoadPlayer(original.ToString());
+            await WaitPlayer();
+            if (player!.Id!=original || vm.Store.Read("player-account","") != original.ToString())
+                throw new Exception("切换数字 ID 失败");
+            var secret = vm.Config.Secret;
+            vm.Config.Secret = "";
+            await LoadPlayer("");
+            if (player != null || !playerError.Contains("密钥")) throw new Exception("缺少密钥时仍显示之前的账号");
+            vm.Config.Secret = secret;
+            log.Add("Player UI | account by ID, saved override and missing key ok");
+            Navigate(0);
+            if (playerRequest!=null) throw new Exception("离开页面未取消请求");
+            File.WriteAllLines(Path.Combine(preview!,"done.txt"),log);
+            Close();
+            return;
+        }
         if (src == "Mania Tracker")
         {
             await WaitFilter();

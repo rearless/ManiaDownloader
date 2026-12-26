@@ -16,7 +16,8 @@ class App : Application
     public static void Main(string[] args)
     {
         var app = new App();
-        bool trackerCheck = args.Length == 2 && args[0] == "--ui-test-tracker";
+        bool playerCheck = args.Length == 2 && args[0] == "--ui-test-player";
+        bool trackerCheck = playerCheck || args.Length == 2 && args[0] == "--ui-test-tracker";
         string? preview = args.Length == 2 && (trackerCheck || args[0] == "--ui-test") ? Path.GetFullPath(args[1]) : null;
         var dir = preview ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManiaDownloader");
         using var mutex = new Mutex(true, "Local\\ManiaDownloader-" + (preview == null ? "main" : "test"), out var ok);
@@ -34,8 +35,9 @@ class App : Application
             {
                 var profile = new Store(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManiaDownloader"), readOnly: true);
                 var settings = profile.LoadSettings();
-                session.Config = new Settings { Secret = settings.Secret, Source = "Mania Tracker", Covers = settings.Covers,
-                    AutoScan = false, DataFolder = Path.Combine(dir, "empty-game"), Destination = Path.Combine(dir,"empty-output") };
+                session.Config = new Settings { Secret = settings.Secret, Source = playerCheck ? "本地谱库" : "Mania Tracker",
+                    Covers = !playerCheck && settings.Covers, AutoScan = false, Game = playerCheck ? settings.Game : "",
+                    DataFolder = playerCheck ? settings.DataFolder : Path.Combine(dir, "empty-game"), Destination = Path.Combine(dir,"empty-output") };
             }
             var window = new MainView(session, preview);
             app.DispatcherUnhandledException += (s, e) =>

@@ -17,13 +17,26 @@
 
 ## Mania Tracker
 
-参考 [7K 搜索页面](https://mania-tracker.com/maps?country=US&sKeys=7k) 和 [公开 API 文档](https://mania-tracker.com/developers)。程序仅访问 api.mania-tracker.com 的 GET /api/public/v1/beatmaps/search，使用用户自己的 Bearer 密钥。每批最多读取 48 组，界面每页最多显示 24 组。每次查询最多可浏览 5,000 组。切换到此来源前请先在网站用 osu! 登录并创建密钥。密钥只进入发往该主机的请求头，禁用自动重定向。程序不读取浏览器登录凭据。
+参考 [7K 搜索页面](https://mania-tracker.com/maps?country=US&sKeys=7k) 和 [公开 API 文档](https://mania-tracker.com/developers)。谱面搜索访问 api.mania-tracker.com 的 GET /api/public/v1/beatmaps/search，使用用户自己的 Bearer 密钥。每批最多读取 48 组，界面每页最多显示 24 组。每次查询最多可浏览 5,000 组。切换到此来源前请先在网站用 osu! 登录并创建密钥。密钥只进入发往该主机的请求头，禁用自动重定向。程序不读取浏览器登录凭据。
 
 - beatmapId、beatmapsetId、keyCount、stars、bpm、length、od、lnShare、status、playCount、dan.value、dan.label 等按接口映射。lnShare 转为百分数。段位范围使用数值阶梯，在单一 4K、6K 或 7K 时同时发送服务端段位条件，按返回的主段位再次检查。未单独提供 LN 副段位筛选。
 - primaryPattern 优先。缺省时用文档所述按强度排列的 patterns 第一项作为主键型。合并 patterns、skillsets 和 vibro 供多选。原标签保留在详情中。tech 显示为 Technical，lnrelease 显示为 Release。原始分类未指定的词不强行合并，例如 quadstream 不自动等同 Chordstream。
 - 仅在接口实际给出 patternStrengths 时显示其百分数，表示各模式的强度。没有主次顺序的社区标签不会凭空产生主键型。Tracker 无标签且本地有相应难度时，改用明确标注的本地估算。
 - 只把接口明确支持的主键型传到服务端，复杂组合在客户端逐难度计算。允许逐批加载，避免请求每一张谱面的详情。Tracker 未提供的评分、日期、收藏等会显示未知，能关联本机公开元数据缓存的日期除外。
 - 1.1 读取 total 和 totalCapped 计算可访问的总页数。全选时按顺序补齐缺失的批次。翻页时复用一分钟内已读取的批次，跨页勾选保留在当前搜索中。联网测试覆盖首页、相邻页、跳页和末页，见[测试记录](TESTS.md)。
+
+## 个人实力
+
+1.3 使用 [Mania Tracker 公开 API 的玩家接口](https://mania-tracker.com/developers)。请求路径均位于同一主机的 /api/public/v1/players/{user}/ 下，使用既有密钥和限速器。先用数字 ID 或 @用户名查基本信息，随后用返回的稳定 ID 按键数请求其他内容。
+
+| GET 接口 | 页面内容与限制 |
+|---|---|
+| skills | keymodes 下的 overall 为当前综合实力，analyzedPlays 为已分析成绩，msd 和 patterns 分别用于分项和键型雷达图。dan.rc 和 dan.ln 独立展示。clearWindow 给出样本进度。computedAt 转为本地时间 |
+| skill-history | 指定 keys 和 days=90。按 recordedAt 排序，显示 points 中的 overall 和 ratings。曲线按实际时间间隔绘制，区间变化为末次记录减去首次记录。历史末值与当前评分可能不同，分别保留 |
+| skill-plays | 指定键数，按默认综合能力顺序取前 30 条。显示 ssr、准确率、模组、倍率、PP、playedAt 和歌曲信息。存在 excluded 时在悬浮说明中展示 |
+| recent | 取 Tracker 最新的 100 条已存记录，在本机按 keyCount 筛选。显示 rank 和 setAt 等字段。没有该键数记录时不补造数据 |
+
+只在用户进入“我的数据”后查询。API 不触发网站重新计算。未评级、隐私限制或账号不可用时显示对应提示。雷达图不把缺失项补成零，少于三个已知维度时直接列出数值。程序不会把游玩记录、账号 ID 或个人截图写进分发包。
 
 ## 本机和文件获取
 
@@ -35,6 +48,7 @@
  
 ## 程序结构
 
+- src/Core/Player.cs 负责账号识别与个人数据接口。src/UI/PlayerPage.cs 和 PlayerGraphs.cs 负责个人实力、成绩和交互图表。
 - src/Core/Online.cs 包含统一搜索接口、两个适配器和限速客户端。TrackerPages.cs 处理服务器分页、缓存和缺失批次，src/UI/Pagination.cs 实现跳页操作。
 - src/Core/Library.cs 负责扫描、只读关联与 ZIP 检查。Analysis.cs 负责特征与估算规则。
 - src/Core/Transfers.cs 负责复制、谱包校验与游戏分发。Session.cs 集中维护选择、查询和队列状态。BulkImport.cs 负责读取全部结果、按谱面组匹配、持久化待获取项与分批发送。

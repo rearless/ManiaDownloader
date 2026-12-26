@@ -13,6 +13,7 @@ void Check(bool test, string label)
         throw new Exception("FAILED " + label);
     Console.WriteLine($"PASS {++count}  {label}");
 }
+
 if (args.Contains("--tracker"))
 {
     var profile = new Store(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManiaDownloader"), readOnly: true);
@@ -36,6 +37,7 @@ if (args.Contains("--tracker"))
 }
 await Suite.Run(store, Check);
 await PaginationTests.Run(store, Check);
+await PlayerTests.Run(store, Check);
 if (args.Contains("--live"))
 {
     var settings = new Settings();

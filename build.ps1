@@ -1,4 +1,4 @@
-param([switch]$Live,[switch]$SkipTests,[switch]$UiTest,[switch]$TrackerTest)
+param([switch]$Live,[switch]$SkipTests,[switch]$UiTest,[switch]$TrackerTest,[switch]$PlayerTest)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $env:DOTNET_CLI_TELEMETRY_OPTOUT='1'
@@ -13,17 +13,23 @@ if (!$SkipTests) {
     if ($Live) { Invoke-CheckedDotnet run -c Release --project tests --no-restore -- --live }
     else { Invoke-CheckedDotnet run -c Release --project tests --no-restore }
 }
-Invoke-CheckedDotnet publish src/ManiaDownloader.csproj -c Release --no-restore -o dist/1.2 '-p:DebugType=None' '-p:DebugSymbols=false'
+Invoke-CheckedDotnet publish src/ManiaDownloader.csproj -c Release --no-restore -o dist/1.3 '-p:DebugType=None' '-p:DebugSymbols=false'
 if ($UiTest) {
     $tmp = '.work/ui-' + [guid]::NewGuid().ToString('N')
-    $p = Start-Process -FilePath (Resolve-Path 'dist/1.2/ManiaDownloader.exe') -ArgumentList "--ui-test $tmp" -WindowStyle Hidden -PassThru -Wait
+    $p = Start-Process -FilePath (Resolve-Path 'dist/1.3/ManiaDownloader.exe') -ArgumentList "--ui-test $tmp" -WindowStyle Hidden -PassThru -Wait
     if ($p.ExitCode -ne 0 -or !(Test-Path "$tmp/done.txt")) { throw "UI test failed. See $tmp" }
     Get-Content "$tmp/done.txt"
 }
 if ($TrackerTest) {
     $tmp = '.work/tracker-' + [guid]::NewGuid().ToString('N')
-    $p = Start-Process -FilePath (Resolve-Path 'dist/1.2/ManiaDownloader.exe') -ArgumentList "--ui-test-tracker $tmp" -WindowStyle Hidden -PassThru -Wait
+    $p = Start-Process -FilePath (Resolve-Path 'dist/1.3/ManiaDownloader.exe') -ArgumentList "--ui-test-tracker $tmp" -WindowStyle Hidden -PassThru -Wait
     if ($p.ExitCode -ne 0 -or !(Test-Path "$tmp/done.txt")) { throw "Tracker UI test failed. See $tmp" }
     Get-Content "$tmp/done.txt"
 }
-Get-FileHash dist/1.2/ManiaDownloader.exe -Algorithm SHA256
+if ($PlayerTest) {
+    $tmp = '.work/player-' + [guid]::NewGuid().ToString('N')
+    $p = Start-Process -FilePath (Resolve-Path 'dist/1.3/ManiaDownloader.exe') -ArgumentList "--ui-test-player $tmp" -WindowStyle Hidden -PassThru -Wait
+    if ($p.ExitCode -ne 0 -or !(Test-Path "$tmp/done.txt")) { throw "Player UI test failed. See $tmp" }
+    Get-Content "$tmp/done.txt"
+}
+Get-FileHash dist/1.3/ManiaDownloader.exe -Algorithm SHA256

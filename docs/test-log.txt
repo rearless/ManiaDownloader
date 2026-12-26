@@ -1,3 +1,8 @@
+Published Windows EXE / --ui-test-player
+Player UI | key modes 3 | default 7K | skills and history ok | scores ok
+Player UI | switch key count and compact layout ok
+Player UI | account by ID, saved override and missing key ok
+
 Regression / --live
 PASS 1  Windows protected settings
 PASS 2  stream / rolling NPS / rice
@@ -78,14 +83,27 @@ PASS 76  fresh query resets stale totals and selection
 PASS 77  interrupted bulk read is resumable
 PASS 78  resume only fills gaps
 PASS 79  empty client-side page retains server navigation
-scan 42.99s, maps 2354 7K 1421, community 5755, dates 241492, errors 0 
-PASS 80  real local mania ownership
-PASS 81  cache read only
+PASS 80  lazer account read-only, numeric names preserved
+PASS 81  missing game configuration allows manual entry
+PASS 82  lookup by username and numeric ID
+PASS 83  invalid account paths rejected
+PASS 84  profile headline kept separate from MSD Overall
+PASS 85  independent dan ratings and clear-window samples
+PASS 86  provisional and missing ratings kept distinct, new patterns retained
+PASS 87  unrated player does not get fictional scores
+PASS 88  history ordered by true timestamp with unmodified values
+PASS 89  wrong mode history rejected
+PASS 90  plays isolate modes, rates, accuracy and feed-specific timestamps
+PASS 91  other player's scores rejected
+PASS 92  missing API key handled locally
+scan 7.67s, maps 2354 7K 1421, community 5755, dates 241492, errors 0 
+PASS 93  real local mania ownership
+PASS 94  cache read only
 direct results 115  tagged 48  LN 115
-PASS 82  live search 7k + stars + bpm
-PASS 83  live second batch distinct
-PASS 84  live title search
-completed 84
+PASS 95  live search 7k + stars + bpm
+PASS 96  live second batch distinct
+PASS 97  live title search
+completed 97
 
 Tracker / --tracker
 7K sets 5000, capped True, pages 209, batch charts 178
