@@ -211,6 +211,8 @@ public record Settings
     public string DataFolder { get; set; } = "";
     public string Library { get; set; } = "";
     public RemoteLibrary Remote { get; set; } = new();
+    public bool SayoEnabled { get; set; }
+    public string SayoMusic { get; set; } = "";
     public string Inbox { get; set; } = "";
     public string OwnedFolder { get; set; } = "";
     public string Destination { get; set; } = "";

@@ -72,54 +72,87 @@ PASS 70  browser inbox stages only the matching queue item, preserves original
 PASS 71  inbox does not duplicate and official sequence skips submitted jobs
 PASS 72  official website and lazer detail arguments generated from IDs
 PASS 73  simulated lazer file arrival confirms group without resubmission
-PASS 74  capped set count determines 209 display pages
-PASS 75  pair of 24-set pages in one request
-PASS 76  direct jump to final eight sets
-PASS 77  cached back navigation
-PASS 78  expired navigation cache is refreshed
-PASS 79  range check before network
-PASS 80  cancel keeps prior page
-PASS 81  set count boundary 0
-PASS 82  set count boundary 1
-PASS 83  set count boundary 24
-PASS 84  set count boundary 25
-PASS 85  set count boundary 48
-PASS 86  set count boundary 49
-PASS 87  set count boundary 5000
-PASS 88  failed jump keeps page and selection
-PASS 89  retry recovers with intermediate gap
-PASS 90  reject mismatched response
-PASS 91  load all after random jump covers all intervening batches
-PASS 92  pick across batches
-PASS 93  shift selects displayed indexes only
-PASS 94  fresh query resets stale totals and selection
-PASS 95  interrupted bulk read is resumable
-PASS 96  resume only fills gaps
-PASS 97  empty client-side page retains server navigation
-PASS 98  lazer account read-only, numeric names preserved
-PASS 99  missing game configuration allows manual entry
-PASS 100  lookup by username and numeric ID
-PASS 101  invalid account paths rejected
-PASS 102  profile headline kept separate from MSD Overall
-PASS 103  independent dan ratings and clear-window samples
-PASS 104  provisional and missing ratings kept distinct, new patterns retained
-PASS 105  unrated player does not get fictional scores
-PASS 106  history ordered by true timestamp with unmodified values
-PASS 107  wrong mode history rejected
-PASS 108  plays isolate modes, rates, accuracy and feed-specific timestamps
-PASS 109  other player's scores rejected
-PASS 110  missing API key handled locally
-scan 21.12s, maps 2354 7K 1421, community 5755, dates 241492, errors 0 
-PASS 111  real local mania ownership
-PASS 112  cache read only
+PASS 74  chart cache excluded from ownership and old queue opt-in
+PASS 75  two cached charts, pending audio, no submission
+PASS 76  SayoBot opt-in and waiting status persisted
+PASS 77  reject unsafe audio reference
+PASS 78  reject mismatched cached set
+PASS 79  cancel before reading chart cache
+PASS 80  no ambiguous audio lookup in library root
+PASS 81  re-match local audio and send just one verified set through injected launcher
+PASS 82  two difficulties and one unmodified supplied file in .osz
+PASS 83  existing .osz protected
+PASS 84  keep all virtual track charts pending a complete package
+PASS 85  standalone chart has local analysis but no ownership or package
+PASS 86  Songs folder notification resolves and auto-submits only the matching set
+PASS 87  two matching Songs directories never bind an arbitrary audio file
+PASS 88  disable without deleting staged output
+PASS 89  SayoBot redirects restricted to expected HTTPS chart name
+PASS 90  capped set count determines 209 display pages
+PASS 91  pair of 24-set pages in one request
+PASS 92  direct jump to final eight sets
+PASS 93  cached back navigation
+PASS 94  expired navigation cache is refreshed
+PASS 95  range check before network
+PASS 96  cancel keeps prior page
+PASS 97  set count boundary 0
+PASS 98  set count boundary 1
+PASS 99  set count boundary 24
+PASS 100  set count boundary 25
+PASS 101  set count boundary 48
+PASS 102  set count boundary 49
+PASS 103  set count boundary 5000
+PASS 104  failed jump keeps page and selection
+PASS 105  retry recovers with intermediate gap
+PASS 106  reject mismatched response
+PASS 107  load all after random jump covers all intervening batches
+PASS 108  pick across batches
+PASS 109  shift selects displayed indexes only
+PASS 110  fresh query resets stale totals and selection
+PASS 111  interrupted bulk read is resumable
+PASS 112  resume only fills gaps
+PASS 113  empty client-side page retains server navigation
+PASS 114  lazer account read-only, numeric names preserved
+PASS 115  missing game configuration allows manual entry
+PASS 116  lookup by username and numeric ID
+PASS 117  invalid account paths rejected
+PASS 118  profile headline kept separate from MSD Overall
+PASS 119  independent dan ratings and clear-window samples
+PASS 120  provisional and missing ratings kept distinct, new patterns retained
+PASS 121  unrated player does not get fictional scores
+PASS 122  history ordered by true timestamp with unmodified values
+PASS 123  wrong mode history rejected
+PASS 124  plays isolate modes, rates, accuracy and feed-specific timestamps
+PASS 125  other player's scores rejected
+PASS 126  missing API key handled locally
+lazer detected True
+scan 37.96s, maps 2354 7K 1421, community 5755, dates 241492, errors 0 
+PASS 127  real local mania ownership
+PASS 128  cache read only
+Chordstream 815, Jumpstream 806, Bracket 726, Hybrid 711, Handstream 708, Stamina 596, Minijack 581, Technical 521, Anchor 404, Speed 403, LN 388, Delay 351, Stream 290, Jack 245, Mixed 231, Release 158, SV 127, Chordjack 115, Speedjack 41, Inverse 37, Shield 28
 direct results 115  tagged 48  LN 115
-PASS 113  live search 7k + stars + bpm
-PASS 114  live second batch distinct
-PASS 115  live title search
-completed 115
+PASS 129  live search 7k + stars + bpm
+practice example on local library 1
+PASS 130  live second batch distinct
+example ids 5575750/2524578
+PASS 131  live title search
+completed 131
 
-Read only / --queue
-PASS 1  current queue compatibility without starting any processes
+SayoBot / --sayo
+PASS 1  SayoBot route
+PASS 2  live SayoBot chart only, no package without local audio
+Live SayoBot 2524578/5575749, 7K, 945 notes, 28680 bytes
+PASS 3  verified SayoBot text and IDs
+PASS 4  chart cache reused
+
+SayoBot / --sayo-sample
+SayoBot sample 123456/315723 | 待音频 | 1/1 charts
+SayoBot sample 1365868/2825174 | 待音频 | 1/1 charts
+SayoBot sample 1733816/3547911 | 待完整包 | 9/9 charts
+SayoBot sample 1653735/3572413 | 待音频 | 1/1 charts
+SayoBot sample 2671089/6062046 | 待音频 | 1/1 charts
+PASS 1  sample: all difficulties validated
+PASS 2  live sample: verified .osu only, no game submissions
 
 Tracker / --tracker
 7K sets 5000, capped True, pages 209, batch charts 178
@@ -134,19 +167,21 @@ page 1, sets 24, matches 96, batches 3
 PASS 5  tracker page 1
 live tracker completed 5
 
-Published Windows EXE / --ui-test-tracker
+Read-only queue / --queue
+SayoBot plan only | eligible 1272 | distinct requested IDs 1493
+Read-only queue | waiting 1272 | website links 1272 | lazer arguments 1272 | auto-import 1272
+PASS 1  current queue compatibility without starting any processes
+
+Published EXE UI / SayoBot, public catalog, Tracker and player
+SayoBot UI | clicked batch download | verified 2524578/5575749 7K | 945 notes | no submission | analysis dialog ok
+remote 420, visible 331, local 2354, exercise 1, selected 1, 
 page 1/209 | sets 24 | rows 96 | selected 1 | requests 1
 page 2/209 | sets 24 | rows 82 | selected 2 | requests 1
 page 9/209 | sets 24 | rows 78 | selected 3 | requests 2
 page 209/209 | sets 8 | rows 31 | selected 4 | requests 3
 page 1/209 | sets 24 | rows 96 | selected 3 | requests 3
 bulk UI | server sets 302 | pages 13 | batches 7 | selected 0 | matching charts 319 | waiting sets 302 | submitted 0
-Network UI | queue, WebDAV settings and compact layout ok
-
-Published Windows EXE / --ui-test-player
+Network UI | queue, SayoBot, WebDAV settings and compact layout ok
 Player UI | key modes 3 | default 7K | skills and history ok | scores ok
 Player UI | switch key count and compact layout ok
 Player UI | account by ID, saved override and missing key ok
-
-Published Windows EXE / --ui-test
-remote 420, visible 331, local 2354, exercise 1, selected 1, 

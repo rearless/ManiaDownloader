@@ -16,6 +16,14 @@ public class Job
     public string Message { get; set; } = "";
     public bool ImportWhenReady { get; set; }
     public string ImportFile { get; set; } = "";
+    public bool Sayo { get; set; }
+    public string SheetFolder { get; set; } = "";
+    public int SheetCount { get; set; }
+    public string MissingAudio { get; set; } = "";
+    public bool NeedsFullPack { get; set; }
+    [JsonIgnore] public bool WaitingPack => State == "待获取" && NeedsFullPack;
+    [JsonIgnore] public bool WaitingAudio => State == "待获取" && MissingAudio != "";
+    [JsonIgnore] public string Label => WaitingPack ? "待完整包" : WaitingAudio ? "待音频" : State;
     public RemotePack? Network { get; set; }
     public string NetworkRoot { get; set; } = "";
     public string Validator { get; set; } = "";
@@ -68,10 +76,15 @@ public static class Transfer
     {
         var previous=j.Network;
         j.Network=null;
+        j.Sayo=false;
         if (j.ImportWhenReady) ResolveImport(j,index,s);
         else ResolveLocal(j,index,s);
         if (j.State!="待获取" || !s.Remote.Enabled || index.Remote is not { } listing ||
-            listing.Folder!=s.Remote.Root().AbsoluteUri || !listing.Files.TryGetValue(j.Map.Set,out var pack))return;
+            listing.Folder!=s.Remote.Root().AbsoluteUri || !listing.Files.TryGetValue(j.Map.Set,out var pack))
+        {
+            if (j.State == "待获取") SayoCharts.Plan(j, s);
+            return;
+        }
         var output=Path.Combine(s.Destination,pack.Set+".osz");
         if (previous?.Name!=pack.Name || j.NetworkRoot!=listing.Folder || output!=j.Output) j.Validator="";
         j.NetworkRoot=listing.Folder;

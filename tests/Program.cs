@@ -14,11 +14,50 @@ void Check(bool test, string label)
     Console.WriteLine($"PASS {++count}  {label}");
 }
 
+if (args.Contains("--sayo"))
+{
+    var settings = new Settings { Destination = Path.Combine(root, "sayo"), SayoEnabled = true };
+    var j = new Job { Map = new Chart { Set = 2524578, Id = 5575749, Keys = 7 }, Requested = [5575749] };
+    Transfer.Resolve(j, new(), settings);
+    Check(j.Sayo && j.State == "排队中", "SayoBot route");
+    Check(!await SayoCharts.Download(j, settings, default), "live SayoBot chart only, no package without local audio");
+    var path = Path.Combine(j.SheetFolder, "5575749.osu");
+    var chart = Analyzer.Parse(File.ReadAllBytes(path), path, false, false);
+    Console.WriteLine($"Live SayoBot {chart?.Set}/{chart?.Id}, {chart?.Keys}K, {chart?.Analysis?.Count} notes, {new FileInfo(path).Length} bytes");
+    Check(chart is { Id:5575749, Set:2524578, Keys:7 } && chart.Analysis!.Count > 0 && !File.Exists(j.Output), "verified SayoBot text and IDs");
+    var stamp = File.GetLastWriteTimeUtc(path);
+    Check(!await SayoCharts.Download(j,settings,default) && File.GetLastWriteTimeUtc(path)==stamp, "chart cache reused");
+    return;
+}
+// Explicit integration test. Only a few public chart IDs are queried. No access to
+// the live session, its credentials, its music or the game during the download.
+if (args.Contains("--sayo-sample"))
+{
+    var profile = new Store(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManiaDownloader"), readOnly: true);
+    var pending = profile.Read("jobs", new List<Job>()).Where(j => j.State == "待获取" && j.Map.Keys == 7 && j.Map.Id > 0 && j.Map.Set > 0).ToArray();
+    var sample = Enumerable.Range(0, 5).Select(i => pending[i * (pending.Length - 1) / 4]).Distinct().ToArray();
+    var settings = new Settings { Destination = Path.Combine(root, "sample"), SayoEnabled = true, DataFolder = Path.Combine(root, "data") };
+    var session = new Session(store, _ => throw new Exception("No import expected")) { Config = settings };
+    await session.Scan();
+    session.Jobs = sample.Select(j => new Job { Map = new Chart { Id = j.Map.Id, Set = j.Map.Set, Keys = 7 },
+        Requested = j.Requested, ImportWhenReady = true }).ToList();
+    foreach (var j in session.Jobs) Transfer.Resolve(j, session.Index, settings);
+    await session.Pump();
+    foreach (var j in session.Jobs)
+        Console.WriteLine($"SayoBot sample {j.Map.Set}/{j.Map.Id} | {j.Label} | {j.SheetCount}/{j.Requested.Append(j.Map.Id).Distinct().Count()} charts" +
+            (j.WaitingAudio || j.WaitingPack ? "" : " | " + j.Message));
+    Check(session.Jobs.All(j => (j.WaitingAudio || j.WaitingPack) && j.SheetCount == j.Requested.Append(j.Map.Id).Distinct().Count()), "sample: all difficulties validated");
+    Check(session.Jobs.Any(j => j.WaitingAudio) && session.Jobs.All(j => !File.Exists(j.Output)) && session.Sent.Count == 0, "live sample: verified .osu only, no game submissions");
+    return;
+}
 if (args.Contains("--queue"))
 {
     var profile = new Store(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManiaDownloader"), readOnly: true);
     var settings = profile.LoadSettings();
     var pending = profile.Read("jobs",new List<Job>()).Where(j=>j.State=="待获取").ToList();
+    var sayo = settings with { SayoEnabled = true };
+    foreach (var job in pending) SayoCharts.Plan(job, sayo);
+    Console.WriteLine($"SayoBot plan only | eligible {pending.Count(j=>j.Sayo)} | distinct requested IDs {pending.SelectMany(j=>j.Requested.Append(j.Map.Id)).Where(i=>i>0).Distinct().Count()}");
     int websites = pending.Count(j=>j.Map.Set>0 && new Uri(Official.Website(j.Map)).Host=="osu.ppy.sh");
     int games = pending.Count(j=>j.Map.Set>0 && Official.InGame(settings,j.Map).ArgumentList.Single().StartsWith("osu://"));
     Console.WriteLine($"Read-only queue | waiting {pending.Count} | website links {websites} | lazer arguments {games} | auto-import {pending.Count(j=>j.ImportWhenReady)}");

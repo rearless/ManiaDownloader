@@ -143,7 +143,7 @@ public class LibraryIndex
             }
             if (c.Available)
                 index.bySet[c.SetKey] = c;
-            if (!index.byId.ContainsKey(c.Key) || c.Available)
+            if (!index.byId.TryGetValue(c.Key, out var prev) || c.Available || c.Owned && !prev.Owned && !prev.Available)
                 index.byId[c.Key] = c;
         }
         index.Maps = index.byId.Values.ToList();
@@ -203,8 +203,11 @@ public class LibraryIndex
                 foreach (var f in Directory.EnumerateFiles(root, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint }))
                 {
                     token.ThrowIfCancellationRequested();
+                    // Standalone charts in our download cache are not playable packages.
+                    bool textOnly = !lazer && f.EndsWith(".osu", StringComparison.OrdinalIgnoreCase) &&
+                        Transfer.Inside(f, SayoCharts.Root(s));
                     if (lazer ? Path.GetFileName(f).Length == 64 : Path.GetExtension(f).ToLowerInvariant() is ".osu" or ".osz")
-                        all.Add((f, owned, lazer));
+                        all.Add((f, owned && !textOnly, lazer));
                 }
             }
             catch (IOException) { invalid++; }
@@ -243,7 +246,7 @@ public class LibraryIndex
                         var data = new byte[size];
                         stream.ReadExactly(data);
                         if (Analyzer.Parse(data, path, item.owned, false) is { } c)
-                            charts.Add(c);
+                            charts.Add(!item.owned && Transfer.Inside(path, SayoCharts.Root(s)) ? c with { Source = "SayoBot · 本地估算" } : c);
                     }
                 }
                 next[key] = new(stamp, size, charts);

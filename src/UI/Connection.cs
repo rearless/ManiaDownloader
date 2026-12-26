@@ -159,6 +159,12 @@ public partial class MainView
         string summary=vm.Scanning ? vm.ScanStatus : enabled ?
             vm.RemoteIssue!="" ? vm.RemoteIssue : $"联网库 {vm.Index.Remote?.Files.Count??0:N0} 组   ·   未匹配项可从官网或 lazer 获取" :
             "在官网或 lazer 详情页点下载，完成后自动匹配。";
+        if (!vm.Scanning && vm.Config.SayoEnabled)
+        {
+            var cached = vm.Jobs.Count(j => j.WaitingAudio);
+            summary = $"SayoBot 已启用   ·   待音频 {cached:N0} 组";
+        }
+        else if (!vm.Scanning && !enabled) summary = "SayoBot 可批量获取 .osu 谱面文本";
         var actions=Row();
         if(inbox!="")actions.Children.Add(Flat("停止接收",()=>vm.ChooseInbox("")));
         if(vm.Config.Game!="" && (seriesJob!=null || vm.Jobs.Any(x=>x.State=="待获取")))
@@ -170,7 +176,8 @@ public partial class MainView
         actions.Children.Add(Btn(inbox=="" ? "接收官网下载":"更改接收目录",ChooseBrowserFolder,Soft,Light,"\uE8B7")
             .Tip("选择浏览器保存 .osz 的文件夹，接收其中与清单匹配的文件"));
         actions.Children.Add(networkButton=Btn("联网文件库",ConnectLibrary,Soft,Pink,"\uE753").Space(7));
-        string second=inbox=="" ? "点「官网」会启用系统下载目录接收，也可自行选目录。" :
+        actions.Children.Add(sayoButton=Hot("SayoBot 下载",OpenSayo,"\uE896").Space(7));
+        string second=inbox=="" ? vm.Config.SayoEnabled ? "谱面目录   ·   " + SayoCharts.Root(vm.Config) : "搭配本地音频自动打包，或接收完整 .osz。" :
             vm.InboxIssue!="" ? vm.InboxIssue : "接收 .osz   ·   "+inbox;
         var lines=Col(T(summary,13,Light,true).Tip(summary),T(second,11.5,Muted).Tip(second).Space(0,5));
         return Box(Dock(lines.Space(0,0,8),actions),Ui.Panel,12);

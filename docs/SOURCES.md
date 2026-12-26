@@ -38,6 +38,17 @@
 
 只在用户进入“我的数据”后查询。API 不触发网站重新计算。未评级、隐私限制或账号不可用时显示对应提示。雷达图不把缺失项补成零，少于三个已知维度时直接列出数值。程序不会把游玩记录、账号 ID 或个人截图写进分发包。
 
+## SayoBot 谱面文本
+
+用户选定的[小夜资源站](https://osu.sayobot.cn/home)提供按谱面组查询的服务，可参考[站点帮助](https://osu.sayobot.cn/support)。以下兼容方式来自本版本的接口实测，第三方可能变更返回格式或节点。
+
+- 仅在启用后使用。对正数谱面组 ID 请求 api.sayobot.cn 的 v2/beatmapinfo，按 sid、bid_data.bid、mode、CS 筛选。按曲师、标题、谱师和难度名推算 .osu 文件名，只请求对应的文本。站点可能返回 text/html 类型的 JSON，仍须解析并验证内容。未提供稳定的原始文件名时可能匹配失败。
+- HTTPS 请求串行，间隔至少一秒，限制重定向三次，只接受 sayobot.cn 子域、443 或实测的 25225 端口与完全相同的 .osu 文件名。无 Cookie，不使用个人密钥。每次连接和读取有超时，响应上限 16 MiB，按限流响应等待。下载后按 [.osu 文件格式](https://osu.ppy.sh/wiki/zh/Client/File_formats/osu_%28file_format%29) 校验 mania 模式、难度、组、键数和音符。
+- 不向镜像请求歌曲、预览、视频或 .osz 整包。只从指定的本地文件夹读取按谱面组 ID 对应的音频。禁止跨目录、文件链接、同名覆盖。按谱面 AudioFilename 原样入包，逐条校验 CRC 与目标难度 ID。未做音频指纹或时轴匹配。没有对应音频时保留待获取资格，界面显示待音频。缺少单独主音轨或 AudioFilename 是 virtual 时，保留谱面文本并等待完整包。
+- 音频只从用户指定的文件夹按编号匹配。支持以谱面组 ID 命名的音频文件、纯数字子目录，以及组 ID 加空格开头的 Songs 子目录。对子目录要求音频原名一致。多个 Songs 目录匹配时不自行选择。FileSystemWatcher 观察文件变化，队列定时检查到变更后按组再匹配。监听事件可能丢失，用户仍可手动重新匹配。
+- 缓存谱面可在队列中单独查看键型分析。扫描本地谱库时，保存目录下的 SayoBot 子目录按谱面文本索引，单独的 .osu 不计入已有谱包。
+- src/Core/SayoCharts.cs 处理镜像查询、缓存和本地打包。src/UI/Sayo.cs 提供批量下载入口。配置字段 SayoEnabled 默认为 false，SayoMusic 默认为空。
+
 ## 官方入口与联网文件库
 
 - [osu! API 文档](https://osu.ppy.sh/docs/index.html) 把谱包下载路由标为 lazer 专用，普通第三方 OAuth 不能使用该路由。[Tracker API 文档](https://mania-tracker.com/developers) 中的谱面查询提供元数据，未列出整包下载路由。应用不读取网页登录凭据。

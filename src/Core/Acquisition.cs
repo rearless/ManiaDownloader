@@ -37,6 +37,8 @@ public sealed partial class Session
         transfer?.Cancel();
         gameWatcher?.Dispose();
         gameWatcher=null;
+        musicWatcher?.Dispose();
+        musicWatcher=null;
     }
     public async Task SetRemote(RemoteLibrary source,RemoteCatalog? listing)
     {
@@ -58,6 +60,83 @@ public sealed partial class Session
         SaveJobs();
         Changed?.Invoke();
         _=Pump();
+    }
+
+    public async Task ConfigureSayo(bool enabled, string music)
+    {
+        if (BusyFiles) throw new InvalidOperationException("请等扫描结束，或先暂停当前下载");
+        if (enabled && music != "" && (!Path.IsPathFullyQualified(music) || !Directory.Exists(music) ||
+            Transfer.Inside(music,Config.DataFolder)))
+            throw new IOException("请选择可读取的音频目录，避开游戏内部目录");
+        var updated = Config with { SayoEnabled = enabled, SayoMusic = music };
+        if (enabled) Transfer.Validate(updated);
+        if (enabled && !Scanned)
+        {
+            await Scan();
+            if (!Scanned || shutdown.IsCancellationRequested) throw new IOException("请先完成本地扫描");
+            if (BusyFiles) throw new InvalidOperationException("正在处理本地谱包，完成后请重试");
+        }
+        Store.Save("settings", updated);
+        Config = updated;
+        WatchMusic();
+        foreach (var j in Jobs.Where(j => j.State == "待获取" || j.State == "排队中" && j.Sayo))
+        {
+            if (enabled && j.WaitingAudio) j.MissingAudio = "";
+            Transfer.Resolve(j, Index, Config);
+        }
+        SaveJobs();
+        Changed?.Invoke();
+        _ = Pump();
+    }
+
+    FileSystemWatcher? musicWatcher;
+    string watchedMusic = "";
+    readonly ConcurrentDictionary<int, long> musicChanged = new();
+
+    // File notifications are hints. Resolve rechecks the selected library, all requested
+    // chart IDs and the exact audio reference before packaging anything.
+    void WatchMusic()
+    {
+        var root = Config.SayoEnabled ? Config.SayoMusic : "";
+        if (root == watchedMusic && musicWatcher != null) return;
+        musicWatcher?.Dispose();
+        musicWatcher = null;
+        musicChanged.Clear();
+        watchedMusic = root;
+        if (root == "" || shutdown.IsCancellationRequested) return;
+        try
+        {
+            if (Transfer.Inside(root, Config.DataFolder) || !Directory.Exists(root))
+                throw new IOException("音频目录已失效");
+            var watcher = new FileSystemWatcher(root)
+            {
+                IncludeSubdirectories = true,
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size
+            };
+            musicWatcher = watcher;
+            void ChangedMusic(object sender, FileSystemEventArgs e)
+            {
+                if (sender != musicWatcher || e.Name is not string file) return;
+                var split = file.Split(Path.DirectorySeparatorChar);
+                if (split.Length > 2) return;
+                string top = split[0];
+                int digits = 0;
+                while (digits < top.Length && char.IsAsciiDigit(top[digits])) digits++;
+                if (digits == 0 || digits < top.Length && top[digits] is not (' ' or '.')) return;
+                if (int.TryParse(top.AsSpan(0, digits), out int id) && id > 0)
+                    musicChanged[id] = Environment.TickCount64;
+            }
+            watcher.Created += ChangedMusic;
+            watcher.Changed += ChangedMusic;
+            watcher.Renamed += ChangedMusic;
+            watcher.EnableRaisingEvents = true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            musicWatcher?.Dispose();
+            musicWatcher = null;
+            Alert?.Invoke("无法监听音频目录，补齐文件后请点重新匹配");
+        }
     }
 
     FileSystemWatcher? gameWatcher;
@@ -129,9 +208,13 @@ public sealed partial class Session
     {
         if(readingInbox || Scanning || PreparingImport || shutdown.IsCancellationRequested)return;
         var waiting=Jobs.Where(j=>j.State=="待获取" && j.Map.Set>0).Select(j=>j.Map.Set).ToHashSet();
-        if(waiting.Count==0){gameCandidates.Clear();return;}
+        if(waiting.Count==0){gameCandidates.Clear();musicChanged.Clear();return;}
+        var arrivals = new HashSet<int>();
+        if (Config.SayoEnabled && Config.SayoMusic != "")
+            foreach (var entry in musicChanged.Where(x => Environment.TickCount64 - x.Value > 2000))
+                if (musicChanged.TryRemove(entry)) arrivals.Add(entry.Key);
         string inbox=Config.Inbox;
-        if(inbox=="" && gameCandidates.IsEmpty)return;
+        if(inbox=="" && gameCandidates.IsEmpty && arrivals.Count==0)return;
         if(inbox!=inboxRoot){inboxSeen.Clear();inboxRoot=inbox;}
         var known=new Dictionary<string,(long size,long stamp)>(inboxSeen,StringComparer.OrdinalIgnoreCase);
         var game=gameRoot;
@@ -187,7 +270,7 @@ public sealed partial class Session
             if(ct.IsCancellationRequested || Scanning || PreparingImport || Config.Inbox!=inbox || gameRoot!=game)return;
             InboxIssue="";
             foreach(var entry in seen)inboxSeen[entry.Key]=entry.Value;
-            if(files.Count==0 && installed.Count==0)return;
+            if(files.Count==0 && installed.Count==0 && arrivals.Count==0)return;
             bool changed=false;
             foreach(var j in Jobs.Where(j=>j.State=="待获取"))
             {
@@ -214,7 +297,10 @@ public sealed partial class Session
                         j.State="排队中";j.Message="已匹配浏览器下载";
                     }
                     j.Network=null;
+                    j.Sayo=false;
                 }
+                else if (j.WaitingAudio && arrivals.Contains(j.Map.Set) && Config.SayoEnabled && Config.SayoMusic != "")
+                    Transfer.Resolve(j, Index, Config);
                 else continue;
                 changed=true;
             }

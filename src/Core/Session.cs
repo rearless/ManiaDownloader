@@ -73,6 +73,7 @@ public sealed partial class Session
             }
             ReviewInbox();
             Scanned = true;
+            WatchMusic();
             ScanStatus = $"{Index.Maps.Count:N0} 张本地难度 · {Index.Maps.Count(c => c.Keys == 7):N0} 张 7K";
             if (Index.Skipped > 0)
                 ScanStatus += $" · {Index.Skipped} 项未读";
@@ -234,7 +235,14 @@ public sealed partial class Session
             if (prev != null)
             {
                 if (!prev.Finished)
-                    prev.Requested = prev.Requested.Concat(group.Select(x => x.Id)).Where(id => id > 0).Distinct().ToArray();
+                {
+                    var ids = prev.Requested.Concat(group.Select(x => x.Id)).Where(id => id > 0).Distinct().ToArray();
+                    if (!ids.SequenceEqual(prev.Requested))
+                    {
+                        prev.Requested = ids;
+                        if (prev.State == "待获取") Transfer.Resolve(prev, Index, Config);
+                    }
+                }
                 merged += group.Count();
                 continue;
             }
@@ -334,7 +342,20 @@ public sealed partial class Session
                     try
                     {
                         var settings=Config;
-                        await Task.Run(() => j.Network!=null ? WebDav.Download(j,settings,ct) : Transfer.Copy(j, settings, ct), ct);
+                        if (j.Sayo)
+                        {
+                            var packed = await Task.Run(() => SayoCharts.Download(j, settings, ct), ct);
+                            ct.ThrowIfCancellationRequested();
+                            if (!packed)
+                            {
+                                j.State = "待获取";
+                                j.Message = SayoCharts.Waiting(j);
+                                if (j.SheetCount != j.Requested.Append(j.Map.Id).Distinct().Count()) Transfer.Resolve(j, Index, Config);
+                                break;
+                            }
+                        }
+                        else
+                            await Task.Run(() => j.Network!=null ? WebDav.Download(j,settings,ct) : Transfer.Copy(j, settings, ct), ct);
                         Index.MarkSaved(j.Map);
                         j.State = j.ImportWhenReady ? "待导入" : "已保存";
                         if(j.ImportWhenReady) j.ImportFile=j.Output;
@@ -362,10 +383,16 @@ public sealed partial class Session
                     {
                         if (ct.IsCancellationRequested)
                             break;
-                        j.Message = j.Network!=null ? NetworkError(e) : e.Message;
+                        j.Message = j.Sayo ? SayoCharts.Error(e) : j.Network!=null ? NetworkError(e) : e.Message;
                         if (j.Retries >= 2 || e is InvalidDataException)
                         {
                             j.State = "失败";
+                            if (j.Sayo && e is not InvalidDataException)
+                            {
+                                foreach (var next in Jobs.Where(x => x.Sayo && x.State == "排队中"))
+                                    next.State = "已暂停";
+                                Alert?.Invoke("SayoBot 下载连续失败，已暂停其他镜像任务");
+                            }
                             if (j.Network!=null && e is not InvalidDataException)
                             {
                                 RemoteIssue=j.Message;

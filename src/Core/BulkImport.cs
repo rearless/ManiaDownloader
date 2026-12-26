@@ -3,9 +3,11 @@ namespace Mania;
 public sealed record ImportReport(int Matches, int Groups, int Skipped, List<Job> Items)
 {
     public int Waiting => Items.Count(j => j.State == "待获取");
+    public int Audio => Items.Count(j => j.WaitingAudio);
+    public int FullPacks => Items.Count(j => j.WaitingPack);
     public int Sent => Items.Count(j => j.State is "已发送" or "已确认");
     public int Failed => Items.Count(j => j.State == "失败");
-    public string Summary => $"全部导入  ·  匹配 {Matches:N0} 张 / {Groups:N0} 组    已发送 {Sent:N0}    待获取 {Waiting:N0}    跳过 {Skipped:N0}    失败 {Failed:N0}"
+    public string Summary => $"全部导入  ·  匹配 {Matches:N0} 张 / {Groups:N0} 组    已发送 {Sent:N0}    待获取 {Waiting - Audio - FullPacks:N0}    待音频 {Audio:N0}    待完整包 {FullPacks:N0}    跳过 {Skipped:N0}    失败 {Failed:N0}"
         + (Items.Count(j => j.State == "已暂停") is > 0 and var paused ? $"    暂停 {paused:N0}" : "")
         + (Items.Count(j => j.State == "已取消") is > 0 and var canceled ? $"    取消 {canceled:N0}" : "");
 }

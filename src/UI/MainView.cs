@@ -211,7 +211,7 @@ public partial class MainView : Window
         scanLabel.TextWrapping = TextWrapping.Wrap;
         scanLabel.MaxHeight = 49;
         bool game = File.Exists(vm.Config.Game);
-        var bottom = Col(Row(T("●", 10, game ? Green : Gold), T(game ? "osu! lazer 已检测" : "未检测到 lazer", 12, Light, true).Space(7)), scanLabel.Space(0, 7), Rule().Space(0, 16, 0, 12), T("Mania Downloader    1.4", 11, Muted)).Space(21, 0, 14, 20);
+        var bottom = Col(Row(T("●", 10, game ? Green : Gold), T(game ? "osu! lazer 已检测" : "未检测到 lazer", 12, Light, true).Space(7)), scanLabel.Space(0, 7), Rule().Space(0, 16, 0, 12), T("Mania Downloader    1.5", 11, Muted)).Space(21, 0, 14, 20);
         nav.Content = Frame(Scroll(links), null, bottom);
     }
     void Navigate(int n, bool refreshSource = true)
@@ -256,7 +256,7 @@ public partial class MainView : Window
     {
         string subtitle = tab switch
         {
-            1 => "官网接收 · 联网文件库",
+            1 => "SayoBot · 官网接收 · 联网文件库",
             2 => vm.ScanStatus,
             3 => "保存在这台电脑",
             4 => "获取与导入记录",

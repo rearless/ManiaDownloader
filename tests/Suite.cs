@@ -231,5 +231,6 @@ static class Suite
         check(retry.Retries == 2 && retry.State == "失败", "2 timed retries");
         await BulkImportTests.Run(store,check,Data);
         await NetworkTests.Run(store,check,Data);
+        await SayoTests.Run(store,check,Data);
     }
 }

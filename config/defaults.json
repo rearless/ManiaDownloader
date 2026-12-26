@@ -1,5 +1,7 @@
 {
   "Library": "",
+  "SayoEnabled": false,
+  "SayoMusic": "",
   "Inbox": "",
   "Remote": { "Folder": "", "User": "", "Credential": "" },
   "OwnedFolder": "",

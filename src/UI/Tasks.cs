@@ -9,7 +9,8 @@ public partial class MainView
         foreach (var (j, (p, t)) in progress)
         {
             p.Value = j.Total > 0 ? 100d * j.Done / j.Total : 0;
-            t.Text = $"{p.Value:0}%   {j.Done / 1048576d:0.0} / {j.Total / 1048576d:0.0} MB   {j.Message}";
+            p.IsIndeterminate = j.Sayo && j.Total == 0;
+            t.Text = p.IsIndeterminate ? j.Message : $"{p.Value:0}%   {j.Done / 1048576d:0.0} / {j.Total / 1048576d:0.0} MB   {j.Message}";
         }
     }
     void Tasks()
@@ -44,14 +45,28 @@ public partial class MainView
             var summary = report.Summary;
             top.Children.Add(Col(T(summary, 13, Light, true).Tip(summary), gauge.Space(0, 9)).Space(0, 0, 0, 12));
         }
-        if(!history)top.Children.Add(AcquisitionPanel().Space(0,0,0,12));
+        if (!history)
+        {
+            top.Children.Add(AcquisitionPanel().Space(0,0,0,12));
+            var sheets = all.Where(j => j.Sayo || j.WaitingAudio || j.WaitingPack).ToArray();
+            if (vm.Config.SayoEnabled && sheets.Length > 0)
+            {
+                int expected = sheets.Sum(j => j.Requested.Append(j.Map.Id).Distinct().Count());
+                int cached = sheets.Sum(j => j.SheetCount);
+                var transfer = new ProgressBar { Height = 5, Maximum = Math.Max(1, expected), Value = cached,
+                    Foreground = B(Blue), Background = B(Soft), BorderThickness = new Thickness(0) };
+                top.Children.Add(Dock(transfer, T($"当前队列    谱面文本 {cached:N0} / {expected:N0} 张", 12, Light).Space(14)).Space(0,0,0,10));
+            }
+        }
         if (!history && all.Count > 0 && vm.LastImport == null)
         {
             int done = all.Count(j => j.State == "已保存");
-            int waiting = all.Count(j => j.State == "待获取");
+            int waiting = all.Count(j => j.Label == "待获取");
+            int audio = all.Count(j => j.WaitingAudio);
+            int packs = all.Count(j => j.WaitingPack);
             int failed = all.Count(j => j.State == "失败");
             var total = new ProgressBar { Height = 5, Maximum = all.Count, Value = done, Foreground = B(Pink), Background = B(Soft), BorderThickness = new Thickness(0) };
-            top.Children.Add(Dock(total, T($"已保存 {done} / {all.Count}    待获取 {waiting}    失败 {failed}", 12, Muted).Space(14)).Space(0,0,0,13));
+            top.Children.Add(Dock(total, T($"已保存 {done} / {all.Count}    待获取 {waiting}    待音频 {audio}    待完整包 {packs}    失败 {failed}", 12, Muted).Space(14)).Space(0,0,0,13));
         }
         if (all.Count == 0)
         {
@@ -70,7 +85,12 @@ public partial class MainView
                     actions.Children.Add(Flat("暂停", () => vm.Pause(j)));
                 if (j.State == "待获取" && j.Map.Set>0)
                 {
-                    if(vm.Config.Game!="")
+                    if (j.WaitingAudio || j.WaitingPack)
+                    {
+                        actions.Children.Add(Flat("键型分析", () => ShowDownloadedChart(j)));
+                        actions.Children.Add(Flat("谱面目录", () => OpenSheetFolder(j)));
+                    }
+                    if(vm.Config.Game!="" && !j.WaitingAudio && !j.WaitingPack)
                         actions.Children.Add(Btn("在 lazer 打开",()=>ShowOfficial(j.Map,true),Soft,Pink,"\uE768")
                             .Tip("打开游戏内的谱面详情，请在游戏里点下载"));
                     actions.Children.Add(Flat("官网",()=>ShowOfficial(j.Map,false),"\uE8A7")
@@ -96,12 +116,14 @@ public partial class MainView
                 text.Children.Add(status.Space(0, 6));
                 progress[j] = (p, status);
             }
-            var label = Pill(j.State, j.State == "失败" ? Pink : j.Finished ? Green : Gold);
+            var label = Pill(j.Label, j.State == "失败" ? Pink : j.Finished ? Green : Gold);
             label.MinWidth = 68;
             list.Children.Add(Box(Dock(text, actions, label.Space(0, 0, 14)), Ui.Panel, 16).Space(0, 0, 6, 7));
         }
         UpdateProgress();
         var msg = history ? "“已发送”表示已交给游戏。“已确认”表示已识别谱面文件，最终结果请在游戏中查看。" :
+            vm.Config.SayoEnabled && vm.Jobs.Any(j => j.WaitingAudio || j.WaitingPack) ?
+                "待音频可在 SayoBot 下载中指定目录。待完整包需要匹配已有 .osz。文件齐全后按任务设置导入。" :
             vm.Jobs.Any(j => j.ImportWhenReady && !j.Finished) ? "全部导入每批最多发送 30 组。全部暂停会暂停尚未发送的批次和待匹配的导入任务。" :
             vm.Config.Library == "" && !vm.Config.Remote.Enabled ? "可从官网或 lazer 获取，未匹配的谱面会保留在待获取清单。" : vm.Config.AutoImport ? "获取完成后自动发送给 lazer" : "仅保存文件，稍后可批量导入";
         content.Content = Frame(Scroll(list), top, Para(msg).Space(0, 12)).Space(26, 22, 26, 20);
@@ -130,7 +152,12 @@ public partial class MainView
                 using var stream = File.Create(Path.Combine(preview!, name + ".png"));
                 png.Save(stream);
             }
-            finally { dialog.Close(); }
+            finally
+            {
+                if (name == "sayo-start" && sayoStart is { IsLoaded: true } button)
+                    button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (dialog.IsVisible) dialog.Close();
+            }
         };
         timer.Start();
         open();
@@ -148,6 +175,38 @@ public partial class MainView
             png.Frames.Add(BitmapFrame.Create(bmp));
             using var stream = File.Create(Path.Combine(preview!, name + ".png"));
             png.Save(stream);
+        }
+        if (App.SayoCheck)
+        {
+            // Check the published executable against the same public 7K chart as --sayo.
+            await vm.Scan();
+            if (!vm.Scanned || vm.Jobs.Count != 0) throw new Exception("SayoBot 隔离目录异常");
+            var job = new Job
+            {
+                Map = new Chart { Id = 5575749, Set = 2524578, Keys = 7, Title = "DIMENSION TRAVERSE! (Short Ver.)",
+                    Artist = "Neko Hacker feat. mochari" },
+                Requested = [5575749], ImportWhenReady = true
+            };
+            vm.Jobs.Add(job);
+            Navigate(1);
+            await Task.Delay(350);
+            if (sayoButton == null || !sayoButton.IsLoaded) throw new Exception("SayoBot 按钮未加载");
+            ShowDialogTest(() => sayoButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)), "sayo-start");
+            using var cutoff = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            while (job.State is "排队中" or "获取中" or "重试中") await Task.Delay(80, cutoff.Token);
+            if (!job.WaitingAudio || vm.Sent.Count != 0 || File.Exists(job.Output))
+                throw new Exception($"SayoBot 窗口下载失败 · {job.Label} {job.Message}");
+            await Save("sayo-result");
+            await vm.Scan();
+            var chart = vm.Index.Maps.Single(c => c.Id == job.Map.Id);
+            if (vm.Index.Has(chart) || chart.Analysis is not { Count: > 0 } || chart.Keys != 7)
+                throw new Exception("SayoBot 缓存分析异常");
+            ShowDialogTest(() => Details(chart), "sayo-analysis");
+            if (!File.Exists(Path.Combine(preview!, "sayo-analysis.png"))) throw new Exception("未显示分析");
+            File.WriteAllText(Path.Combine(preview!, "done.txt"),
+                $"SayoBot UI | clicked batch download | verified {chart.Set}/{chart.Id} 7K | {chart.Analysis!.Count} notes | no submission | analysis dialog ok");
+            Close();
+            return;
         }
         if (src == "本地谱库" && vm.Config.Secret != "")
         {
@@ -254,12 +313,15 @@ public partial class MainView
                 throw new Exception($"全部导入窗口检查失败 · {vm.Notice} · {flash.Text} · {vm.Jobs.Count}/{sets}");
             log.Add($"bulk UI | server sets {subset.Total} | pages {subset.PageCount} | batches {subset.Loaded} | selected 0 | matching charts {matches.Count} | waiting sets {sets} | submitted 0");
             await Save("import-queue");
+            if (sayoButton==null || !sayoButton.IsLoaded)throw new Exception("SayoBot button missing");
+            ShowDialogTest(()=>sayoButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)), "sayo");
+            if (!File.Exists(Path.Combine(preview!,"sayo.png")))throw new Exception("No SayoBot dialog");
             if (networkButton==null || !networkButton.IsLoaded)throw new Exception("Connection button missing");
             ShowDialogTest(()=>networkButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)), "network");
             if (!File.Exists(Path.Combine(preview!,"network.png")))throw new Exception("No network dialog");
             Width=930; Height=615;
             await Save("compact-queue");
-            log.Add("Network UI | queue, WebDAV settings and compact layout ok");
+            log.Add("Network UI | queue, SayoBot, WebDAV settings and compact layout ok");
             File.WriteAllLines(Path.Combine(preview!,"done.txt"), log);
             Close();
             return;
