@@ -62,13 +62,13 @@ public sealed partial class Session
         _=Pump();
     }
 
-    public async Task ConfigureSayo(bool enabled, string music)
+    public async Task ConfigureSayo(bool enabled, string music, ChartRoute? route = null)
     {
         if (BusyFiles) throw new InvalidOperationException("请等扫描结束，或先暂停当前下载");
         if (enabled && music != "" && (!Path.IsPathFullyQualified(music) || !Directory.Exists(music) ||
             Transfer.Inside(music,Config.DataFolder)))
             throw new IOException("请选择可读取的音频目录，避开游戏内部目录");
-        var updated = Config with { SayoEnabled = enabled, SayoMusic = music };
+        var updated = Config with { SayoEnabled = enabled, SayoMusic = music, ChartSource = route ?? Config.ChartSource };
         if (enabled) Transfer.Validate(updated);
         if (enabled && !Scanned)
         {
@@ -79,7 +79,8 @@ public sealed partial class Session
         Store.Save("settings", updated);
         Config = updated;
         WatchMusic();
-        foreach (var j in Jobs.Where(j => j.State == "待获取" || j.State == "排队中" && j.Sayo))
+        foreach (var j in Jobs.Where(j => j.State == "待获取" ||
+            j.Sayo && (j.State == "排队中" || enabled && j.State == "失败")))
         {
             if (enabled && j.WaitingAudio) j.MissingAudio = "";
             Transfer.Resolve(j, Index, Config);
@@ -144,7 +145,7 @@ public sealed partial class Session
     public bool WatchingGame=>gameWatcher!=null;
     public Job? NextOfficialJob()=>Jobs.LastOrDefault(x=>x.State=="待获取" && x.Map.Set>0 && !Index.InLazer(x.Map));
     readonly ConcurrentDictionary<string,long> gameCandidates=new(StringComparer.OrdinalIgnoreCase);
-    readonly Dictionary<string,(long size,long stamp)> inboxSeen=new(StringComparer.OrdinalIgnoreCase);
+    Dictionary<string,(long size,long stamp)> inboxSeen=new(StringComparer.OrdinalIgnoreCase);
     bool readingInbox;
     string inboxRoot="";
     // Observe only new content-addressed files, never open the game's database.
@@ -179,14 +180,14 @@ public sealed partial class Session
     public void ChooseInbox(string path)
     {
         if(path!="" && (!Path.IsPathFullyQualified(path) || !Directory.Exists(path) ||
-            Transfer.Inside(path,Config.DataFolder)))throw new IOException("请选择可访问的浏览器下载目录");
+            Transfer.Inside(path,Config.DataFolder)))throw new IOException("请选择可访问的 .osz 下载目录");
         Config=Config with {Inbox=path};
         Store.Save("settings",Config);
         InboxIssue="";
-        inboxSeen.Clear();
+        ReviewInbox();
         Changed?.Invoke();
     }
-    public void ReviewInbox() => inboxSeen.Clear();
+    public void ReviewInbox() => inboxSeen = new(StringComparer.OrdinalIgnoreCase);
 
     static (int set,int id)? ReadNewMap(string file)
     {
@@ -203,11 +204,15 @@ public sealed partial class Session
         return map!=null ? (map.Set,map.Id) : null;
     }
 
-    // Called on the UI timer. All file and ZIP reads run off the dispatcher.
+    static bool CanReceivePack(Job job) => job.Map.Set > 0 &&
+        (job.State == "待获取" || job.Sayo && job.State is "排队中" or "失败");
+
+    // Called on the UI timer and before starting chart downloads. Keep a snapshot
+    // of requested IDs so the worker never reads a partially updated selection.
     public async Task CheckArrivals()
     {
         if(readingInbox || Scanning || PreparingImport || shutdown.IsCancellationRequested)return;
-        var waiting=Jobs.Where(j=>j.State=="待获取" && j.Map.Set>0).Select(j=>j.Map.Set).ToHashSet();
+        var waiting=Jobs.Where(CanReceivePack).Select(j=>j.Map.Set).ToHashSet();
         if(waiting.Count==0){gameCandidates.Clear();musicChanged.Clear();return;}
         var arrivals = new HashSet<int>();
         if (Config.SayoEnabled && Config.SayoMusic != "")
@@ -215,14 +220,15 @@ public sealed partial class Session
                 if (musicChanged.TryRemove(entry)) arrivals.Add(entry.Key);
         string inbox=Config.Inbox;
         if(inbox=="" && gameCandidates.IsEmpty && arrivals.Count==0)return;
-        if(inbox!=inboxRoot){inboxSeen.Clear();inboxRoot=inbox;}
-        var known=new Dictionary<string,(long size,long stamp)>(inboxSeen,StringComparer.OrdinalIgnoreCase);
+        if(inbox!=inboxRoot){ReviewInbox();inboxRoot=inbox;}
+        var known=inboxSeen;
+        var targets=Jobs.Where(CanReceivePack).Select(j=>j.CopyForImport()).ToLookup(j=>j.Map.Set);
         var game=gameRoot;
         var ct=shutdown.Token;
         readingInbox=true;
         try
         {
-            var files=new Dictionary<int,string>();
+            var files=new Dictionary<string,string>();
             var installed=new List<(int set,int id)>();
             var seen=new Dictionary<string,(long size,long stamp)>(StringComparer.OrdinalIgnoreCase);
             await Task.Run(()=>
@@ -253,9 +259,20 @@ public sealed partial class Session
                         if(id>0 && !waiting.Contains(id))continue;
                         if(DateTime.UtcNow-info.LastWriteTimeUtc<TimeSpan.FromSeconds(1))continue;
                         using var locked=File.Open(file,FileMode.Open,FileAccess.Read,FileShare.Read);
-                        var charts=Archive.Read(file,false,false,ct);
+                        // An OPP or browser directory can contain several revisions of a set.
+                        // A stale or damaged archive must not hide another matching file.
+                        var charts=Archive.Read(file,false,id>0,ct);
                         var ids=charts.Select(c=>c.Set).Where(i=>i>0).Distinct().ToArray();
-                        if(ids.Length==1 && waiting.Contains(ids[0]))files.TryAdd(ids[0],file);
+                        if(ids.Length==1 && waiting.Contains(ids[0]) && (id<=0 || id==ids[0]))
+                        {
+                            if(id<=0) charts=Archive.Read(file,false,true,ct);
+                            foreach(var target in targets[ids[0]])
+                            {
+                                try { Transfer.VerifyTarget(target,charts); }
+                                catch(InvalidDataException) { continue; }
+                                files.TryAdd(target.Id,file);
+                            }
+                        }
                         seen[file]=signature;
                     }
                     catch(InvalidDataException)
@@ -269,35 +286,48 @@ public sealed partial class Session
             },ct);
             if(ct.IsCancellationRequested || Scanning || PreparingImport || Config.Inbox!=inbox || gameRoot!=game)return;
             InboxIssue="";
-            foreach(var entry in seen)inboxSeen[entry.Key]=entry.Value;
+            if(known!=inboxSeen) files.Clear();
+            else
+            {
+                // If a queued chart started downloading while we checked the ZIP,
+                // keep its pack eligible for the next poll after the transfer.
+                var eligible=Jobs.Where(CanReceivePack).Select(j=>j.Id).ToHashSet();
+                foreach(var entry in files)
+                    if(!eligible.Contains(entry.Key))seen.Remove(entry.Value);
+                foreach(var entry in seen)inboxSeen[entry.Key]=entry.Value;
+            }
             if(files.Count==0 && installed.Count==0 && arrivals.Count==0)return;
             bool changed=false;
-            foreach(var j in Jobs.Where(j=>j.State=="待获取"))
+            foreach(var j in Jobs.Where(CanReceivePack))
             {
-                if(installed.FirstOrDefault(m=>m.set==j.Map.Set) is {set:>0} hit)
+                if(j.State=="待获取" && installed.FirstOrDefault(m=>m.set==j.Map.Set) is {set:>0} hit)
                 {
                     Index.MarkInstalled(hit.set,hit.id);
                     j.State="已确认";j.Message="已在 lazer 识别到该谱面组";
                     j.ImportWhenReady=false;
                 }
-                else if(files.TryGetValue(j.Map.Set,out var path))
+                else if(files.TryGetValue(j.Id,out var path))
                 {
                     if(Index.InLazer(j.Map)) {j.State="已跳过";j.Message="游戏中已有";}
-                    else if(j.ImportWhenReady || Transfer.Inside(path,Config.Destination))
+                    else if(j.ImportWhenReady || j.Pack is { Browser: true } || Transfer.Inside(path,Config.Destination))
                     {
                         j.ImportFile=path;
-                        if(j.ImportWhenReady || Config.AutoImport)j.State="待导入";
+                        if (j.Pack is { Browser: true }) j.Output = path;
+                        if(j.ImportWhenReady || j.Pack == null && Config.AutoImport)j.State="待导入";
                         else {j.Output=path;j.State="已保存";Index.MarkSaved(j.Map);}
-                        j.Message="已接收浏览器下载";
+                        j.Message="已接收并校验 .osz";
                     }
                     else
                     {
                         j.Source=path;
                         j.Output=Path.Combine(Config.Destination,j.Map.Set+".osz");
-                        j.State="排队中";j.Message="已匹配浏览器下载";
+                        j.State="排队中";j.Message="已匹配下载目录中的 .osz";
                     }
                     j.Network=null;
                     j.Sayo=false;
+                    j.Retries=0;
+                    j.MissingAudio="";
+                    j.NeedsFullPack=false;
                 }
                 else if (j.WaitingAudio && arrivals.Contains(j.Map.Set) && Config.SayoEnabled && Config.SayoMusic != "")
                     Transfer.Resolve(j, Index, Config);

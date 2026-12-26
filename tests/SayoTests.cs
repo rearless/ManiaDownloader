@@ -100,7 +100,7 @@ static class SayoTests
         await Until(() => special.WaitingPack && monitor.WaitingAudio);
         check(special.SheetCount == 2 && special.Label == "待完整包" && !File.Exists(special.Output),
             "keep all virtual track charts pending a complete package");
-        check(session.Index.Maps.Any(c => c.Id == 805 && c.Source.Contains("SayoBot") && c.Analysis?.Count == 100)
+        check(session.Index.Maps.Any(c => c.Id == 805 && c.Source.Contains("已下载谱面") && c.Analysis?.Count == 100)
             && !session.Index.Has(monitor.Map) && session.Index.Package(monitor.Map) == null,
             "standalone chart has local analysis but no ownership or package");
         var songs = Path.Combine(music, "125 Example Song");

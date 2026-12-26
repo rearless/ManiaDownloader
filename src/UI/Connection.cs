@@ -13,7 +13,7 @@ public partial class MainView
     void ChooseBrowserFolder()
     {
         var dialog=new Microsoft.Win32.OpenFolderDialog {
-            Title="接收浏览器下载的 .osz（只匹配待获取清单）",
+            Title="选择 OPP 或浏览器保存 .osz 的目录（仅匹配队列任务）",
             InitialDirectory=vm.Config.Inbox=="" ? BrowserDownloads() : vm.Config.Inbox
         };
         if(dialog.ShowDialog(this)!=true)return;
@@ -162,9 +162,9 @@ public partial class MainView
         if (!vm.Scanning && vm.Config.SayoEnabled)
         {
             var cached = vm.Jobs.Count(j => j.WaitingAudio);
-            summary = $"SayoBot 已启用   ·   待音频 {cached:N0} 组";
+            summary = $"{chartSources[vm.Config.ChartSource]}   ·   待音频 {cached:N0} 组";
         }
-        else if (!vm.Scanning && !enabled) summary = "SayoBot 可批量获取 .osu 谱面文本";
+        else if (!vm.Scanning && !enabled) summary = "下载谱包   ·   6 个镜像与 osu! 官网";
         var actions=Row();
         if(inbox!="")actions.Children.Add(Flat("停止接收",()=>vm.ChooseInbox("")));
         if(vm.Config.Game!="" && (seriesJob!=null || vm.Jobs.Any(x=>x.State=="待获取")))
@@ -173,11 +173,13 @@ public partial class MainView
             actions.Children.Add(Btn(seriesJob==null?"连续看谱":"停止连续",()=>{if(seriesJob==null)NextOfficial();else EndSeries();},
                 Soft,seriesJob==null?Green:Gold).Tip("在 lazer 打开首项，游戏内下载完成后自动打开下一项。每组都由你在游戏里点击下载。").Space(0,0,7));
         }
-        actions.Children.Add(Btn(inbox=="" ? "接收官网下载":"更改接收目录",ChooseBrowserFolder,Soft,Light,"\uE8B7")
-            .Tip("选择浏览器保存 .osz 的文件夹，接收其中与清单匹配的文件"));
+        actions.Children.Add(Btn(inbox=="" ? "接收 .osz":"更改接收目录",ChooseBrowserFolder,Soft,Light,"\uE8B7")
+            .Tip("选择 OPP 或浏览器保存 .osz 的文件夹，按谱面组和难度匹配，保留原件"));
         actions.Children.Add(networkButton=Btn("联网文件库",ConnectLibrary,Soft,Pink,"\uE753").Space(7));
-        actions.Children.Add(sayoButton=Hot("SayoBot 下载",OpenSayo,"\uE896").Space(7));
-        string second=inbox=="" ? vm.Config.SayoEnabled ? "谱面目录   ·   " + SayoCharts.Root(vm.Config) : "搭配本地音频自动打包，或接收完整 .osz。" :
+        actions.Children.Add(sayoButton=Btn("仅 .osu",OpenSayo,Soft,Light).Tip("下载谱面文本并匹配本地音频").Space(7));
+        actions.Children.Add(packButton=Btn("下载谱包",DownloadPending,Aqua,"#112C35","\uE896",36)
+            .Tip("为待获取、失败和排队中的单谱任务选择谱包下载源").Space(7));
+        string second=inbox=="" ? vm.Config.SayoEnabled ? "谱面目录   ·   " + SayoCharts.Root(vm.Config) : "可接收 OPP 或浏览器保存的完整 .osz。" :
             vm.InboxIssue!="" ? vm.InboxIssue : "接收 .osz   ·   "+inbox;
         var lines=Col(T(summary,13,Light,true).Tip(summary),T(second,11.5,Muted).Tip(second).Space(0,5));
         return Box(Dock(lines.Space(0,0,8),actions),Ui.Panel,12);

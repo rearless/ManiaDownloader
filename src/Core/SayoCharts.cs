@@ -1,20 +1,11 @@
 using System.IO.Compression;
-using System.Net;
 using System.Net.Http;
 
 namespace Mania;
 
-// SayoBot supplies only text gameplay data. Audio is read only from the selected local folder.
+// Keep the 1.5 cache layout so either source can reuse verified charts offline.
 public static class SayoCharts
 {
-    const int Limit = 16 * 1024 * 1024;
-    static readonly HttpClient client = new(new SocketsHttpHandler
-    {
-        AllowAutoRedirect = false, UseCookies = false, AutomaticDecompression = DecompressionMethods.All,
-        ConnectTimeout = TimeSpan.FromSeconds(12), PooledConnectionLifetime = TimeSpan.FromMinutes(5)
-    });
-    static readonly SemaphoreSlim gate = new(1);
-    static DateTimeOffset next;
     public static string Root(Settings s) => Path.Combine(s.Destination, "SayoBot");
     static string Folder(Job j, Settings s) => Path.Combine(Root(s), j.Map.Set.ToString());
     static int[] Ids(Job j) => j.Requested.Append(j.Map.Id).Where(n => n > 0).Distinct().Order().ToArray();
@@ -23,8 +14,8 @@ public static class SayoCharts
         : $"已存 {j.SheetCount} 张 .osu  ·  缺少 {j.Map.Set}\\{j.MissingAudio}";
     public static string Error(Exception e) => e switch
     {
-        HttpRequestException h => h.StatusCode.HasValue ? $"SayoBot 返回 HTTP {(int)h.StatusCode}" : "无法连接 SayoBot，请检查网络",
-        OperationCanceledException => "SayoBot 请求超时",
+        HttpRequestException h => h.StatusCode.HasValue ? $"HTTP {(int)h.StatusCode}" : "无法连接，请检查网络",
+        OperationCanceledException => "请求超时",
         _ => e.Message
     };
 
@@ -51,7 +42,7 @@ public static class SayoCharts
         j.Source = "";
         j.Output = Path.Combine(s.Destination, j.Map.Set + ".osz");
         j.State = "排队中";
-        j.Message = "SayoBot · 等待匹配谱面";
+        j.Message = "等待匹配谱面";
         j.Retries = 0;
         j.Done = j.Total = 0;
     }
@@ -63,86 +54,15 @@ public static class SayoCharts
         name.EndsWith(".osu", StringComparison.Ordinal) && name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 &&
         Uri.UnescapeDataString(url.Segments[^1]) == name;
 
-    static async Task<byte[]> Get(Uri url, string? name, CancellationToken ct)
-    {
-        for (int redirects = 0; redirects <= 3; redirects++)
-        {
-            if (name != null && !ChartAddress(url, name))
-                throw new InvalidDataException("SayoBot 谱面地址不匹配");
-            await gate.WaitAsync(ct);
-            try
-            {
-                var delay = next - DateTimeOffset.UtcNow;
-                if (delay > TimeSpan.Zero) await Task.Delay(delay, ct);
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                timeout.CancelAfter(TimeSpan.FromSeconds(32));
-                using var req = new HttpRequestMessage(HttpMethod.Get, url);
-                req.Headers.UserAgent.ParseAdd("ManiaDownloader/1.5");
-                next = DateTimeOffset.UtcNow.AddSeconds(1);
-                using var response = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-                int status = (int)response.StatusCode;
-                if (name != null && status is 301 or 302 or 303 or 307 or 308 && response.Headers.Location is { } location)
-                {
-                    url = new Uri(url, location);
-                    continue;
-                }
-                if (status is 429 or 503)
-                {
-                    var wait = response.Headers.RetryAfter;
-                    var seconds = (wait?.Delta ?? (wait?.Date - DateTimeOffset.UtcNow) ?? TimeSpan.FromSeconds(20)).TotalSeconds;
-                    next = DateTimeOffset.UtcNow.AddSeconds(Math.Clamp(seconds, 2, 86400));
-                    throw new IOException("SayoBot 暂时限流，请稍后重试");
-                }
-                if (status is 400 or 404 or 410)
-                    throw new InvalidDataException($"SayoBot 未找到对应谱面（HTTP {status}）");
-                response.EnsureSuccessStatusCode();
-                var mime = response.Content.Headers.ContentType?.MediaType?.ToLowerInvariant();
-                if (status != 200 || response.Content.Headers.ContentLength > Limit ||
-                    !(name == null && mime == "text/html") &&
-                    mime is not (null or "text/plain" or "application/json" or "application/octet-stream" or "binary/octet-stream"))
-                    throw new InvalidDataException("SayoBot 响应格式或大小异常");
-                using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
-                using var data = new MemoryStream();
-                byte[] buffer = new byte[32768];
-                int n;
-                while ((n = await stream.ReadAsync(buffer, timeout.Token)) > 0)
-                {
-                    if (data.Length + n > Limit) throw new InvalidDataException("谱面超过 16 MiB");
-                    data.Write(buffer, 0, n);
-                    if (name != null && data.Length >= 32 && data.Length - n < 32 &&
-                        data.GetBuffer().AsSpan(0, 32).IndexOf("osu file format"u8) < 0)
-                        throw new InvalidDataException("SayoBot 未返回 .osu 文本");
-                }
-                return data.ToArray();
-            }
-            finally { gate.Release(); }
-        }
-        throw new InvalidDataException("SayoBot 重定向过多");
-    }
-
-    static async Task<JsonElement> Metadata(int set, CancellationToken ct)
-    {
-        var bytes = await Get(new Uri($"https://api.sayobot.cn/v2/beatmapinfo?0={set}"), null, ct);
-        try
-        {
-            using var doc = JsonDocument.Parse(bytes);
-            var result = doc.RootElement;
-            if (result.Num("status") != 0 || result.Field("data").Id("sid") != set)
-                throw new InvalidDataException("SayoBot 未收录这个谱面组");
-            return result.Field("data").Clone();
-        }
-        catch (JsonException) { throw new IOException("SayoBot 谱面详情响应异常"); }
-    }
-
     static (string name, int keys) Entry(JsonElement data, int id)
     {
         var diff = data.Field("bid_data").Items().FirstOrDefault(d => d.Id("bid") == id);
         int keys = diff.Id("CS");
         if (diff.Num("mode") != 3 || keys is < 1 or > 18)
-            throw new InvalidDataException($"SayoBot 未找到 mania 难度 {id}");
+            throw new InvalidDataException($"未找到 mania 难度 {id}");
         string raw = $"{data.Text("artist")} - {data.Text("title")} ({data.Text("creator")}) [{diff.Text("version")}].osu";
         string name = string.Concat(raw.Split(Path.GetInvalidFileNameChars())).TrimStart();
-        if (name.Length > 255) throw new InvalidDataException("SayoBot 谱面文件名过长");
+        if (name.Length > 255) throw new InvalidDataException("谱面文件名过长");
         return (name, keys);
     }
 
@@ -199,13 +119,16 @@ public static class SayoCharts
         finally { File.Delete(tmp); }
     }
 
-    public static async Task<bool> Download(Job j, Settings s, CancellationToken ct)
+    public static Task<bool> Download(Job j, Settings s, CancellationToken ct) =>
+        Download(j, s, ct, ChartClient.Shared);
+
+    internal static async Task<bool> Download(Job j, Settings s, CancellationToken ct, ChartClient client)
     {
         ct.ThrowIfCancellationRequested();
         Transfer.Validate(s);
         int set = j.Map.Set;
         if (!s.SayoEnabled || set <= 0 || j.Map.Id <= 0 || j.Output != Path.Combine(s.Destination, set + ".osz"))
-            throw new InvalidDataException("请重新匹配 SayoBot 任务");
+            throw new InvalidDataException("请重新匹配谱面下载任务");
         var ids = Ids(j);
         var folder = Folder(j, s);
         CheckPath(folder);
@@ -215,29 +138,79 @@ public static class SayoCharts
         j.SheetCount = 0;
         j.Done = j.Total = 0;
         j.NeedsFullPack = false;
-        JsonElement? metadata = null;
+        Task<JsonElement>? metadata = null;
+        ChartRoute[] sources = s.ChartSource switch
+        {
+            ChartRoute.OfficialOnly => [ChartRoute.OfficialOnly],
+            ChartRoute.SayoOnly => [ChartRoute.SayoOnly],
+            ChartRoute.OfficialFirst => [ChartRoute.OfficialOnly, ChartRoute.SayoOnly],
+            ChartRoute.SayoFirst => [ChartRoute.SayoOnly, ChartRoute.OfficialOnly],
+            _ => throw new InvalidDataException("请重新选择谱面下载源")
+        };
+
+        async Task<(byte[] bytes, string audio)> Fetch(int id, int keys, string path)
+        {
+            List<string> errors = [];
+            bool allTransient = true;
+            j.Message = "正在等待下载源可用";
+            await client.WaitForSource(s.ChartSource, ct);
+            foreach (var source in sources)
+            {
+                ct.ThrowIfCancellationRequested();
+                string label = source == ChartRoute.OfficialOnly ? "osu! 官网" : "SayoBot";
+                j.Message = $"{label} · 正在下载第 {j.SheetCount + 1} / {ids.Length} 张谱面";
+                try
+                {
+                    byte[] bytes;
+                    int expected = keys;
+                    if (source == ChartRoute.OfficialOnly)
+                        bytes = await client.Official(id, ct);
+                    else
+                    {
+                        // Cache the metadata task, including a failed lookup, for this set only.
+                        metadata ??= client.Metadata(set, ct);
+                        var entry = Entry(await metadata, id);
+                        if (keys > 0 && entry.keys != keys)
+                            throw new InvalidDataException($"难度 {id} 的键数有变化");
+                        expected = entry.keys;
+                        bytes = await client.SayoFile(set, entry.name, ct);
+                    }
+                    ct.ThrowIfCancellationRequested();
+                    return (bytes, ValidateChart(bytes, path, set, id, expected));
+                }
+                catch (Exception e) when (e is HttpRequestException or OperationCanceledException or
+                    InvalidDataException or IOException or UriFormatException)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    allTransient &= e is HttpRequestException or OperationCanceledException or IOException;
+                    errors.Add($"{label} {Error(e)}");
+                }
+            }
+            var message = $"难度 {id} · " + string.Join("  /  ", errors);
+            // A reachable source reporting a missing/invalid difficulty is an
+            // item failure, not a network outage that should pause the queue.
+            if (allTransient) throw new IOException(message);
+            throw new InvalidDataException(message);
+        }
+
         var audio = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (int id in ids)
         {
             ct.ThrowIfCancellationRequested();
-            j.Message = $"SayoBot · 正在核对第 {j.SheetCount + 1} / {ids.Length} 张谱面";
+            j.Message = $"正在核对第 {j.SheetCount + 1} / {ids.Length} 张谱面";
             var path = Path.Combine(folder, id + ".osu");
-            int keys = id == j.Map.Id ? j.Map.Keys : 0;
-            if (Regular(path, Limit))
+            int keys = j.KeysFor(id);
+            if (Regular(path, ChartClient.Limit))
             {
                 var bytes = await File.ReadAllBytesAsync(path, ct);
                 audio.Add(ValidateChart(bytes, path, set, id, keys));
             }
             else
             {
-                metadata ??= await Metadata(set, ct);
-                var entry = Entry(metadata.Value, id);
-                if (keys > 0 && entry.keys != keys)
-                    throw new InvalidDataException($"SayoBot 难度 {id} 的键数有变化");
-                var url = new Uri($"https://dl.sayobot.cn/beatmaps/files/{set}/{Uri.EscapeDataString(entry.name)}");
-                var bytes = await Get(url, entry.name, ct);
-                audio.Add(ValidateChart(bytes, path, set, id, entry.keys));
-                await SaveNew(path, bytes, ct);
+                var chart = await Fetch(id, keys, path);
+                // A local write failure must never trigger another provider.
+                await SaveNew(path, chart.bytes, ct);
+                audio.Add(chart.audio);
             }
             j.SheetCount++;
         }

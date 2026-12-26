@@ -9,7 +9,7 @@ public partial class MainView
         foreach (var (j, (p, t)) in progress)
         {
             p.Value = j.Total > 0 ? 100d * j.Done / j.Total : 0;
-            p.IsIndeterminate = j.Sayo && j.Total == 0;
+            p.IsIndeterminate = (j.Sayo || j.Pack != null) && j.Total == 0;
             t.Text = p.IsIndeterminate ? j.Message : $"{p.Value:0}%   {j.Done / 1048576d:0.0} / {j.Total / 1048576d:0.0} MB   {j.Message}";
         }
     }
@@ -81,7 +81,7 @@ public partial class MainView
             var actions = Row();
             if (!history)
             {
-                if (j.State is "排队中" or "获取中" or "重试中" or "待导入")
+                if (j.State is "排队中" or "获取中" or "重试中" or "待导入" || j.State == "待获取" && j.Pack is { Browser: true })
                     actions.Children.Add(Flat("暂停", () => vm.Pause(j)));
                 if (j.State == "待获取" && j.Map.Set>0)
                 {
@@ -96,6 +96,8 @@ public partial class MainView
                     actions.Children.Add(Flat("官网",()=>ShowOfficial(j.Map,false),"\uE8A7")
                         .Tip("打开 osu! 官方谱面页，在浏览器中登录并选择下载。默认自动接收系统下载目录中的匹配谱包"));
                 }
+                if (j.Map.Set > 0 && j.State is "失败" or "已暂停" or "待获取")
+                    actions.Children.Add(Flat(j.Pack == null ? "下载" : "换源", () => OpenPackDialog([j.Map], previous: j.Pack)));
                 if (j.State is "失败" or "已暂停")
                     actions.Children.Add(Flat(j.State == "失败" ? "重试" : "继续", () => vm.Resume(j)));
                 if (!j.Finished && j.State != "导入中")
@@ -122,16 +124,17 @@ public partial class MainView
         }
         UpdateProgress();
         var msg = history ? "“已发送”表示已交给游戏。“已确认”表示已识别谱面文件，最终结果请在游戏中查看。" :
+            all.Any(j => j.Pack != null) ? "谱包按确认下载时的选项处理。下载失败时，可悬停查看原因或点击「换源」。" :
             vm.Config.SayoEnabled && vm.Jobs.Any(j => j.WaitingAudio || j.WaitingPack) ?
-                "待音频可在 SayoBot 下载中指定目录。待完整包需要匹配已有 .osz。文件齐全后按任务设置导入。" :
+                "可点「下载谱包」获取 .osz，或在「仅 .osu」中指定本地音频目录。" :
             vm.Jobs.Any(j => j.ImportWhenReady && !j.Finished) ? "全部导入每批最多发送 30 组。全部暂停会暂停尚未发送的批次和待匹配的导入任务。" :
-            vm.Config.Library == "" && !vm.Config.Remote.Enabled ? "可从官网或 lazer 获取，未匹配的谱面会保留在待获取清单。" : vm.Config.AutoImport ? "获取完成后自动发送给 lazer" : "仅保存文件，稍后可批量导入";
+            vm.Config.Library == "" && !vm.Config.Remote.Enabled ? "点「下载谱包」批量选择来源，或在单条任务中点「下载」。" : vm.Config.AutoImport ? "获取完成后自动发送给 lazer" : "仅保存文件，稍后可批量导入";
         content.Content = Frame(Scroll(list), top, Para(msg).Space(0, 12)).Space(26, 22, 26, 20);
     }
     void ShowDialogTest(Action open, string name)
     {
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
-        timer.Tick += (_, _) =>
+        timer.Tick += async (_, _) =>
         {
             timer.Stop();
             var dialog = OwnedWindows.Cast<Window>().FirstOrDefault();
@@ -139,6 +142,12 @@ public partial class MainView
                 return;
             try
             {
+                if (name == "pack-confirm" && packSelector != null && packConfirm != null)
+                {
+                    packSelector.SelectedItem = "osu.direct";
+                    packConfirm.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    return;
+                }
                 var bmp = new RenderTargetBitmap((int)dialog.ActualWidth, (int)dialog.ActualHeight, 96, 96, PixelFormats.Pbgra32);
                 var surface = new DrawingVisual();
                 using (var dc = surface.RenderOpen())
@@ -147,6 +156,33 @@ public partial class MainView
                     dc.DrawRectangle(new VisualBrush(el), null, new Rect(el.Margin.Left,el.Margin.Top,el.ActualWidth,el.ActualHeight));
                 }
                 bmp.Render(surface);
+                if (name == "pack" && packSelector is { } selector)
+                {
+                    if (selector.Items.Count != 7 || selector.SelectedIndex != 0) throw new Exception("下载源列表不正确");
+                    for (int i = 6; i >= 0; i--) selector.SelectedIndex = i;
+                    var popup = (System.Windows.Controls.Primitives.Popup)selector.Template.FindName("PART_Popup", selector);
+                    var drop = (FrameworkElement)popup.Child;
+                    drop.Opacity = 0;
+                    selector.IsDropDownOpen = true;
+                    await Task.Delay(240);
+                    if (!popup.IsOpen || drop.ActualHeight < 100 || drop.ActualWidth < 100)
+                        throw new Exception("下载源菜单未正确展开");
+                    var pos = selector.TranslatePoint(new Point(0, selector.ActualHeight), el);
+                    var open = new RenderTargetBitmap(bmp.PixelWidth, bmp.PixelHeight, 96, 96, PixelFormats.Pbgra32);
+                    var content = new DrawingVisual();
+                    using (var dc = content.RenderOpen())
+                    {
+                        dc.DrawImage(bmp, new Rect(0, 0, bmp.Width, bmp.Height));
+                        drop.Opacity = 1;
+                        dc.DrawRectangle(new VisualBrush(drop), null, new Rect(pos.X, pos.Y, drop.ActualWidth, drop.ActualHeight));
+                    }
+                    open.Render(content);
+                    selector.IsDropDownOpen = false;
+                    var menu = new PngBitmapEncoder();
+                    menu.Frames.Add(BitmapFrame.Create(open));
+                    using var output = File.Create(Path.Combine(preview!, "pack-menu.png"));
+                    menu.Save(output);
+                }
                 var png = new PngBitmapEncoder();
                 png.Frames.Add(BitmapFrame.Create(bmp));
                 using var stream = File.Create(Path.Combine(preview!, name + ".png"));
@@ -176,9 +212,57 @@ public partial class MainView
             using var stream = File.Create(Path.Combine(preview!, name + ".png"));
             png.Save(stream);
         }
+        if (App.PackCheck)
+        {
+            await vm.Scan();
+            vm.Jobs.Add(new Job { Map = new Chart { Set = 2524578, Id = 5575749, Keys = 7,
+                Title = "DIMENSION TRAVERSE! (Short Ver.)", Artist = "Neko Hacker feat. mochari" } });
+            Navigate(1);
+            await Save("pack-queue");
+            if (packButton is not { IsLoaded: true }) throw new Exception("未加载下载谱包按钮");
+            ShowDialogTest(() => packButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)), "pack");
+            if (!File.Exists(Path.Combine(preview!, "pack-menu.png")) || vm.Jobs[0].Pack != null || vm.Sent.Count > 0)
+                throw new Exception("下载源菜单或取消操作异常");
+            Width = 930; Height = 615;
+            await Save("pack-compact");
+            // Confirm with a local, synthetic package to exercise the real button
+            // and the save-only path without contacting any external mirror.
+            Directory.CreateDirectory(vm.Config.Destination);
+            var path = Path.Combine(vm.Config.Destination, "2524578.osz");
+            using (var zip = System.IO.Compression.ZipFile.Open(path, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                using var writer = new StreamWriter(zip.CreateEntry("test.osu").Open());
+                writer.WriteLine("""
+                    osu file format v14
+                    [General]
+                    Mode:3
+                    [Metadata]
+                    BeatmapID:5575749
+                    BeatmapSetID:2524578
+                    Title:Test
+                    [Difficulty]
+                    CircleSize:7
+                    [HitObjects]
+                    50,192,100,1,0,0:0:0:0:
+                    90,192,500,1,0,0:0:0:0:
+                    """);
+            }
+            ShowDialogTest(() => packButton!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)), "pack-confirm");
+            using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while (vm.Jobs[0].State is "排队中" or "获取中") await Task.Delay(50, stop.Token);
+            if (vm.Jobs[0].State != "已保存" || vm.Jobs[0].Output != path || vm.Sent.Count != 0 ||
+                vm.Store.LoadSettings().LastPack is not { Provider: "osudirect", Import: false })
+                throw new Exception("确认下载或保存选项异常");
+            Navigate(0);
+            await Save("pack-search");
+            File.WriteAllText(Path.Combine(preview!, "done.txt"), "Pack UI | 7 sources | verified dropdown, cancel and confirm with cached fixture | no external download or launch");
+            Close();
+            return;
+        }
         if (App.SayoCheck)
         {
-            // Check the published executable against the same public 7K chart as --sayo.
+            // Exercise each selected source in isolation.
+            var source = vm.Config.ChartSource;
             await vm.Scan();
             if (!vm.Scanned || vm.Jobs.Count != 0) throw new Exception("SayoBot 隔离目录异常");
             var job = new Job
@@ -194,8 +278,8 @@ public partial class MainView
             ShowDialogTest(() => sayoButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)), "sayo-start");
             using var cutoff = new CancellationTokenSource(TimeSpan.FromMinutes(3));
             while (job.State is "排队中" or "获取中" or "重试中") await Task.Delay(80, cutoff.Token);
-            if (!job.WaitingAudio || vm.Sent.Count != 0 || File.Exists(job.Output))
-                throw new Exception($"SayoBot 窗口下载失败 · {job.Label} {job.Message}");
+            if (!job.WaitingAudio || vm.Sent.Count != 0 || File.Exists(job.Output) || vm.Store.LoadSettings().ChartSource != source)
+                throw new Exception($"{source} 窗口下载失败 · {job.Label} {job.Message}");
             await Save("sayo-result");
             await vm.Scan();
             var chart = vm.Index.Maps.Single(c => c.Id == job.Map.Id);
@@ -204,7 +288,7 @@ public partial class MainView
             ShowDialogTest(() => Details(chart), "sayo-analysis");
             if (!File.Exists(Path.Combine(preview!, "sayo-analysis.png"))) throw new Exception("未显示分析");
             File.WriteAllText(Path.Combine(preview!, "done.txt"),
-                $"SayoBot UI | clicked batch download | verified {chart.Set}/{chart.Id} 7K | {chart.Analysis!.Count} notes | no submission | analysis dialog ok");
+                $"{source} UI | clicked batch download | verified {chart.Set}/{chart.Id} 7K | {chart.Analysis!.Count} notes | no submission | analysis dialog ok");
             Close();
             return;
         }

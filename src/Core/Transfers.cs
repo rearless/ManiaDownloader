@@ -17,6 +17,7 @@ public class Job
     public bool ImportWhenReady { get; set; }
     public string ImportFile { get; set; } = "";
     public bool Sayo { get; set; }
+    public PackPlan? Pack { get; set; }
     public string SheetFolder { get; set; } = "";
     public int SheetCount { get; set; }
     public string MissingAudio { get; set; } = "";
@@ -40,6 +41,22 @@ public class Job
         get; set;
     }
     public int[] Requested { get; set; } = [];
+    public Dictionary<int, int> RequestedKeys { get; set; } = [];
+    public int KeysFor(int id) => id == Map.Id && Map.Keys > 0 ? Map.Keys : RequestedKeys.GetValueOrDefault(id);
+    public void Include(IEnumerable<Chart> charts)
+    {
+        // Import plans are shallow copies. Replace both collections so a cancelled
+        // plan cannot change a live job, even when it adds a different key mode.
+        var keys = new Dictionary<int, int>(RequestedKeys);
+        var ids = new HashSet<int>(Requested);
+        foreach (var c in charts.Where(c => c.Id > 0))
+        {
+            ids.Add(c.Id);
+            if (c.Keys > 0) keys[c.Id] = c.Keys;
+        }
+        Requested = ids.ToArray();
+        RequestedKeys = keys;
+    }
     public string When { get; set; } = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
     [JsonIgnore] public bool Finished => State is "已保存" or "已发送" or "已确认" or "已跳过" or "已取消";
     [JsonIgnore] public string Part => Output + "." + Id + ".part";
@@ -77,6 +94,11 @@ public static class Transfer
         var previous=j.Network;
         j.Network=null;
         j.Sayo=false;
+        if (j.Pack is { } plan)
+        {
+            plan.Resolve(j, index);
+            return;
+        }
         if (j.ImportWhenReady) ResolveImport(j,index,s);
         else ResolveLocal(j,index,s);
         if (j.State!="待获取" || !s.Remote.Enabled || index.Remote is not { } listing ||
@@ -147,8 +169,9 @@ public static class Transfer
     }
     public static void VerifyTarget(Job j, List<Chart> maps)
     {
+        bool Missing(int id) => !maps.Any(c => c.Id == id && (j.KeysFor(id) == 0 || j.KeysFor(id) == c.Keys));
         if (j.Map.Set > 0 && (!maps.Any(c => c.Set == j.Map.Set) || maps.Any(c=>c.Set>0 && c.Set!=j.Map.Set)) ||
-            j.Map.Id>0 && !maps.Any(c=>c.Id==j.Map.Id) || j.Requested.Any(id => !maps.Any(c => c.Id == id)))
+            j.Map.Id > 0 && Missing(j.Map.Id) || j.Requested.Any(Missing))
             throw new InvalidDataException("谱包缺少目标谱面或版本不符");
     }
     static async Task<byte[]> Digest(string path, CancellationToken ct)

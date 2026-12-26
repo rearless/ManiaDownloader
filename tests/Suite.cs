@@ -216,10 +216,12 @@ static class Suite
         check(flow.Index.InLazer(flow.Index.Maps.First(c => c.Set == 104)) && !flow.Index.InLazer(first), "installed separate from saved");
         await flow.Import([(existingPack, null)]);
         check(captured.Count == 0 && File.Exists(existingPack), "already installed skips manual import");
+        // Sent is populated before SaveJobs. Wait for the completion notification
+        // so reopening the database below cannot race the two persistence writes.
+        var imported = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        flow.Changed += () => { if (!flow.Importing && flow.Sent.Count > 0) imported.TrySetResult(); };
         flow.Enqueue(flow.Index.Maps.Where(c => c.Set == 102));
-        var deadline = Stopwatch.StartNew();
-        while (flow.Sent.Count == 0 && deadline.Elapsed.TotalSeconds < 8)
-            await Task.Delay(30);
+        await imported.Task.WaitAsync(TimeSpan.FromSeconds(8));
         check(flow.Jobs.Count == 1 && flow.Jobs.Single().State == "已发送" && captured.Single().ArgumentList.Count == 1, "automatic queue through staged dispatch");
         check(flow.Index.Has(flow.Jobs.Single().Map) && File.Exists(fresh) && File.Exists(flow.Jobs.Single().Output), "immediate dedup and preservation");
         var newSession = new Session(store);
@@ -232,5 +234,7 @@ static class Suite
         await BulkImportTests.Run(store,check,Data);
         await NetworkTests.Run(store,check,Data);
         await SayoTests.Run(store,check,Data);
+        await ChartSourceTests.Run(store,check,Data);
+        await PackTests.Run(store,check,Data);
     }
 }

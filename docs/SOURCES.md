@@ -38,16 +38,41 @@
 
 只在用户进入“我的数据”后查询。API 不触发网站重新计算。未评级、隐私限制或账号不可用时显示对应提示。雷达图不把缺失项补成零，少于三个已知维度时直接列出数值。程序不会把游玩记录、账号 ID 或个人截图写进分发包。
 
-## SayoBot 谱面文本
+## 选择谱包下载源
+
+1.6 参考 OPP 的[来源选项](https://github.com/osuplusplus/OPP/blob/eef646046fbadef67ea36d9846134b989d7add0c/src/features/beatmap-downloads/providers.ts)和[各镜像参数](https://github.com/osuplusplus/OPP/blob/eef646046fbadef67ea36d9846134b989d7add0c/src-tauri/src/features/online_beatmaps/providers.rs#L93-L165)，通过独立的 C# 客户端实现。src/UI/PackDialog.cs 提供选择窗口，src/Core/PackClient.cs 处理谱包来源和校验。确认前不会向镜像发送请求。
+
+| 选项 | 主机 | 不包含视频时的参数 |
+|---|---|---|
+| 小夜 Sayobot | dl.sayobot.cn | novideo 路径段 |
+| osu.direct | osu.direct | noVideo=true |
+| Nekoha Mirror | mirror.nekoha.moe | noVideo=1 |
+| Catboy | catboy.best | novideo=true |
+| Nerinyan | api.nerinyan.moe | noVideo=true |
+| Hinai | mirror.hinamizawa.ai | novideo=true |
+| osu! 官网（浏览器） | osu.ppy.sh | 由用户在浏览器选择 |
+
+每批确认后保存下载计划，任务恢复时沿用。自动换源先试首选，再按上表前五行去重，Hinai 仅手动选择。镜像请求只含谱面组 ID、视频选项和常规 HTTP 信息，不发送 Tracker 密钥、WebDAV 密码或浏览器登录信息。各来源请求间隔至少一秒，按 Retry-After 限流。HTTPS 只允许当前镜像域名和其子域内最多四次重定向，端口限 443，小夜另允许 25225。响应头等待 20 秒，无数据等待 15 秒，单次传输最多 3 分钟。二进制响应上限 256 MiB，JSON 字节数组包装响应上限 64 MiB。
+
+仅下载有权获取的谱包。临时文件在目标目录中写入，核对 ZIP 结构、条目 CRC、mania 难度、组 ID 和所选难度后才改名，失败或取消时清理临时文件。镜像不续传。目标文件已经存在时重新验证并复用，校验不通过时保留原件。第三方节点可能限流、需要访问权限或变更接口，不能保证每个来源都收录每张谱面。
+
+## 官网与 SayoBot 谱面文本
+
+1.6 参考了 OPP 的[按难度 ID 获取 .osu](https://github.com/osuplusplus/OPP/blob/eef646046fbadef67ea36d9846134b989d7add0c/src-tauri/src/features/online_beatmaps/providers.rs#L224-L233)、[逐源校验和回退](https://github.com/osuplusplus/OPP/blob/eef646046fbadef67ea36d9846134b989d7add0c/src-tauri/src/features/online_beatmaps/download.rs)与[先写临时文件再改名](https://github.com/osuplusplus/OPP/blob/eef646046fbadef67ea36d9846134b989d7add0c/src-tauri/src/features/online_beatmaps/batch.rs#L209-L315)的设计。OPP 的整包镜像列表与单谱来源是两套不同的接口。本程序独立实现单谱双源下载。完整 .osz 可从用户选择的 OPP 输出目录、浏览器下载目录或已授权的本地和 WebDAV 库接收。
+
+- 官网源仅向 osu.ppy.sh 请求 GET /osu/{难度ID}。不发送 Cookie 或密钥，不跟随重定向。按难度 ID 直取可避免推算文件名时的字符差异。[测试样本](https://osu.ppy.sh/osu/5575749)返回 .osu 文本。接口可用性按实际请求为准。
+- ChartSource 支持 OfficialFirst、SayoFirst、OfficialOnly 和 SayoOnly。随包配置默认 OfficialFirst，首次使用仍需手动启用。旧配置无此字段时按 SayoOnly 处理。只在首选请求或校验失败后尝试备用源，取消、读取本地缓存和写盘错误不会触发换源。限流等待按来源隔离，单个来源连接失败或超时后等待 15 秒再试该来源。
+- 缓存与网络响应均须通过 mania 格式、谱面组、难度 ID 和已知键数校验。新任务逐难度保留键数，旧任务若没有附加难度的键数则复核可用字段。下载队列以原有 SayoBot 目录保存两个来源的谱面，单张文本不计为已拥有的完整包。
+- 接收目录只匹配第一层的 .osz，忽略 OPP 的临时文件和备份。先检查组号、所选难度和已知键数，不接受仅按标题猜测的版本。损坏或缺少目标难度的同组文件不阻止后续文件匹配。接收时检查归档内容与 CRC，保留原件。
 
 用户选定的[小夜资源站](https://osu.sayobot.cn/home)提供按谱面组查询的服务，可参考[站点帮助](https://osu.sayobot.cn/support)。以下兼容方式来自本版本的接口实测，第三方可能变更返回格式或节点。
 
 - 仅在启用后使用。对正数谱面组 ID 请求 api.sayobot.cn 的 v2/beatmapinfo，按 sid、bid_data.bid、mode、CS 筛选。按曲师、标题、谱师和难度名推算 .osu 文件名，只请求对应的文本。站点可能返回 text/html 类型的 JSON，仍须解析并验证内容。未提供稳定的原始文件名时可能匹配失败。
-- HTTPS 请求串行，间隔至少一秒，限制重定向三次，只接受 sayobot.cn 子域、443 或实测的 25225 端口与完全相同的 .osu 文件名。无 Cookie，不使用个人密钥。每次连接和读取有超时，响应上限 16 MiB，按限流响应等待。下载后按 [.osu 文件格式](https://osu.ppy.sh/wiki/zh/Client/File_formats/osu_%28file_format%29) 校验 mania 模式、难度、组、键数和音符。
-- 不向镜像请求歌曲、预览、视频或 .osz 整包。只从指定的本地文件夹读取按谱面组 ID 对应的音频。禁止跨目录、文件链接、同名覆盖。按谱面 AudioFilename 原样入包，逐条校验 CRC 与目标难度 ID。未做音频指纹或时轴匹配。没有对应音频时保留待获取资格，界面显示待音频。缺少单独主音轨或 AudioFilename 是 virtual 时，保留谱面文本并等待完整包。
+- 两个来源各自串行请求，间隔至少一秒。只有小夜的 .osu 请求允许最多三次重定向，只接受 sayobot.cn 子域、443 或实测的 25225 端口与完全相同的 .osu 文件名。无 Cookie，不使用个人密钥。每次连接和读取有超时，响应上限 16 MiB，按限流响应等待。下载后按 [.osu 文件格式](https://osu.ppy.sh/wiki/zh/Client/File_formats/osu_%28file_format%29) 校验 mania 模式、难度、组、键数和音符。
+- **仅 .osu** 模式不请求歌曲、预览、视频或 .osz 整包。只从指定的本地文件夹读取按谱面组 ID 对应的音频。禁止跨目录、文件链接、同名覆盖。按谱面 AudioFilename 原样入包，逐条校验 CRC 与目标难度 ID。未做音频指纹或时轴匹配。没有对应音频时保留待获取资格，界面显示待音频。缺少单独主音轨或 AudioFilename 是 virtual 时，保留谱面文本并等待完整包。
 - 音频只从用户指定的文件夹按编号匹配。支持以谱面组 ID 命名的音频文件、纯数字子目录，以及组 ID 加空格开头的 Songs 子目录。对子目录要求音频原名一致。多个 Songs 目录匹配时不自行选择。FileSystemWatcher 观察文件变化，队列定时检查到变更后按组再匹配。监听事件可能丢失，用户仍可手动重新匹配。
 - 缓存谱面可在队列中单独查看键型分析。扫描本地谱库时，保存目录下的 SayoBot 子目录按谱面文本索引，单独的 .osu 不计入已有谱包。
-- src/Core/SayoCharts.cs 处理镜像查询、缓存和本地打包。src/UI/Sayo.cs 提供批量下载入口。配置字段 SayoEnabled 默认为 false，SayoMusic 默认为空。
+- src/Core/ChartClient.cs 处理两个来源的请求。src/Core/SayoCharts.cs 处理换源、缓存和本地打包。src/UI/Sayo.cs 提供批量下载入口。配置字段 SayoEnabled 默认为 false，SayoMusic 默认为空。
 
 ## 官方入口与联网文件库
 

@@ -205,6 +205,9 @@ public record Preset(string Name, Filter Filter, int Random = 0)
         new("7K 长条练习",new(){Ln=new(Math.BitIncrement(50d))}),
         new("7K 综合练习",new(),100)];
 }
+[JsonConverter(typeof(JsonStringEnumConverter<ChartRoute>))]
+public enum ChartRoute { SayoOnly, OfficialOnly, OfficialFirst, SayoFirst }
+
 public record Settings
 {
     public string Game { get; set; } = "";
@@ -212,6 +215,9 @@ public record Settings
     public string Library { get; set; } = "";
     public RemoteLibrary Remote { get; set; } = new();
     public bool SayoEnabled { get; set; }
+    // A 1.5 profile opted in to SayoBot alone. Never expand it on load.
+    public ChartRoute ChartSource { get; set; } = ChartRoute.SayoOnly;
+    public PackPlan? LastPack { get; set; }
     public string SayoMusic { get; set; } = "";
     public string Inbox { get; set; } = "";
     public string OwnedFolder { get; set; } = "";

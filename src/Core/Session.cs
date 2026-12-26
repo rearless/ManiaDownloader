@@ -26,6 +26,7 @@ public sealed partial class Session
     CancellationTokenSource? transfer, search;
     bool processing;
     readonly Action<ProcessStartInfo>? launcher;
+    internal PackClient PackDownloads { get; init; } = PackClient.Shared;
     public Session(Store store, Action<ProcessStartInfo>? testLauncher = null)
     {
         launcher = testLauncher;
@@ -223,30 +224,45 @@ public sealed partial class Session
         foreach (var m in list.Take(count))
             Selected.Add(m.Key);
     }
-    public void Enqueue(IEnumerable<Chart> maps)
+    public void Enqueue(IEnumerable<Chart> maps, PackPlan? plan = null)
     {
+        if (plan != null)
+        {
+            plan.Validate(Config);
+            if (plan.Browser) ChooseInbox(plan.Folder);
+            Config = Config with { LastPack = plan };
+            Store.Save("settings", Config);
+        }
         int added = 0, merged = 0, skipped = 0;
         var existing = Jobs.Where(j => j.State != "已取消" && j.State != "已跳过" && (!j.Finished || File.Exists(j.Output)))
             .GroupBy(j => j.Map.SetKey).ToDictionary(g => g.Key, g => g.Last());
         foreach (var group in maps.GroupBy(c => c.SetKey))
         {
             var c = group.First();
+            if (plan != null && c.Set <= 0) { skipped++; continue; }
             var prev = existing.GetValueOrDefault(c.SetKey);
             if (prev != null)
             {
+                if (plan != null && !prev.Finished && prev.State is "待获取" or "已暂停" or "失败" or "排队中")
+                {
+                    prev.Include(group);
+                    prev.Pack = plan;
+                    Transfer.Resolve(prev, Index, Config);
+                    if (prev.State == "已跳过") skipped++; else added++;
+                    continue;
+                }
+                if (plan != null) { skipped++; continue; }
                 if (!prev.Finished)
                 {
-                    var ids = prev.Requested.Concat(group.Select(x => x.Id)).Where(id => id > 0).Distinct().ToArray();
-                    if (!ids.SequenceEqual(prev.Requested))
-                    {
-                        prev.Requested = ids;
-                        if (prev.State == "待获取") Transfer.Resolve(prev, Index, Config);
-                    }
+                    int count = prev.Requested.Length;
+                    prev.Include(group);
+                    if (count != prev.Requested.Length && prev.State == "待获取") Transfer.Resolve(prev, Index, Config);
                 }
                 merged += group.Count();
                 continue;
             }
-            var j = new Job { Map = c, Requested = group.Select(m => m.Id).Where(i => i > 0).Distinct().ToArray() };
+            var j = new Job { Map = c, Pack = plan };
+            j.Include(group);
             Transfer.Resolve(j, Index, Config);
             Jobs.Add(j);
             if (j.State == "已跳过")
@@ -258,14 +274,16 @@ public sealed partial class Session
         Clear();
         ReviewInbox();
         SaveJobs();
-        Alert?.Invoke($"加入 {added} 组，合并 {merged} 个重复难度，跳过已有 {skipped} 组");
+        Alert?.Invoke(plan == null ? $"加入 {added} 组，合并 {merged} 个重复难度，跳过已有 {skipped} 组"
+            : $"{PackPlan.Names[plan.Provider]} · 已安排 {added} 组，跳过已有或处理中 {skipped} 组");
         Changed?.Invoke();
         _ = Pump();
     }
     public void PauseAll()
     {
         transfer?.Cancel();
-        foreach (var job in Jobs.Where(j => j.State is "排队中" or "获取中" or "重试中" or "待导入" || j.ImportWhenReady && j.State == "待获取"))
+        foreach (var job in Jobs.Where(j => j.State is "排队中" or "获取中" or "重试中" or "待导入" ||
+            (j.ImportWhenReady || j.Pack != null) && j.State == "待获取"))
         {
             job.State = "已暂停";
             job.Message = "";
@@ -315,6 +333,9 @@ public sealed partial class Session
         List<(string file, string? id)> ready = [];
         try
         {
+            // Prefer already downloaded .osz files to starting per-chart requests.
+            if (Config.Inbox != "" && Jobs.Any(j => j.Sayo && j.State == "排队中"))
+                await CheckArrivals();
             while (!Scanning && !PreparingImport && !shutdown.IsCancellationRequested)
             {
                 if (Jobs.Any(x => x.State == "待导入") && (Jobs.Count(x=>x.State=="待导入")>=30 || !Jobs.Any(x=>x.State=="排队中")))
@@ -325,7 +346,7 @@ public sealed partial class Session
                     continue;
                 }
                 if (Jobs.FirstOrDefault(x => x.State == "排队中") is not { } j) break;
-                if (j.ImportWhenReady ? Index.InLazer(j.Map) : Index.Has(j.Map))
+                if (j.ImportWhenReady || j.Pack != null ? Index.InLazer(j.Map) : Index.Has(j.Map))
                 {
                     j.State = "已跳过";
                     j.Message = "已在本地谱库";
@@ -342,7 +363,9 @@ public sealed partial class Session
                     try
                     {
                         var settings=Config;
-                        if (j.Sayo)
+                        if (j.Pack is { Browser: false })
+                            await Task.Run(() => PackDownloads.Download(j, settings, ct), ct);
+                        else if (j.Sayo)
                         {
                             var packed = await Task.Run(() => SayoCharts.Download(j, settings, ct), ct);
                             ct.ThrowIfCancellationRequested();
@@ -356,10 +379,11 @@ public sealed partial class Session
                         }
                         else
                             await Task.Run(() => j.Network!=null ? WebDav.Download(j,settings,ct) : Transfer.Copy(j, settings, ct), ct);
+                        ct.ThrowIfCancellationRequested();
                         Index.MarkSaved(j.Map);
                         j.State = j.ImportWhenReady ? "待导入" : "已保存";
                         if(j.ImportWhenReady) j.ImportFile=j.Output;
-                        j.Message = "已通过完整性校验";
+                        if (j.Pack is not { Browser: false }) j.Message = "已通过完整性校验";
                         break;
                     }
                     catch (OperationCanceledException) when(ct.IsCancellationRequested) { break; }
@@ -387,11 +411,17 @@ public sealed partial class Session
                         if (j.Retries >= 2 || e is InvalidDataException)
                         {
                             j.State = "失败";
+                            if (j.Pack is { Browser: false } plan && e is not InvalidDataException)
+                            {
+                                foreach (var next in Jobs.Where(x => x.Pack == plan && x.State == "排队中"))
+                                    next.State = "已暂停";
+                                Alert?.Invoke("所选下载源连续失败，已暂停同配置任务，可换源后继续");
+                            }
                             if (j.Sayo && e is not InvalidDataException)
                             {
                                 foreach (var next in Jobs.Where(x => x.Sayo && x.State == "排队中"))
                                     next.State = "已暂停";
-                                Alert?.Invoke("SayoBot 下载连续失败，已暂停其他镜像任务");
+                                Alert?.Invoke("谱面下载连续失败，已暂停其他谱面下载任务");
                             }
                             if (j.Network!=null && e is not InvalidDataException)
                             {
@@ -418,7 +448,7 @@ public sealed partial class Session
                 transfer = null;
                 SaveJobs();
                 Changed?.Invoke();
-                if (j.State == "已保存" && Config.AutoImport)
+                if (j.State == "已保存" && j.Pack == null && Config.AutoImport)
                     ready.Add((j.Output, j.Id));
                 if (ready.Count >= 30)
                 {

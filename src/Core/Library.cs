@@ -246,7 +246,7 @@ public class LibraryIndex
                         var data = new byte[size];
                         stream.ReadExactly(data);
                         if (Analyzer.Parse(data, path, item.owned, false) is { } c)
-                            charts.Add(!item.owned && Transfer.Inside(path, SayoCharts.Root(s)) ? c with { Source = "SayoBot · 本地估算" } : c);
+                            charts.Add(!item.owned && Transfer.Inside(path, SayoCharts.Root(s)) ? c with { Source = "已下载谱面 · 本地估算" } : c);
                     }
                 }
                 next[key] = new(stamp, size, charts);

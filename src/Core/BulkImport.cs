@@ -79,7 +79,9 @@ public sealed partial class Session
                     continue;
                 }
                 var job = prior?.CopyForImport() ?? new Job { Map = first };
-                job.Requested = job.Requested.Concat(group.Select(m => m.Id)).Where(i => i > 0).Distinct().ToArray();
+                job.Include(group);
+                // A previous batch choice must not silently opt a new "import all" into mirror downloads.
+                job.Pack = null;
                 job.ImportWhenReady = true;
                 Transfer.Resolve(job, index, Config);
                 if (prior == null) added.Add(job);

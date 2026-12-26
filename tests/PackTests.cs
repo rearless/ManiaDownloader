@@ -1,0 +1,199 @@
+using Mania;
+using System.IO;
+using System.IO.Compression;
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+
+static class PackTests
+{
+    sealed class Server : HttpMessageHandler
+    {
+        public List<Uri> Calls = [];
+        public required Func<Uri, HttpResponseMessage> Reply;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (request.Method != HttpMethod.Get || request.Headers.Authorization != null || request.Headers.Contains("Cookie"))
+                throw new Exception("unexpected credentials or method");
+            Calls.Add(request.RequestUri!);
+            return Task.FromResult(Reply(request.RequestUri!));
+        }
+    }
+    public static async Task Run(Store parent, Action<bool, string> check, Func<int, int, string, int, byte[]> chart)
+    {
+        byte[] Pack(int set, params int[] ids)
+        {
+            using var data = new MemoryStream();
+            using (var zip = new ZipArchive(data, ZipArchiveMode.Create, true))
+                foreach (var id in ids)
+                {
+                    using var entry = zip.CreateEntry(id + ".osu").Open();
+                    entry.Write(chart(id, set, "Stream", 7));
+                }
+            return data.ToArray();
+        }
+        var store = new Store(Path.Combine(parent.Root, "pack-tests"));
+        var settings = new Settings { Destination = Path.Combine(store.Root, "default"), AutoImport = true,
+            Game = Path.Combine(parent.Root, "client", "osu!.exe"), DataFolder = Path.Combine(store.Root, "lazer") };
+        var map = new Chart { Set = 71, Id = 701, Keys = 7 };
+        var second = map with { Id = 702 };
+        PackPlan Plan(string folder, string id = "sayobot") => new(id, Path.Combine(store.Root, folder), false, false, false);
+        Job Target(PackPlan plan)
+        {
+            var job = new Job { Map = map, Pack = plan };
+            job.Include([map, second]);
+            Transfer.Resolve(job, new(), settings);
+            return job;
+        }
+        var archive = Pack(71, 701, 702);
+        HttpResponseMessage Bytes(byte[] data) => new() { Content = new ByteArrayContent(data) };
+        var server = new Server { Reply = _ => Bytes(archive) };
+        using var http = new HttpClient(server);
+        var client = new PackClient(http, TimeSpan.Zero);
+        var expected = new Dictionary<string, string>
+        {
+            ["sayobot"] = "https://dl.sayobot.cn/beatmaps/download/novideo/71",
+            ["osudirect"] = "https://osu.direct/api/d/71?noVideo=true",
+            ["nekoha"] = "https://mirror.nekoha.moe/api/download/71?noVideo=1",
+            ["catboy"] = "https://catboy.best/d/71?novideo=true",
+            ["nerinyan"] = "https://api.nerinyan.moe/d/71?noVideo=true",
+            ["hinai"] = "https://mirror.hinamizawa.ai/api/v1/hinai/d/71?novideo=true"
+        };
+        foreach (var (id, url) in expected)
+        {
+            var job = Target(Plan(id, id));
+            await client.Download(job, settings, default);
+            check(server.Calls.Last().AbsoluteUri == url && job.Done == archive.Length && job.Total == job.Done &&
+                File.ReadAllBytes(job.Output).SequenceEqual(archive) && job.Message.Contains(PackPlan.Names[id]) &&
+                PackClient.Address(id, 71, true).AbsoluteUri == url.Split('?')[0].Replace("novideo", "full"),
+                "synthetic archive, video parameters and progress for " + id);
+        }
+        check(server.Calls.Count == 6 && PackPlan.Names.Count == 7 &&
+            !(Plan("x", "browser") with { Fallback = true }).Sources().Any() &&
+            (Plan("x", "nekoha") with { Fallback = true }).Sources().SequenceEqual(["nekoha","sayobot","osudirect","catboy","nerinyan"]),
+            "all seven choices, Hinai and browser only when selected");
+        server.Calls.Clear();
+        var reused = Target(Plan("sayobot"));
+        await client.Download(reused, settings, default);
+        check(server.Calls.Count == 0 && reused.Message.Contains("复用"), "valid existing file reused without a network call");
+        File.WriteAllText(reused.Output, "do not replace");
+        try { await client.Download(reused, settings, default); throw new Exception("overwritten"); }
+        catch (InvalidDataException) { check(File.ReadAllText(reused.Output) == "do not replace", "invalid existing file never overwritten"); }
+
+        var fallback = Target(Plan("fallback") with { Fallback = true });
+        server.Reply = u => u.Host switch
+        {
+            "dl.sayobot.cn" => Bytes(Pack(71, 701)),
+            "osu.direct" => new(HttpStatusCode.Redirect) { Headers = { Location = new Uri("https://osu.direct.invalid/fake") } },
+            "mirror.nekoha.moe" => new(HttpStatusCode.NotFound),
+            "catboy.best" => new() { Content = new StringContent(JsonSerializer.Serialize(new { data = archive.Select(b => (int)b).ToArray() }), Encoding.UTF8, "application/json") },
+            _ => throw new Exception("unexpected redirect or fallback")
+        };
+        await client.Download(fallback, settings, default);
+        check(server.Calls.Count == 4 && fallback.Message.Contains("Catboy") && File.ReadAllBytes(fallback.Output).SequenceEqual(archive) &&
+            !Directory.EnumerateFiles(fallback.Pack!.Folder, "*.part").Any(), "fallback rejects missing difficulty, external redirect, 404 and decodes valid JSON");
+        server.Calls.Clear();
+        server.Reply = u => u.Host == "dl.sayobot.cn" ? new(HttpStatusCode.Redirect)
+            { Headers = { Location = new Uri("https://tc1.sayobot.cn:25225/example") } } : Bytes(archive);
+        await client.Download(Target(Plan("redirect")), settings, default);
+        check(server.Calls.Count == 2 && !PackClient.Allowed("sayobot", new Uri("http://tc1.sayobot.cn/file")) &&
+            !PackClient.Allowed("osudirect", new Uri("https://a@osu.direct/file")), "approved HTTPS node followed without credentials");
+        server.Calls.Clear();
+        var invalid = Target(Plan("bad"));
+        server.Reply = _ => Bytes(Pack(72, 701, 702));
+        try { await client.Download(invalid, settings, default); throw new Exception("wrong set"); }
+        catch (InvalidDataException) { check(server.Calls.Count == 1 && !File.Exists(invalid.Output), "strict source does not fall back on wrong set"); }
+        using var cancel = new CancellationTokenSource();
+        var cancelled = Target(Plan("cancel") with { Fallback = true });
+        server.Calls.Clear();
+        server.Reply = _ => { cancel.Cancel(); return Bytes(archive); };
+        try { await client.Download(cancelled, settings, cancel.Token); throw new Exception("unexpected success"); }
+        catch (OperationCanceledException)
+        {
+            check(server.Calls.Count == 1 && !Directory.EnumerateFiles(cancelled.Pack!.Folder).Any(), "cancellation removes partial and prevents other mirrors");
+        }
+
+        var limited = new PackClient(http, TimeSpan.Zero);
+        server.Calls.Clear();
+        server.Reply = u => u.Host == "dl.sayobot.cn"
+            ? new(HttpStatusCode.TooManyRequests) { Headers = { RetryAfter = new(TimeSpan.FromMinutes(1)) } }
+            : Bytes(archive);
+        await limited.Download(Target(Plan("limited") with { Fallback = true }), settings, default);
+        await limited.Download(Target(Plan("limited2") with { Fallback = true }), settings, default);
+        check(server.Calls.Select(u => u.Host).SequenceEqual(["dl.sayobot.cn", "osu.direct", "osu.direct"]),
+            "mirror Retry-After affects only the limited provider during fallback");
+        using (var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(100)))
+        {
+            var strict = Target(Plan("limited3"));
+            try { await limited.Download(strict, settings, stop.Token); throw new Exception("cooldown ignored"); }
+            catch (OperationCanceledException)
+            {
+                check(server.Calls.Count == 3 && strict.Message.Contains("等待") && !File.Exists(strict.Output),
+                    "waiting for a strict mirror respects pause without consuming retries");
+            }
+        }
+
+        server.Calls.Clear();
+        server.Reply = _ => Bytes(archive);
+        int launches = 0;
+        var vm = new Session(store, _ => launches++) { Config = settings, PackDownloads = client };
+        await vm.Scan();
+        var pending = new Job { Map = map, State = "待获取", ImportWhenReady = true, MissingAudio = "missing.ogg", Requested = [701] };
+        vm.Jobs.Add(pending);
+        var selected = Plan("queue", "osudirect");
+        async Task Wait(Session model, Job job, string state)
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            while (job.State != state || model.Importing) await Task.Delay(25, deadline.Token);
+            await Task.Delay(100);
+        }
+        vm.Enqueue([map,second], selected);
+        await Wait(vm, pending, "已保存");
+        var restored = new Session(store);
+        check(vm.Jobs.Count == 1 && !pending.WaitingAudio && pending.Requested.Length == 2 &&
+            restored.Jobs.Single().Pack == selected && restored.Config.LastPack == selected &&
+            launches == 0 && vm.Sent.Count == 0 && pending.Output == Path.Combine(selected.Folder,"71.osz"),
+            "update existing task, save-only overrides global auto import, source and directory persist");
+        var another = new Session(new Store(Path.Combine(store.Root,"automatic")), _ => launches++)
+            { Config = settings with { AutoImport = false }, PackDownloads = client };
+        await another.Scan();
+        another.Enqueue([map, second], Plan("auto") with { Import = true });
+        await Wait(another, another.Jobs.Single(), "已发送");
+        check(launches == 1 && another.Sent.Count == 1 && File.Exists(another.Jobs.Single().Output),
+            "explicit import overrides global save-only with an injected launcher");
+        var browser = Plan("browser", "browser");
+        Directory.CreateDirectory(browser.Folder);
+        int count = server.Calls.Count;
+        vm.Enqueue([map with { Set = 73, Id = 703 }], browser);
+        var manual = vm.Jobs.Last();
+        vm.PauseAll();
+        var path = Path.Combine(browser.Folder, "73 name.osz");
+        File.WriteAllBytes(path, Pack(73,703));
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(-1));
+        await vm.CheckArrivals();
+        check(manual.State == "已暂停" && manual.Output == "", "paused browser save-only task does not consume a new archive");
+        vm.ResumeAll();
+        await vm.CheckArrivals();
+        check(server.Calls.Count == count && manual.State == "已保存" && manual.Output == path && launches == 1,
+            "browser option accepts verified local archive only and respects save-only");
+        vm.Scanning = true;
+        var old = Plan("initial", "nekoha");
+        var requested = map with { Set = 74, Id = 704 };
+        vm.Enqueue([requested], old);
+        var switched = vm.Jobs.Last();
+        vm.PauseAll();
+        vm.Scanning = false;
+        var replacement = Plan("replacement", "hinai") with { Video = true };
+        server.Reply = _ => Bytes(Pack(74,704));
+        vm.Enqueue([requested], replacement);
+        await Wait(vm, switched, "已保存");
+        check(switched.Pack == replacement && server.Calls.Count == count + 1 &&
+            server.Calls.Last().AbsoluteUri == "https://mirror.hinamizawa.ai/api/v1/hinai/d/74" &&
+            switched.Output == Path.Combine(replacement.Folder, "74.osz") && !Directory.Exists(old.Folder),
+            "changing a paused job switches the source, video setting and destination without duplicating the job");
+        vm.StopTransfers();
+        another.StopTransfers();
+    }
+}

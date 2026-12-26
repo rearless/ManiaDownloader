@@ -13,14 +13,16 @@ namespace Mania;
 class App : Application
 {
     internal static bool SayoCheck { get; private set; }
+    internal static bool PackCheck { get; private set; }
     [STAThread]
     public static void Main(string[] args)
     {
         var app = new App();
-        SayoCheck = args.Length == 2 && args[0] == "--ui-test-sayo";
+        SayoCheck = args.Length == 2 && args[0] is "--ui-test-sayo" or "--ui-test-official" or "--ui-test-auto";
+        PackCheck = args.Length == 2 && args[0] == "--ui-test-packs";
         bool playerCheck = args.Length == 2 && args[0] == "--ui-test-player";
         bool trackerCheck = playerCheck || args.Length == 2 && args[0] == "--ui-test-tracker";
-        string? preview = args.Length == 2 && (SayoCheck || trackerCheck || args[0] == "--ui-test") ? Path.GetFullPath(args[1]) : null;
+        string? preview = args.Length == 2 && (PackCheck || SayoCheck || trackerCheck || args[0] == "--ui-test") ? Path.GetFullPath(args[1]) : null;
         var dir = preview ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManiaDownloader");
         using var mutex = new Mutex(true, "Local\\ManiaDownloader-" + (preview == null ? "main" : "test"), out var ok);
         if (!ok)
@@ -30,7 +32,7 @@ class App : Application
         }
         try
         {
-            if ((trackerCheck || SayoCheck) && File.Exists(Path.Combine(dir,"mania.sqlite")))
+            if ((trackerCheck || SayoCheck || PackCheck) && File.Exists(Path.Combine(dir,"mania.sqlite")))
                 throw new InvalidOperationException("请为 UI 测试指定全新的临时目录");
             var session = new Session(new Store(dir), preview == null ? null : _ => throw new InvalidOperationException("窗口测试禁止启动游戏"));
             if (trackerCheck)
@@ -41,8 +43,10 @@ class App : Application
                     Covers = !playerCheck && settings.Covers, AutoScan = false, Game = settings.Game,
                     DataFolder = playerCheck ? settings.DataFolder : Path.Combine(dir, "empty-game"), Destination = Path.Combine(dir,"empty-output") };
             }
-            if (SayoCheck)
+            if (SayoCheck || PackCheck)
                 session.Config = new Settings { Source = "本地谱库", AutoScan = false, Covers = false,
+                    ChartSource = args[0] switch { "--ui-test-official" => ChartRoute.OfficialOnly,
+                        "--ui-test-auto" => ChartRoute.OfficialFirst, _ => ChartRoute.SayoOnly },
                     DataFolder = Path.Combine(dir, "empty-game"), Destination = Path.Combine(dir, "isolated-output") };
             var window = new MainView(session, preview);
             app.DispatcherUnhandledException += (s, e) =>

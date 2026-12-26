@@ -27,19 +27,36 @@ public partial class MainView
             });
             if (chart == null || chart.Set != job.Map.Set || chart.Id != job.Map.Id)
                 throw new InvalidDataException("谱面与任务不匹配");
-            if (IsLoaded) Details(chart with { Source = "SayoBot · 本地估算" });
+            if (IsLoaded) Details(chart with { Source = "已下载谱面 · 本地估算" });
         }
         catch (Exception e) { Say(e.Message); }
     }
     Button? sayoButton, sayoStart;
+    static readonly Dictionary<ChartRoute, string> chartSources = new()
+    {
+        [ChartRoute.OfficialFirst] = "osu! 官网优先，失败时用 SayoBot",
+        [ChartRoute.SayoFirst] = "SayoBot 优先，失败时用 osu! 官网",
+        [ChartRoute.OfficialOnly] = "仅 osu! 官网",
+        [ChartRoute.SayoOnly] = "仅 SayoBot"
+    };
     void OpenSayo()
     {
-        var dialog = Modal(this, "SayoBot 谱面下载", 626, 509);
+        var dialog = Modal(this, "批量下载谱面", 626, 505);
         var s = vm.Config;
-        var pending = vm.Jobs.Where(j => j.State == "待获取" && !j.WaitingPack && j.Map.Set > 0 && j.Map.Id > 0).ToList();
+        var pending = vm.Jobs.Where(j => (j.State == "待获取" || j.Sayo && j.State is "失败" or "排队中")
+            && !j.WaitingPack && j.Map.Set > 0 && j.Map.Id > 0).ToList();
         int count = pending.Count;
         int auto = pending.Count(j => j.ImportWhenReady || s.AutoImport);
         var music = Edit(s.SayoMusic);
+        var route = s.ChartSource;
+        var selector = new ContentControl();
+        void SelectRoute(ChartRoute selected)
+        {
+            route = selected;
+            selector.Content = Choice(chartSources[selected], chartSources.Values, label =>
+                SelectRoute(chartSources.Single(p => p.Value == label).Key));
+        }
+        SelectRoute(route);
         var state = Para($"待匹配 {count:N0} 组    ·    其中 {auto:N0} 组将在谱包完整后交给 lazer", Light);
         var pick = Btn("选择目录", () =>
         {
@@ -48,13 +65,15 @@ public partial class MainView
             if (d.ShowDialog(dialog) == true) music.Text = d.FolderName;
         });
         var clear = Flat("清空", () => music.Text = "");
-        var fields = Col(T("从小夜资源站批量下载", 20, Light, true),
-            Para("自动获取待匹配的 .osu 谱面文本，不含音乐。启用后也会处理新任务，已有完整谱包优先。").Space(0, 8),
+        var fields = Col(T("下载 .osu 谱面文本", 20, Light, true),
+            Para("仅下载谱面，不含音乐。启用后也会处理新任务，优先匹配已有 .osz。").Space(0, 8),
+            Row(T("下载源", 13, Light, true), selector.Space(14)).Space(0, 14),
+            Para("官网按难度 ID 获取，小夜按谱面文件名查找。切换来源会复用已校验的缓存。").Space(0, 7),
             Box(state, Input, 12).Space(0, 14),
             T("本地音频目录（可选）", 13, Light, true).Space(0, 17),
             Dock(music, Row(pick.Space(7), clear)).Space(0, 7),
             Para(@"选择有权使用的音频目录或 Songs 目录。支持 12345\audio.mp3、12345 歌名\audio.mp3 或 12345.mp3，格式须与谱面一致。").Space(0, 9),
-            Para("留空时可下载谱面并查看键型分析。音频加入所选目录后会自动匹配打包。没有独立主音频的谱面显示「待完整包」，需要已有的 .osz。", Gold).Space(0, 10));
+            Para("留空可查看键型分析。接收完整谱包时，点「接收 .osz」选择 OPP 或浏览器的下载目录。", Gold).Space(0, 10));
         bool active = false;
         dialog.Closing += (_, e) => e.Cancel = active;
         async void Apply(bool enabled)
@@ -64,10 +83,10 @@ public partial class MainView
             dialog.IsEnabled = false;
             try
             {
-                await vm.ConfigureSayo(enabled, enabled ? music.Text.Trim() : "");
+                await vm.ConfigureSayo(enabled, enabled ? music.Text.Trim() : "", route);
                 active = false;
                 dialog.Close();
-                Say(enabled ? "SayoBot 已启用，可在下载队列查看进度" : "SayoBot 已停用，已存文件保留");
+                Say(enabled ? "谱面下载已启用，可在下载队列查看进度" : "谱面下载已停用，已存文件保留");
             }
             catch (Exception e) { state.Text = e.Message; state.Foreground = B(Pink); }
             finally { active = false; dialog.IsEnabled = true; }

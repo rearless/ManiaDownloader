@@ -14,17 +14,20 @@ void Check(bool test, string label)
     Console.WriteLine($"PASS {++count}  {label}");
 }
 
-if (args.Contains("--sayo"))
+if (args.Contains("--sayo") || args.Contains("--official"))
 {
-    var settings = new Settings { Destination = Path.Combine(root, "sayo"), SayoEnabled = true };
+    bool official = args.Contains("--official");
+    string source = official ? "osu! official" : "SayoBot";
+    var settings = new Settings { Destination = Path.Combine(root, "sayo"), SayoEnabled = true,
+        ChartSource = official ? ChartRoute.OfficialOnly : ChartRoute.SayoOnly };
     var j = new Job { Map = new Chart { Set = 2524578, Id = 5575749, Keys = 7 }, Requested = [5575749] };
     Transfer.Resolve(j, new(), settings);
-    Check(j.Sayo && j.State == "排队中", "SayoBot route");
-    Check(!await SayoCharts.Download(j, settings, default), "live SayoBot chart only, no package without local audio");
+    Check(j.Sayo && j.State == "排队中", source + " route");
+    Check(!await SayoCharts.Download(j, settings, default), $"live {source} chart only, no package without local audio");
     var path = Path.Combine(j.SheetFolder, "5575749.osu");
     var chart = Analyzer.Parse(File.ReadAllBytes(path), path, false, false);
-    Console.WriteLine($"Live SayoBot {chart?.Set}/{chart?.Id}, {chart?.Keys}K, {chart?.Analysis?.Count} notes, {new FileInfo(path).Length} bytes");
-    Check(chart is { Id:5575749, Set:2524578, Keys:7 } && chart.Analysis!.Count > 0 && !File.Exists(j.Output), "verified SayoBot text and IDs");
+    Console.WriteLine($"Live {source} {chart?.Set}/{chart?.Id}, {chart?.Keys}K, {chart?.Analysis?.Count} notes, {new FileInfo(path).Length} bytes");
+    Check(chart is { Id:5575749, Set:2524578, Keys:7 } && chart.Analysis!.Count > 0 && !File.Exists(j.Output), $"verified {source} text and IDs");
     var stamp = File.GetLastWriteTimeUtc(path);
     Check(!await SayoCharts.Download(j,settings,default) && File.GetLastWriteTimeUtc(path)==stamp, "chart cache reused");
     return;

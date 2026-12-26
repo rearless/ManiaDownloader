@@ -1,6 +1,7 @@
 {
   "Library": "",
   "SayoEnabled": false,
+  "ChartSource": "OfficialFirst",
   "SayoMusic": "",
   "Inbox": "",
   "Remote": { "Folder": "", "User": "", "Credential": "" },

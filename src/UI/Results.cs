@@ -255,7 +255,9 @@ public partial class MainView
                 }
                 vm.Enqueue(Selected().ToArray());
                 Mark();
-            }, Soft, Light, "\uE710", 36).Space(7), importAllButton.Space(9));
+            }, Soft, Light, "\uE710", 36).Space(7),
+            Btn("下载所选", () => OpenPackDialog(Selected().ToArray()), "#224049", Aqua, "\uE896", 36)
+                .Tip("选择下载源、保存目录和下载后的操作").Space(7), importAllButton.Space(9));
         var footer = Dock(chosen, T(Tracker != null ? "每页 24 组   ·   Ctrl 跨页多选   ·   Shift 页内连选" : "单击选择    ·    Ctrl 多选    ·    Shift 连选    ·    双击详情", 11, Muted));
         var buttons = Row(select, actions.Space(9));
         var navigation = new Grid();
@@ -389,7 +391,8 @@ public partial class MainView
         items.Children.Add(Para("— 表示来源未提供或暂不可用。" + (c.Source == "Mania Tracker" ? "Tracker 百分比表示强度。" : "")).Space(0, 12));
         if (c.Path != null)
             items.Children.Add(Para(c.Path));
-        var actions = Row(Btn("关闭", d.Close), Hot("加入队列", () => { vm.Enqueue([c]); d.Close(); }).Space(9));
+        var actions = Row(Btn("关闭", d.Close), Btn("加入队列", () => { vm.Enqueue([c]); d.Close(); }).Space(9));
+        if (c.Set > 0) actions.Children.Add(Hot("下载谱面", () => { d.Close(); OpenPackDialog([c]); }, "\uE896").Space(9));
         actions.HorizontalAlignment = HorizontalAlignment.Right;
         d.Content = Frame(Scroll(items.Space(0, 0, 10)), null, actions.Space(0, 15)).Space(24, 20, 24, 18);
         d.ShowDialog();
