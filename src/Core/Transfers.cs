@@ -4,6 +4,7 @@ namespace Mania;
 
 public class Job
 {
+    public Job CopyForImport() => (Job)MemberwiseClone();
     public required Chart Map
     {
         get; set;
@@ -13,6 +14,8 @@ public class Job
     public string Output { get; set; } = "";
     public string State { get; set; } = "待获取";
     public string Message { get; set; } = "";
+    public bool ImportWhenReady { get; set; }
+    public string ImportFile { get; set; } = "";
     public int Retries
     {
         get; set;
@@ -60,6 +63,11 @@ public static class Transfer
     }
     public static void Resolve(Job j, LibraryIndex index, Settings s)
     {
+        if (j.ImportWhenReady)
+        {
+            ResolveImport(j, index, s);
+            return;
+        }
         if (index.Has(j.Map))
         {
             j.State = "已跳过";
@@ -83,6 +91,34 @@ public static class Transfer
         j.State = "排队中";
         j.Message = "";
         j.Retries = 0;
+    }
+    // A direct import only needs a staged copy. Never treat a remote result's path as a file source.
+    static void ResolveImport(Job j, LibraryIndex index, Settings s)
+    {
+        j.ImportFile = "";
+        if (index.InLazer(j.Map))
+        {
+            j.State = "已跳过";
+            j.Message = "游戏中已有该谱面组";
+            j.ImportWhenReady = false;
+            return;
+        }
+        string? saved = index.SavedPackage(j.Map);
+        string? package = index.Package(j.Map)?.Path;
+        if (j.Output.EndsWith(".osz", StringComparison.OrdinalIgnoreCase) &&
+            Inside(j.Output, s.Destination) && File.Exists(j.Output))
+            j.ImportFile = j.Output;
+        else if (saved != null && (Inside(saved, s.Destination) || Inside(saved, s.OwnedFolder)))
+            j.ImportFile = saved;
+        else if (package != null && Inside(package, s.Library))
+            j.ImportFile = package;
+        j.State = j.ImportFile == "" ? "待获取" : "待导入";
+        j.Message = j.ImportFile == "" ? "匹配到授权 .osz 后自动导入" : "等待批量发送给 lazer";
+    }
+    public static void VerifyTarget(Job j, List<Chart> maps)
+    {
+        if (j.Map.Set > 0 && !maps.Any(c => c.Set == j.Map.Set) || j.Requested.Any(id => !maps.Any(c => c.Id == id)))
+            throw new InvalidDataException("谱包缺少目标谱面或版本不符");
     }
     static async Task<byte[]> Digest(string path, CancellationToken ct)
     {
@@ -141,8 +177,7 @@ public static class Transfer
         if (!(await Digest(j.Part, ct)).SequenceEqual(hash))
             throw new InvalidDataException("校验值不同");
         var maps = Archive.Read(j.Part, false, true, ct);
-        if (j.Map.Set > 0 && !maps.Any(c => c.Set == j.Map.Set) || j.Requested.Any(id => !maps.Any(c => c.Id == id)))
-            throw new InvalidDataException("谱包缺少目标谱面或版本不符");
+        VerifyTarget(j, maps);
         ct.ThrowIfCancellationRequested();
         File.Move(j.Part, j.Output, false);
     }
@@ -166,7 +201,8 @@ public static class Lazer
             p.ArgumentList.Add(Path.GetFullPath(file));
         return p;
     }
-    public static List<Submission> Send(Settings settings, string root, IEnumerable<(string file, string? job)> files, Action<ProcessStartInfo>? launch = null, Func<Chart, bool>? skip = null, Action<string?>? skipped = null)
+    public static List<Submission> Send(Settings settings, string root, IEnumerable<(string file, string? job)> files, Action<ProcessStartInfo>? launch = null, Func<Chart, bool>? skip = null, Action<string?>? skipped = null,
+        IReadOnlyDictionary<string, Job>? targets = null, Action<string, string>? invalid = null)
     {
         var folder = Path.Combine(root, "import");
         Directory.CreateDirectory(folder);
@@ -175,23 +211,31 @@ public static class Lazer
         {
             foreach (var (path, id) in files.DistinctBy(f => f.file, StringComparer.OrdinalIgnoreCase))
             {
-                if (!path.EndsWith(".osz", StringComparison.OrdinalIgnoreCase))
-                    throw new IOException("仅支持 .osz 文件");
                 var staged = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".osz");
-                File.Copy(path, staged, false);
-                prepared.Add(new(staged, [], id, settings.Cleanup));
-                var maps = Archive.Read(staged, false, true, default);
-                if (skip != null && maps.All(skip))
+                try
                 {
-                    File.Delete(staged);
-                    prepared.RemoveAt(prepared.Count - 1);
-                    skipped?.Invoke(id);
-                    continue;
+                    if (!path.EndsWith(".osz", StringComparison.OrdinalIgnoreCase))
+                        throw new IOException("仅支持 .osz 文件");
+                    if (new FileInfo(path).Length > 2L * 1024 * 1024 * 1024)
+                        throw new InvalidDataException("谱包超过 2 GiB");
+                    File.Copy(path, staged, false);
+                    var maps = Archive.Read(staged, false, true, default);
+                    if (id != null && targets != null)
+                        Transfer.VerifyTarget(targets[id], maps);
+                    if (skip != null && maps.All(skip))
+                    {
+                        File.Delete(staged);
+                        skipped?.Invoke(id);
+                        continue;
+                    }
+                    prepared.Add(new(staged, maps.Select(c => c.Hash).Distinct().ToArray(), id, settings.Cleanup));
                 }
-                prepared[^1] = prepared[^1] with
+                catch (Exception e)
                 {
-                    Hashes = maps.Select(c => c.Hash).Distinct().ToArray()
-                };
+                    if (File.Exists(staged)) File.Delete(staged);
+                    if (invalid == null || id == null) throw;
+                    invalid(id, e.Message);
+                }
             }
             if (prepared.Count == 0)
                 return [];

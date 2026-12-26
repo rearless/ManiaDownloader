@@ -37,6 +37,7 @@
 
 - src/Core/Online.cs 包含统一搜索接口、两个适配器和限速客户端。TrackerPages.cs 处理服务器分页、缓存和缺失批次，src/UI/Pagination.cs 实现跳页操作。
 - src/Core/Library.cs 负责扫描、只读关联与 ZIP 检查。Analysis.cs 负责特征与估算规则。
-- src/Core/Transfers.cs 负责复制与游戏分发。Session.cs 集中维护选择、查询和队列状态。
+- src/Core/Transfers.cs 负责复制、谱包校验与游戏分发。Session.cs 集中维护选择、查询和队列状态。BulkImport.cs 负责读取全部结果、按谱面组匹配、持久化待获取项与分批发送。
+- 1.2 的“全部导入”仅使用本机配置过的授权库、保存目录和已有谱面目录中的 .osz。不会把网络元数据里的路径当作文件来源。先加载完所有可获取的页，再逐难度复核同一份筛选条件。只含散装 .osu 的目录不能替代完整的谱包。文件缺失时会记录待获取任务，重新扫描匹配到文件后自动导入。
 - src/Core/Model.cs 定义模型、筛选和 SQLite 持久化。WPF 界面位于 src/App.cs 与 src/UI，采用 C# 构建控件和事件驱动的视图状态，未引入第三方 MVVM 框架。
 - 软件本身不附带歌曲、谱面和个人数据库。依赖 .NET 10 WPF、Microsoft.Data.Sqlite、SQLitePCLRaw 和 SQLite。SQLitePCLRaw © 2014–2024 SourceGear, LLC，遵循 [Apache 2.0](licenses/Apache-2.0.txt)。其他通知及许可见 licenses 目录。

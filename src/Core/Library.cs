@@ -63,6 +63,7 @@ public class LibraryIndex
     public string Warning = "";
     readonly Dictionary<string, Chart> byId = [];
     readonly Dictionary<string, Chart> bySet = new(StringComparer.OrdinalIgnoreCase);
+    readonly Dictionary<string, string> savedPackages = new(StringComparer.OrdinalIgnoreCase);
     readonly HashSet<string> owned = new(StringComparer.OrdinalIgnoreCase);
     readonly HashSet<string> ownedIds = [];
     readonly HashSet<string> installed = [];
@@ -81,6 +82,7 @@ public class LibraryIndex
             return owned.Contains(c.SetKey) || ownedIds.Contains(c.Key);
     }
     public Chart? Package(Chart c) => bySet.GetValueOrDefault(c.SetKey);
+    public string? SavedPackage(Chart c) => savedPackages.GetValueOrDefault(c.SetKey);
     public Chart Enrich(Chart c)
     {
         var saved = byId.GetValueOrDefault(c.Key);
@@ -123,6 +125,8 @@ public class LibraryIndex
             {
                 index.owned.Add(c.SetKey);
                 index.ownedIds.Add(c.Key);
+                if (c.Path?.EndsWith(".osz", StringComparison.OrdinalIgnoreCase) == true)
+                    index.savedPackages[c.SetKey] = c.Path;
             }
             if (c.Available)
                 index.bySet[c.SetKey] = c;

@@ -29,12 +29,13 @@ class App : Application
         {
             if (trackerCheck && File.Exists(Path.Combine(dir,"mania.sqlite")))
                 throw new InvalidOperationException("请为 Tracker UI 测试指定全新的临时目录");
-            var session = new Session(new Store(dir));
+            var session = new Session(new Store(dir), preview == null ? null : _ => throw new InvalidOperationException("窗口测试禁止启动游戏"));
             if (trackerCheck)
             {
                 var profile = new Store(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManiaDownloader"), readOnly: true);
                 var settings = profile.LoadSettings();
-                session.Config = new Settings { Secret = settings.Secret, Source = "Mania Tracker", Covers = settings.Covers, AutoScan = false };
+                session.Config = new Settings { Secret = settings.Secret, Source = "Mania Tracker", Covers = settings.Covers,
+                    AutoScan = false, DataFolder = Path.Combine(dir, "empty-game"), Destination = Path.Combine(dir,"empty-output") };
             }
             var window = new MainView(session, preview);
             app.DispatcherUnhandledException += (s, e) =>

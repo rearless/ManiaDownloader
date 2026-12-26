@@ -2,10 +2,10 @@ param([switch]$UseExistingBuild)
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath $PSScriptRoot
 if (!$UseExistingBuild) { & ./build.ps1 }
-Copy-Item -LiteralPath 'README.md' -Destination 'dist/1.1/README.md' -Force
-Copy-Item -LiteralPath 'docs' -Destination 'dist/1.1' -Recurse -Force
-Compress-Archive -Path 'dist/1.1/ManiaDownloader.exe','dist/1.1/defaults.json','dist/1.1/README.md','dist/1.1/docs' -DestinationPath 'ManiaDownloader-1.1-win-x64.zip' -Force
-$sourcePath = Join-Path $PSScriptRoot 'ManiaDownloader-1.1-source.zip'
+Copy-Item -LiteralPath 'README.md' -Destination 'dist/1.2/README.md' -Force
+Copy-Item -LiteralPath 'docs' -Destination 'dist/1.2' -Recurse -Force
+Compress-Archive -Path 'dist/1.2/ManiaDownloader.exe','dist/1.2/defaults.json','dist/1.2/README.md','dist/1.2/docs' -DestinationPath 'ManiaDownloader-1.2-win-x64.zip' -Force
+$sourcePath = Join-Path $PSScriptRoot 'ManiaDownloader-1.2-source.zip'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $out=[IO.File]::Create($sourcePath)
 $archive=[IO.Compression.ZipArchive]::new($out,[IO.Compression.ZipArchiveMode]::Create)
@@ -16,4 +16,4 @@ try {
         [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$file.FullName,$relative)
     }
 } finally { $archive.Dispose(); $out.Dispose() }
-Get-FileHash -Path 'ManiaDownloader-1.1-win-x64.zip','ManiaDownloader-1.1-source.zip'
+Get-FileHash -Path 'ManiaDownloader-1.2-win-x64.zip','ManiaDownloader-1.2-source.zip'

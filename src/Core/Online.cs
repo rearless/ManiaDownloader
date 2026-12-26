@@ -31,7 +31,7 @@ public static class Net
                 if (delay > TimeSpan.Zero)
                     await Task.Delay(delay, ct);
                 var req = new HttpRequestMessage(HttpMethod.Get, url);
-                req.Headers.UserAgent.ParseAdd("ManiaDownloader/1.1");
+                req.Headers.UserAgent.ParseAdd("ManiaDownloader/1.2");
                 if (key != "")
                     req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
                 if (image)

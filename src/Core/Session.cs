@@ -1,7 +1,7 @@
 namespace Mania;
 
 /// <summary>Single UI-thread owner of search results, selection and persisted tasks.</summary>
-public sealed class Session
+public sealed partial class Session
 {
     public Settings Config;
     public Store Store;
@@ -35,7 +35,7 @@ public sealed class Session
         Favorites = store.Read("favorites", new List<Chart>());
         Jobs = store.Read("jobs", new List<Job>());
         Sent = store.Read("sent", new List<Submission>());
-        foreach (var j in Jobs.Where(j => j.State is "获取中" or "重试中" or "排队中"))
+        foreach (var j in Jobs.Where(j => j.State is "获取中" or "重试中" or "排队中" or "待导入" or "导入中"))
             j.State = "已暂停";
     }
     public void SaveJobs()
@@ -49,6 +49,7 @@ public sealed class Session
         if (Scanning)
             return;
         Scanning = true;
+        Scanned = false;
         ScanStatus = "正在扫描本地谱面";
         Changed?.Invoke();
         try
@@ -63,12 +64,13 @@ public sealed class Session
                 Changed?.Invoke();
             }
             Index = await Task.Run(() => LibraryIndex.Scan(settings, Store, s => ((IProgress<string>)reporter).Report(s), default, metadata));
+            Scanned = true;
             ScanStatus = $"{Index.Maps.Count:N0} 张本地难度 · {Index.Maps.Count(c => c.Keys == 7):N0} 张 7K";
             if (Index.Skipped > 0)
                 ScanStatus += $" · {Index.Skipped} 项未读";
             if (Index.Warning != "")
                 Alert?.Invoke(Index.Warning);
-            foreach (var j in Jobs.Where(j => j.State is "待获取" or "排队中"))
+            foreach (var j in Jobs.Where(j => j.State is "待获取" or "排队中" or "待导入"))
                 Transfer.Resolve(j, Index, Config);
             SaveJobs();
         }
@@ -246,7 +248,7 @@ public sealed class Session
     public void PauseAll()
     {
         transfer?.Cancel();
-        foreach (var job in Jobs.Where(j => j.State is "排队中" or "获取中" or "重试中"))
+        foreach (var job in Jobs.Where(j => j.State is "排队中" or "获取中" or "重试中" or "待导入" || j.ImportWhenReady && j.State == "待获取"))
         {
             job.State = "已暂停";
             job.Message = "";
@@ -266,7 +268,9 @@ public sealed class Session
     {
         if (j.State is "获取中" or "重试中")
             transfer?.Cancel();
+        if (j.State == "导入中") return;
         j.State = cancel ? "已取消" : "已暂停";
+        if (cancel) { j.ImportWhenReady = false; j.ImportFile = ""; }
         j.Message = "";
         if (cancel)
             try
@@ -286,14 +290,22 @@ public sealed class Session
     }
     public async Task Pump()
     {
-        if (processing || Scanning)
+        if (processing || Scanning || PreparingImport)
             return;
         processing = true;
         List<(string file, string? id)> ready = [];
         try
         {
-            while (!Scanning && Jobs.FirstOrDefault(x => x.State == "排队中") is { } j)
+            while (!Scanning && !PreparingImport)
             {
+                if (Jobs.Any(x => x.State == "待导入"))
+                {
+                    if (Importing) { await Task.Delay(200); continue; }
+                    await SendImportBatch();
+                    if (Jobs.Any(x => x.State == "待导入")) await Task.Delay(1200);
+                    continue;
+                }
+                if (Jobs.FirstOrDefault(x => x.State == "排队中") is not { } j) break;
                 if (Index.Has(j.Map))
                 {
                     j.State = "已跳过";
@@ -365,7 +377,7 @@ public sealed class Session
             }
             processing = false;
             Changed?.Invoke();
-            if (!Scanning && Jobs.Any(j => j.State == "排队中"))
+            if (!Scanning && !PreparingImport && Jobs.Any(j => j.State is "排队中" or "待导入"))
                 _ = Pump();
         }
     }

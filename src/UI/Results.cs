@@ -242,28 +242,27 @@ public partial class MainView
         }, "\uE73A"), Flat("全选结果", SelectAll), Flat("清空", () => { vm.Clear(); Mark(); }));
         var pager = PageControls();
         var actions = Row(quantity, Flat("选前 N", () => Pick(false)), Btn("随机选", () => Pick(true), Soft, Light, "\uE8B1"));
-        var send = Row(Btn("批量导入", ImportSelected, Soft, Light, "\uE898", 36), Hot("加入队列", () =>
-        {
-            if (vm.Selected.Count == 0)
+        importAllButton = Hot("全部导入", ImportEverything, "\uE896")
+            .Tip("导入当前搜索的全部匹配页，按谱面组去重。缺少 .osz 的项目会保留在待获取清单。");
+        System.Windows.Automation.AutomationProperties.SetName(importAllButton, "全部导入");
+        var send = Row(Btn("导入所选", ImportSelected, Soft, Light, "", 36).Tip("仅处理已选谱面，未选择时可手动打开 .osz"),
+            Btn("加入队列", () =>
             {
-                Say("请先选择谱面");
-                return;
-            }
-            vm.Enqueue(Selected().ToArray());
-            Mark();
-        }, "\uE896").Space(9));
+                if (vm.Selected.Count == 0)
+                {
+                    Say("请先选择谱面");
+                    return;
+                }
+                vm.Enqueue(Selected().ToArray());
+                Mark();
+            }, Soft, Light, "\uE710", 36).Space(7), importAllButton.Space(9));
         var footer = Dock(chosen, T(Tracker != null ? "每页 24 组   ·   Ctrl 跨页多选   ·   Shift 页内连选" : "单击选择    ·    Ctrl 多选    ·    Shift 连选    ·    双击详情", 11, Muted));
         var buttons = Row(select, actions.Space(9));
-        if (Tracker != null)
-        {
-            var navigation = new Grid();
-            navigation.Children.Add(footer);
-            pager.HorizontalAlignment = HorizontalAlignment.Center;
-            navigation.Children.Add(pager);
-            bar.Content = Col(Rule().Space(0, 5, 0, 7), Dock(buttons, send), navigation.Space(9, 6));
-        }
-        else
-            bar.Content = Col(Rule().Space(0, 5, 0, 7), Dock(Dock(buttons, pager), send), footer.Space(9, 8));
+        var navigation = new Grid();
+        navigation.Children.Add(footer);
+        pager.HorizontalAlignment = HorizontalAlignment.Center;
+        navigation.Children.Add(pager);
+        bar.Content = Col(Rule().Space(0, 5, 0, 7), Dock(buttons, send), navigation.Space(9, 6));
     }
     async void SelectAll()
     {

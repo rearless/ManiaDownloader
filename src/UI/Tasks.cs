@@ -34,7 +34,22 @@ public partial class MainView
         taskPage = Math.Clamp(taskPage, 0, pages - 1);
         var pager = Row(T($"共 {all.Count} 组", 13, Muted, true), Flat("", () => { taskPage--; Tasks(); }, "\uE76B"), T($"{taskPage + 1} / {pages}", 12, Muted), Flat("", () => { taskPage++; Tasks(); }, "\uE76C"));
         var top = Col(heading, Dock(pager, tools).Space(0, 0, 0, 14));
-        if (!history && all.Count > 0)
+        if (!history && vm.LastImport is { Groups: > 0 } report)
+        {
+            int handled = report.Sent + report.Skipped;
+            var gauge = new ProgressBar { Height = 4, Maximum = report.Groups, Value = handled,
+                Foreground = B(Pink), Background = B(Input), BorderThickness = new Thickness(0) };
+            var summary = report.Summary;
+            top.Children.Add(Col(T(summary, 13, Light, true).Tip(summary), gauge.Space(0, 9)).Space(0, 0, 0, 12));
+        }
+        if (!history && all.Any(j => j.ImportWhenReady && j.State == "待获取"))
+        {
+            var prompt = vm.Scanning ? "正在扫描谱包文件夹…" : "缺少的 .osz 将保留在队列中。选择授权文件夹后，匹配到的谱包会自动导入。";
+            var folder = Btn("选择谱包文件夹", ChooseImportFolder, Soft, Pink, "\uE8B7")
+                .Tip("设为已授权文件库，扫描文件夹及子目录，无需逐个选择谱包");
+            top.Children.Add(Box(Dock(Para(prompt).Space(0, 3, 12), folder), Ui.Panel, 11).Space(0, 0, 0, 12));
+        }
+        if (!history && all.Count > 0 && vm.LastImport == null)
         {
             int done = all.Count(j => j.State == "已保存");
             int waiting = all.Count(j => j.State == "待获取");
@@ -44,7 +59,8 @@ public partial class MainView
         }
         if (all.Count == 0)
         {
-            var empty = Col(T(history ? "暂无历史记录" : "队列为空", 19, Light, true), Para(history ? "已保存、已发送和取消的任务会显示在这里。" : "在谱面搜索中选中难度，再点击“加入队列”。").Space(0, 9),
+            bool submitted = !history && vm.LastImport is { Sent: > 0 };
+            var empty = Col(T(history ? "暂无历史记录" : submitted ? "已发送给 lazer" : "队列为空", 19, Light, true), Para(history ? "已保存、已发送和取消的任务会显示在这里。" : submitted ? "可在历史记录中查看发送状态，导入结果请在游戏中确认。" : "在谱面搜索中点击“全部导入”，或选择部分难度加入队列。").Space(0, 9),
                 Btn("去选谱", () => Navigate(0)).Space(0, 17));
             empty.HorizontalAlignment = HorizontalAlignment.Center;
             list.Children.Add(empty.Space(0, 85));
@@ -54,13 +70,13 @@ public partial class MainView
             var actions = Row();
             if (!history)
             {
-                if (j.State is "排队中" or "获取中" or "重试中")
+                if (j.State is "排队中" or "获取中" or "重试中" or "待导入")
                     actions.Children.Add(Flat("暂停", () => vm.Pause(j)));
                 if (j.State == "待获取")
                     actions.Children.Add(Flat("配置文件库", () => Navigate(6)));
                 if (j.State is "失败" or "已暂停")
                     actions.Children.Add(Flat(j.State == "失败" ? "重试" : "继续", () => vm.Resume(j)));
-                if (!j.Finished)
+                if (!j.Finished && j.State != "导入中")
                     actions.Children.Add(Flat("取消", () => vm.Pause(j, true)));
             }
             if (j.State is "已保存" or "已确认" or "已发送" && File.Exists(j.Output))
@@ -84,6 +100,7 @@ public partial class MainView
         }
         UpdateProgress();
         var msg = history ? "“已发送”表示已交给游戏。“已确认”表示已识别谱面文件，最终结果请在游戏中查看。" :
+            vm.Jobs.Any(j => j.ImportWhenReady && !j.Finished) ? "全部导入每批最多发送 30 组。全部暂停会暂停尚未发送的批次和待匹配的导入任务。" :
             vm.Config.Library == "" ? "尚未设置授权库。未匹配的谱面会保留在待获取清单。" : vm.Config.AutoImport ? "获取完成后自动发送给 lazer" : "仅保存文件，稍后可批量导入";
         content.Content = Frame(Scroll(list), top, Para(msg).Space(0, 12)).Space(26, 22, 26, 20);
     }
@@ -133,6 +150,27 @@ public partial class MainView
             await Save("compact");
             await CheckPage(1);
             if(vm.Selected.Count!=3) throw new Exception("返回首页后选择状态错误");
+            // Test the actual button on a smaller live query with no launcher or user file sources.
+            Width = 1340; Height = 872;
+            draft = new Filter { Stars = new(5.00, 5.05) };
+            loStar = null!;
+            FilterPanel();
+            Run();
+            while (vm.Searching || filtering) await Task.Delay(30);
+            var subset = Tracker ?? throw new Exception("缺少测试查询");
+            if (subset.Total is < 49 or > 800 || vm.Selected.Count > 0 || importAllButton == null)
+                throw new Exception($"Tracker 测试查询数量异常 {subset.Total} · {vm.Notice}");
+            await Save("import-all");
+            importAllButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Save("import-preparing");
+            while (bulkStop != null || vm.Searching || filtering) await Task.Delay(30);
+            var matches = vm.Remote.Where(vm.Applied.Match).ToList();
+            var sets = matches.Select(c => c.Set).Distinct().Count();
+            if (vm.More || tab != 1 || vm.LastImport?.Matches != matches.Count || sets <= 24 ||
+                vm.Jobs.Count != sets || vm.Jobs.Any(j => j.State != "待获取" || !j.ImportWhenReady) || vm.Sent.Count != 0)
+                throw new Exception($"全部导入窗口检查失败 · {vm.Notice} · {flash.Text} · {vm.Jobs.Count}/{sets}");
+            log.Add($"bulk UI | server sets {subset.Total} | pages {subset.PageCount} | batches {subset.Loaded} | selected 0 | matching charts {matches.Count} | waiting sets {sets} | submitted 0");
+            await Save("import-queue");
             File.WriteAllLines(Path.Combine(preview!,"done.txt"), log);
             Close();
             return;

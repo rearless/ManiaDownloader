@@ -229,5 +229,6 @@ static class Suite
         stable.Jobs.Add(retry);
         await stable.Pump();
         check(retry.Retries == 2 && retry.State == "失败", "2 timed retries");
+        await BulkImportTests.Run(store,check,Data);
     }
 }

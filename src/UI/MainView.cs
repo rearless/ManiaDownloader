@@ -77,6 +77,12 @@ public partial class MainView : Window
         keyword.KeyDown += (_, e) => { if (e.Key == Key.Return) Run(); };
         PreviewKeyDown += (_, e) =>
         {
+            if (bulkStop != null)
+            {
+                if (e.Key == Key.Escape) bulkStop.Cancel();
+                e.Handled = true;
+                return;
+            }
             if (!Browser)
                 return;
             if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.F)
@@ -105,7 +111,7 @@ public partial class MainView : Window
                 catch (IOException) { }
         };
         timer.Start();
-        Closing += (_, _) => { vm.CancelSearch(); vm.SaveJobs(); };
+        Closing += (_, _) => { bulkStop?.Cancel(); vm.CancelSearch(); vm.SaveJobs(); };
         Loaded += async (_, _) =>
         {
             Navigate(0);
@@ -127,6 +133,7 @@ public partial class MainView : Window
     }
     void Refresh()
     {
+        if (bulkStop != null) { ShowImportProgress(); return; }
         scanLabel.Text = vm.ScanStatus;
         scanLabel.ToolTip = vm.ScanStatus;
         var pending = vm.Jobs.Count(j => !j.Finished);
@@ -200,7 +207,7 @@ public partial class MainView : Window
         scanLabel.TextWrapping = TextWrapping.Wrap;
         scanLabel.MaxHeight = 49;
         bool game = File.Exists(vm.Config.Game);
-        var bottom = Col(Row(T("●", 10, game ? Green : Gold), T(game ? "osu! lazer 已检测" : "未检测到 lazer", 12, Light, true).Space(7)), scanLabel.Space(0, 7), Rule().Space(0, 16, 0, 12), T("Mania Downloader    1.1", 11, Muted)).Space(21, 0, 14, 20);
+        var bottom = Col(Row(T("●", 10, game ? Green : Gold), T(game ? "osu! lazer 已检测" : "未检测到 lazer", 12, Light, true).Space(7)), scanLabel.Space(0, 7), Rule().Space(0, 16, 0, 12), T("Mania Downloader    1.2", 11, Muted)).Space(21, 0, 14, 20);
         nav.Content = Frame(Scroll(links), null, bottom);
     }
     void Navigate(int n, bool refreshSource = true)

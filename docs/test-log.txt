@@ -40,38 +40,52 @@ PASS 38  immediate dedup and preservation
 PASS 39  outstanding imports persist
 PASS 40  coverage bounded
 PASS 41  2 timed retries
-PASS 42  capped set count determines 209 display pages
-PASS 43  pair of 24-set pages in one request
-PASS 44  direct jump to final eight sets
-PASS 45  cached back navigation
-PASS 46  expired navigation cache is refreshed
-PASS 47  range check before network
-PASS 48  cancel keeps prior page
-PASS 49  set count boundary 0
-PASS 50  set count boundary 1
-PASS 51  set count boundary 24
-PASS 52  set count boundary 25
-PASS 53  set count boundary 48
-PASS 54  set count boundary 49
-PASS 55  set count boundary 5000
-PASS 56  failed jump keeps page and selection
-PASS 57  retry recovers with intermediate gap
-PASS 58  reject mismatched response
-PASS 59  load all after random jump covers all intervening batches
-PASS 60  pick across batches
-PASS 61  shift selects displayed indexes only
-PASS 62  fresh query resets stale totals and selection
-PASS 63  interrupted bulk read is resumable
-PASS 64  resume only fills gaps
-PASS 65  empty client-side page retains server navigation
-scan 39.00s, maps 2354 7K 1421, community 5755, dates 241492, errors 0 
-PASS 66  real local mania ownership
-PASS 67  cache read only
+PASS 42  bulk starts with no checkboxes after a jump
+PASS 43  failed middle page never commits partial results
+PASS 44  cancel leaves queue unchanged and pages resumable
+PASS 45  filters reapplied across all pages and installed set skipped
+PASS 46  one job per matching set, including last page
+PASS 47  pause stops remaining import batches including missing packages
+PASS 48  staged dispatch in batches of 30 with global auto import off
+PASS 49  damaged and wrong-version packages isolated from good saved and authorized packages
+PASS 50  missing source preserves intent, original files and global preferences unchanged
+PASS 51  waiting import intent survives restart
+PASS 52  one folder scan automatically sends newly matched packages
+PASS 53  already sent and installed sets never resubmitted
+PASS 54  public catalog loads all pages regardless of partial selection
+PASS 55  209-page simulated search retains all 5000 missing sets once without fake submissions
+PASS 56  capped set count determines 209 display pages
+PASS 57  pair of 24-set pages in one request
+PASS 58  direct jump to final eight sets
+PASS 59  cached back navigation
+PASS 60  expired navigation cache is refreshed
+PASS 61  range check before network
+PASS 62  cancel keeps prior page
+PASS 63  set count boundary 0
+PASS 64  set count boundary 1
+PASS 65  set count boundary 24
+PASS 66  set count boundary 25
+PASS 67  set count boundary 48
+PASS 68  set count boundary 49
+PASS 69  set count boundary 5000
+PASS 70  failed jump keeps page and selection
+PASS 71  retry recovers with intermediate gap
+PASS 72  reject mismatched response
+PASS 73  load all after random jump covers all intervening batches
+PASS 74  pick across batches
+PASS 75  shift selects displayed indexes only
+PASS 76  fresh query resets stale totals and selection
+PASS 77  interrupted bulk read is resumable
+PASS 78  resume only fills gaps
+PASS 79  empty client-side page retains server navigation
+scan 42.99s, maps 2354 7K 1421, community 5755, dates 241492, errors 0 
+PASS 80  real local mania ownership
+PASS 81  cache read only
 direct results 115  tagged 48  LN 115
-PASS 68  live search 7k + stars + bpm
-PASS 69  live second batch distinct
-PASS 70  live title search
-completed 70
+PASS 82  live search 7k + stars + bpm
+PASS 83  live second batch distinct
+PASS 84  live title search
+completed 84
 
 Tracker / --tracker
 7K sets 5000, capped True, pages 209, batch charts 178
@@ -92,6 +106,7 @@ page 2/209 | sets 24 | rows 82 | selected 2 | requests 1
 page 9/209 | sets 24 | rows 78 | selected 3 | requests 2
 page 209/209 | sets 8 | rows 31 | selected 4 | requests 3
 page 1/209 | sets 24 | rows 96 | selected 3 | requests 3
+bulk UI | server sets 301 | pages 13 | batches 7 | selected 0 | matching charts 318 | waiting sets 301 | submitted 0
 
 Published Windows EXE / --ui-test
 remote 420, visible 331, local 2354, exercise 1, selected 1, 
