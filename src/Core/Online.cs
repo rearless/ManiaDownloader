@@ -31,7 +31,7 @@ public static class Net
                 if (delay > TimeSpan.Zero)
                     await Task.Delay(delay, ct);
                 var req = new HttpRequestMessage(HttpMethod.Get, url);
-                req.Headers.UserAgent.ParseAdd("ManiaDownloader/1.0");
+                req.Headers.UserAgent.ParseAdd("ManiaDownloader/1.1");
                 if (key != "")
                     req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
                 if (image)
@@ -75,7 +75,8 @@ public static class Net
         }
     }
 }
-public record Batch(List<Chart> Maps, bool More, string Note = "");
+public record Batch(List<Chart> Maps, bool More, string Note = "", TrackerMetadata? Tracker = null);
+public record TrackerMetadata(int Number, int PageSize, int Total, bool Capped, int[] SetIds);
 public interface ICatalog
 {
     Task<Batch> Page(Filter f, int page, CancellationToken token);
@@ -168,7 +169,7 @@ public class TrackerCatalog(string key) : ICatalog
         Dictionary<string, string> args = new()
         {
             ["page"] = (page + 1).ToString(),
-            ["limit"] = "48",
+            ["limit"] = TrackerPages.BatchSize.ToString(),
             ["q"] = f.Query
         };
         if (f.Keys > 0)
@@ -241,6 +242,10 @@ public class TrackerCatalog(string key) : ICatalog
                 Source = "Mania Tracker"
             });
         }
-        return new(maps, root.Id("page") * root.Id("pageSize") < root.Id("total"), root.Field("totalCapped").ValueKind == JsonValueKind.True ? "Tracker 最多返回 5,000 组" : "");
+        var meta = new TrackerMetadata(root.Id("page"), root.Id("pageSize"), root.Id("total"),
+            root.Field("totalCapped").ValueKind == JsonValueKind.True,
+            root.Field("sets").Items().Select(s => s.Id("beatmapsetId")).ToArray());
+        return new(maps, meta.Number * meta.PageSize < meta.Total,
+            meta.Capped ? "Tracker 最多返回 5,000 组" : "", meta);
     }
 }

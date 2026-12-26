@@ -15,6 +15,9 @@ public sealed class Session
     public HashSet<string> Selected = [];
     public Filter Applied = new();
     public int Page, RemotePage, Anchor = -1;
+    public TrackerPages? Tracker { get; private set; }
+    public bool TrackerActive => ActiveSource == "Mania Tracker" && Tracker != null;
+    public int? RetryPage { get; private set; }
     public bool More, Scanning, Searching, Importing;
     public string ActiveSource = "", Notice = "", ScanStatus = "尚未扫描";
     public event Action? Changed;
@@ -72,7 +75,10 @@ public sealed class Session
         catch (Exception e) { ScanStatus = "扫描失败"; Alert?.Invoke(e.Message); }
         finally { Scanning = false; Changed?.Invoke(); _ = Pump(); }
     }
-    public async Task Search(Filter f, string source, bool append = false, bool all = false)
+    public Task GoToTracker(int index) => Search(Applied, ActiveSource, true, target: index);
+
+    public async Task Search(Filter f, string source, bool append = false, bool all = false,
+        int? target = null, ICatalog? catalogOverride = null)
     {
         if (Searching)
             return;
@@ -83,6 +89,8 @@ public sealed class Session
             Remote = [];
             More = false;
             ActiveSource = source;
+            Tracker = null;
+            RetryPage = null;
             Clear();
         }
         if (ActiveSource is "本地谱库" or "我的收藏" or "授权文件库")
@@ -96,7 +104,43 @@ public sealed class Session
         Searching = true;
         try
         {
-            ICatalog catalog = ActiveSource == "Mania Tracker" ? new TrackerCatalog(Config.Token()) : new DirectCatalog();
+            if (ActiveSource == "Mania Tracker")
+            {
+                Tracker ??= new TrackerPages(catalogOverride ?? new TrackerCatalog(Config.Token()), Applied);
+                int? destination = append ? target : 0;
+                RetryPage = destination;
+                try
+                {
+                    if (destination is int index)
+                    {
+                        Notice = $"正在读取第 {index + 1} 页";
+                        Changed?.Invoke();
+                        await Tracker.GoTo(index, ct);
+                        Anchor = -1;
+                    }
+                    else
+                    {
+                        while (Tracker.More)
+                        {
+                            Notice = $"正在加载 {Tracker.Loaded + 1} / {Tracker.BatchCount} 批";
+                            Changed?.Invoke();
+                            await Tracker.FillNext(ct);
+                            RemotePage = Tracker.Loaded;
+                            if (!all) break;
+                        }
+                    }
+                    RetryPage = null;
+                    Notice = "";
+                }
+                finally
+                {
+                    Remote = Tracker.Snapshot();
+                    RemotePage = Tracker.Loaded;
+                    More = Tracker.More;
+                }
+                return;
+            }
+            ICatalog catalog = catalogOverride ?? new DirectCatalog();
             do
             {
                 Notice = $"正在查询第 {RemotePage + 1} 批";
@@ -130,7 +174,7 @@ public sealed class Session
         Selected.Clear();
         Anchor = -1;
     }
-    public void Select(int index, bool shift, bool ctrl)
+    public void Select(int index, bool shift, bool ctrl, IReadOnlyList<int>? pageIndexes = null)
     {
         if (index < 0 || index >= Results.Count)
             return;
@@ -139,8 +183,16 @@ public sealed class Session
         {
             if (!ctrl)
                 Selected.Clear();
-            for (int i = Math.Min(index, Anchor); i <= Math.Max(index, Anchor); i++)
-                Selected.Add(Results[i].Key);
+            int first = Math.Min(index, Anchor), last = Math.Max(index, Anchor);
+            if (pageIndexes == null)
+            {
+                for (int i = first; i <= last; i++) Selected.Add(Results[i].Key);
+            }
+            else
+            {
+                foreach (var i in pageIndexes)
+                    if (i >= first && i <= last) Selected.Add(Results[i].Key);
+            }
         }
         else
         {

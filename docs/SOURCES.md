@@ -17,13 +17,13 @@
 
 ## Mania Tracker
 
-参考 [7K 搜索页面](https://mania-tracker.com/maps?country=US&sKeys=7k) 和 [公开 API 文档](https://mania-tracker.com/developers)。程序仅访问 api.mania-tracker.com 的 GET /api/public/v1/beatmaps/search，使用用户自己的 Bearer 密钥。按 48 组一页读取，服务端上限 5,000 组。切换到此来源前请先在网站用 osu! 登录并创建密钥。密钥只进入发往该主机的请求头，禁用自动重定向。程序不读取浏览器登录凭据。
+参考 [7K 搜索页面](https://mania-tracker.com/maps?country=US&sKeys=7k) 和 [公开 API 文档](https://mania-tracker.com/developers)。程序仅访问 api.mania-tracker.com 的 GET /api/public/v1/beatmaps/search，使用用户自己的 Bearer 密钥。每批最多读取 48 组，界面每页最多显示 24 组。每次查询最多可浏览 5,000 组。切换到此来源前请先在网站用 osu! 登录并创建密钥。密钥只进入发往该主机的请求头，禁用自动重定向。程序不读取浏览器登录凭据。
 
 - beatmapId、beatmapsetId、keyCount、stars、bpm、length、od、lnShare、status、playCount、dan.value、dan.label 等按接口映射。lnShare 转为百分数。段位范围使用数值阶梯，在单一 4K、6K 或 7K 时同时发送服务端段位条件，按返回的主段位再次检查。未单独提供 LN 副段位筛选。
 - primaryPattern 优先。缺省时用文档所述按强度排列的 patterns 第一项作为主键型。合并 patterns、skillsets 和 vibro 供多选。原标签保留在详情中。tech 显示为 Technical，lnrelease 显示为 Release。原始分类未指定的词不强行合并，例如 quadstream 不自动等同 Chordstream。
 - 仅在接口实际给出 patternStrengths 时显示其百分数，表示各模式的强度。没有主次顺序的社区标签不会凭空产生主键型。Tracker 无标签且本地有相应难度时，改用明确标注的本地估算。
 - 只把接口明确支持的主键型传到服务端，复杂组合在客户端逐难度计算。允许逐批加载，避免请求每一张谱面的详情。Tracker 未提供的评分、日期、收藏等会显示未知，能关联本机公开元数据缓存的日期除外。
-- 本次开发未获得用户个人 API 密钥，已根据文档做响应结构测试。尚未用有效密钥在线验收。若服务调整字段或条件，错误信息会在界面显示。
+- 1.1 读取 total 和 totalCapped 计算可访问的总页数。全选时按顺序补齐缺失的批次。翻页时复用一分钟内已读取的批次，跨页勾选保留在当前搜索中。联网测试覆盖首页、相邻页、跳页和末页，见[测试记录](TESTS.md)。
 
 ## 本机和文件获取
 
@@ -35,7 +35,7 @@
  
 ## 程序结构
 
-- src/Core/Online.cs 包含统一搜索接口、两个适配器和限速客户端。
+- src/Core/Online.cs 包含统一搜索接口、两个适配器和限速客户端。TrackerPages.cs 处理服务器分页、缓存和缺失批次，src/UI/Pagination.cs 实现跳页操作。
 - src/Core/Library.cs 负责扫描、只读关联与 ZIP 检查。Analysis.cs 负责特征与估算规则。
 - src/Core/Transfers.cs 负责复制与游戏分发。Session.cs 集中维护选择、查询和队列状态。
 - src/Core/Model.cs 定义模型、筛选和 SQLite 持久化。WPF 界面位于 src/App.cs 与 src/UI，采用 C# 构建控件和事件驱动的视图状态，未引入第三方 MVVM 框架。

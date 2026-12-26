@@ -100,6 +100,43 @@ public partial class MainView
             using var stream = File.Create(Path.Combine(preview!, name + ".png"));
             png.Save(stream);
         }
+        if (src == "Mania Tracker")
+        {
+            await WaitFilter();
+            if (Tracker is not { Loaded: > 0 } tracker) throw new InvalidDataException(vm.Notice);
+            var log = new List<string>();
+            async Task CheckPage(int page)
+            {
+                if (pageInput == null || jumpButton == null) throw new Exception("缺少跳页控件");
+                pageInput.Text = page.ToString();
+                jumpButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                while (vm.Searching || filtering) await Task.Delay(50);
+                if (tracker.Current + 1 != page || vm.Notice != "" || pageRows.Length == 0 || pageInput.Text != page.ToString())
+                    throw new Exception($"跳转失败 {page} · {vm.Notice}");
+                var sets = tracker.PageSets();
+                if (pageRows.Any(i=>!sets.Contains(vm.Results[i].Set))) throw new Exception("跨页混入谱面");
+                vm.Select(pageRows[0],false,true,pageRows);
+                Mark();
+                log.Add($"page {page}/{tracker.PageCount} | sets {sets.Count} | rows {pageRows.Length} | selected {vm.Selected.Count} | requests {tracker.Loaded}");
+                await Task.Delay(1700);
+                await Save("tracker-" + page);
+            }
+            await CheckPage(1);
+            await CheckPage(2);
+            await CheckPage(9);
+            scroll.ScrollToEnd();
+            for (int i=0; i<16 && alreadyRendered<pageRows.Length; i++) { await Task.Delay(100); scroll.ScrollToEnd(); }
+            if (alreadyRendered != pageRows.Length) throw new Exception("未显示全部难度行");
+            await CheckPage(tracker.PageCount);
+            if (vm.Selected.Count != 4) throw new Exception("跨页选择丢失");
+            Width = 930; Height = 615;
+            await Save("compact");
+            await CheckPage(1);
+            if(vm.Selected.Count!=3) throw new Exception("返回首页后选择状态错误");
+            File.WriteAllLines(Path.Combine(preview!,"done.txt"), log);
+            Close();
+            return;
+        }
         await Task.Delay(4500);
         await Save("first");
         while (vm.Scanning)

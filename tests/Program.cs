@@ -13,7 +13,29 @@ void Check(bool test, string label)
         throw new Exception("FAILED " + label);
     Console.WriteLine($"PASS {++count}  {label}");
 }
+if (args.Contains("--tracker"))
+{
+    var profile = new Store(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManiaDownloader"), readOnly: true);
+    var vm = new Session(store) { Config = profile.LoadSettings() };
+    await vm.Search(new Filter(), "Mania Tracker");
+    var tracker = vm.Tracker ?? throw new Exception(vm.Notice);
+    if (vm.Notice.Length > 0) throw new Exception(vm.Notice);
+    Console.WriteLine($"7K sets {tracker.Total}, capped {tracker.Capped}, pages {tracker.PageCount}, batch charts {vm.Remote.Count}");
+    Check(tracker.PageCount > 8 && tracker.PageSets().Count == 24, "first page / server count");
+    foreach (var page in new[] {2, 9, tracker.PageCount, 1})
+    {
+        await vm.GoToTracker(page - 1);
+        if (vm.Notice.Length > 0) throw new Exception(vm.Notice);
+        var ids = tracker.PageSets();
+        var items = vm.Remote.Where(c => ids.Contains(c.Set) && vm.Applied.Match(c)).ToList();
+        Console.WriteLine($"page {page}, sets {ids.Count}, matches {items.Count}, batches {tracker.Loaded}");
+        Check(tracker.Current == page - 1 && items.Count > 0 && ids.Count == Math.Min(24,tracker.Total - (page - 1) * 24), "tracker page " + page);
+    }
+    Console.WriteLine("live tracker completed " + count);
+    return;
+}
 await Suite.Run(store, Check);
+await PaginationTests.Run(store, Check);
 if (args.Contains("--live"))
 {
     var settings = new Settings();

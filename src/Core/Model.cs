@@ -238,8 +238,17 @@ public class Store
 {
     public readonly string Root;
     readonly string connection;
-    public Store(string root)
+    public Store(string root, bool readOnly = false)
     {
+        if (readOnly)
+        {
+            Root = root;
+            connection = new SqliteConnectionStringBuilder
+            {
+                DataSource = Path.Combine(root, "mania.sqlite"), Mode = SqliteOpenMode.ReadOnly, Pooling = false
+            }.ToString();
+            return;
+        }
         Root = root;
         Directory.CreateDirectory(root);
         connection = new SqliteConnectionStringBuilder { DataSource = Path.Combine(root, "mania.sqlite") }.ToString();

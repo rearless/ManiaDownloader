@@ -69,6 +69,11 @@ public partial class MainView : Window
             if (cards && Browser && IsLoaded)
                 Dispatcher.BeginInvoke(() => Render());
         };
+        scroll.ScrollChanged += (_, _) =>
+        {
+            if (scroll.ScrollableHeight - scroll.VerticalOffset < 260 && Browser)
+                addRows?.Invoke();
+        };
         keyword.KeyDown += (_, e) => { if (e.Key == Key.Return) Run(); };
         PreviewKeyDown += (_, e) =>
         {
@@ -128,6 +133,12 @@ public partial class MainView : Window
         queueLabel.Text = pending > 0 ? pending.ToString() : "";
         bool updating = wasSearching && vm.Searching;
         wasSearching = vm.Searching;
+        if (vm.Searching && Tracker is {Loaded: > 0} && Browser)
+        {
+            if (!updating) FilterPanel();
+            ShowBatchStatus();
+            return;
+        }
         if (updating && vm.Notice != lastNotice && vm.RemotePage > 0 && Browser)
         {
             if (tab == 0)
@@ -189,7 +200,7 @@ public partial class MainView : Window
         scanLabel.TextWrapping = TextWrapping.Wrap;
         scanLabel.MaxHeight = 49;
         bool game = File.Exists(vm.Config.Game);
-        var bottom = Col(Row(T("●", 10, game ? Green : Gold), T(game ? "osu! lazer 已检测" : "未检测到 lazer", 12, Light, true).Space(7)), scanLabel.Space(0, 7), Rule().Space(0, 16, 0, 12), T("Mania Downloader    1.0", 11, Muted)).Space(21, 0, 14, 20);
+        var bottom = Col(Row(T("●", 10, game ? Green : Gold), T(game ? "osu! lazer 已检测" : "未检测到 lazer", 12, Light, true).Space(7)), scanLabel.Space(0, 7), Rule().Space(0, 16, 0, 12), T("Mania Downloader    1.1", 11, Muted)).Space(21, 0, 14, 20);
         nav.Content = Frame(Scroll(links), null, bottom);
     }
     void Navigate(int n, bool refreshSource = true)

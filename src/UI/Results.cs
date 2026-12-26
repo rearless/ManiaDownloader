@@ -3,6 +3,17 @@ namespace Mania;
 public partial class MainView
 {
     int generation; bool filtering;
+    TrackerPages? Tracker => tab == 0 && Current == "Mania Tracker" && vm.TrackerActive ? vm.Tracker : null;
+    int[] pageRows = [];
+    Action? addRows;
+    int alreadyRendered;
+    int[] VisibleIndexes()
+    {
+        if (Tracker is not { } tracker)
+            return Enumerable.Range(vm.Page * Size, Math.Min(Size, vm.Results.Count - vm.Page * Size)).ToArray();
+        var groups = tracker.PageSets();
+        return Enumerable.Range(0, vm.Results.Count).Where(i => groups.Contains(vm.Results[i].Set)).ToArray();
+    }
     readonly TextBlock chosen = T("", 13, Light, true);
     async void Recalculate()
     {
@@ -54,9 +65,15 @@ public partial class MainView
         if (!Browser)
             return;
         vm.Page = Math.Clamp(vm.Page, 0, Pages - 1);
-        int count = vm.Results.Count;
+        var tracker = Tracker;
+        var indexes = VisibleIndexes();
+        int preserveRows = scroll.VerticalOffset > 0 && alreadyRendered > Size && pageRows.SequenceEqual(indexes) ? alreadyRendered : Size;
+        pageRows = indexes;
+        int count = tracker == null ? vm.Results.Count : pageRows.Length;
         var tools = Row();
-        if (CanLoad && !vm.Searching)
+        if (tracker != null && vm.RetryPage is int retry && !vm.Searching)
+            tools.Children.Add(Flat("重试", () => GoToPage(retry), "\uE72C"));
+        if (tracker == null && CanLoad && !vm.Searching)
         {
             tools.Children.Add(Flat("加载更多", () => _ = vm.Search(vm.Applied, src, true), "\uE710").Space(0, 0, 6));
         }
@@ -66,15 +83,22 @@ public partial class MainView
         string info = !Local && vm.Searching ? vm.Notice : Local ? vm.Scanning ? vm.ScanStatus : "" : vm.Notice;
         if (string.IsNullOrEmpty(info))
             info = $"{vm.Results.Count(c => c.Tags.Length > 0):N0} 张有键型" + (CanLoad ? "  ·  还有更多" : "");
-        var title = Dock(batchStatus = T(info, 12, Muted).Space(13).Tip(info), tools, T($"谱面  {count:N0}", 16, Light, true)).Space(0, 13, 0, 9);
+        string headline = $"谱面  {count:N0}";
+        if (tracker is { Loaded: > 0 })
+        {
+            headline = $"共 {tracker.Total:N0}{(tracker.Capped ? "+" : "")} 组";
+            if (!vm.Searching && vm.Notice == "")
+                info = $"本页 {tracker.PageSets().Count} 组  ·  符合筛选 {count:N0} 张难度" +
+                    (tracker.Capped ? "  ·  可浏览前 5,000 组" : "");
+        }
+        var title = Dock(batchStatus = T(info, 12, Muted).Space(13).Tip(info), tools, T(headline, 16, Light, true)).Space(0, 13, 0, 9);
         resultTop.Content = cards ? title : Col(title, Columns(T("歌曲 / 难度", 12, Muted), T("星数", 12, Muted), T("BPM", 12, Muted), T("时长", 12, Muted), T("键型", 12, Muted), T("状态", 12, Muted), true).Space(13, 1, count > 6 ? 16 : 6, 7));
         visible.Clear();
         var list = Col();
         var grid = new System.Windows.Controls.Primitives.UniformGrid { Columns = Math.Clamp((int)((shell.ActualWidth - 223) / 305), 2, 5) };
-        for (int i = vm.Page * Size; i < Math.Min(count, (vm.Page + 1) * Size); i++)
+        void AddRow(int index)
         {
-            var c = vm.Results[i];
-            int index = i;
+            var c = vm.Results[index];
             var tick = I("\uE739", 16, Muted);
             var fav = vm.Favorites.Any(a => a.Key == c.Key);
             var heart = Btn("", () => Favorite(c), "Transparent", fav ? Pink : Muted, fav ? "\uEB52" : "\uEB51").Tip(fav ? "取消收藏" : "加入收藏");
@@ -128,7 +152,7 @@ public partial class MainView
                     return;
                 }
                 bool check = e.GetPosition(outer).X < 44;
-                vm.Select(index, Keyboard.Modifiers.HasFlag(ModifierKeys.Shift), check || Keyboard.Modifiers.HasFlag(ModifierKeys.Control));
+                vm.Select(index, Keyboard.Modifiers.HasFlag(ModifierKeys.Shift), check || Keyboard.Modifiers.HasFlag(ModifierKeys.Control), tracker != null ? pageRows : null);
                 Mark();
             };
             visible.Add((outer, tick, c));
@@ -137,14 +161,30 @@ public partial class MainView
             else
                 list.Children.Add(outer);
         }
+        alreadyRendered = 0;
+        void Fill(int amount)
+        {
+            int end = Math.Min(alreadyRendered + amount, pageRows.Length);
+            while (alreadyRendered < end) AddRow(pageRows[alreadyRendered++]);
+            if (alreadyRendered == pageRows.Length) addRows = null;
+        }
+        addRows = () => { Fill(Size); Mark(); };
+        Fill(preserveRows);
         if (count == 0)
         {
             string msg = vm.Searching ? "正在查询谱面…" : vm.Scanning && Local ? "正在分析本地谱面…" : tab == 3 ? "暂无匹配的收藏" : Current == "授权文件库" && vm.Config.Library == "" ? "尚未选择授权文件库" : "没有匹配的谱面";
             string tip = vm.Searching ? "可以随时停止搜索" : vm.Scanning && Local ? vm.ScanStatus : CanLoad ? "当前批次没有匹配项，可以继续加载。" :
                 Current == "授权文件库" ? "在软件设置中选择包含 .osz 谱包的授权目录。" : tab == 3 ? "点击歌曲右侧的爱心即可收藏。" : "试试减少筛选条件。未提供的数据不会参与范围匹配。";
+            if (tracker is {Total: > 0} && !vm.Searching)
+            {
+                msg = "本页没有符合筛选的难度";
+                tip = "服务器按谱面组分页，排除已有、键型组合等条件会在本机进一步筛选。";
+            }
             var empty = Col(T(msg, 18, Light, true), Para(tip).Space(0, 9));
             empty.HorizontalAlignment = HorizontalAlignment.Center;
-            if (CanLoad && !vm.Searching)
+            if (tracker != null && !vm.Searching && tracker.Current + 1 < tracker.PageCount)
+                empty.Children.Add(Btn("查看下一页", () => GoToPage(tracker.Current + 1)).Space(0,12));
+            else if (tracker == null && CanLoad && !vm.Searching)
                 empty.Children.Add(Btn("继续查找", () => _ = vm.Search(vm.Applied, src, true)).Space(0, 12));
             else if (Current == "授权文件库" && !vm.Searching)
                 empty.Children.Add(Btn("选择文件库", () => Navigate(6)).Space(0, 12));
@@ -194,15 +234,13 @@ public partial class MainView
         Detach(chosen);
         var select = Row(Flat("本页", () =>
         {
-            bool on = visible.All(v => vm.Selected.Contains(v.c.Key));
-            foreach (var entry in visible)
-            if (on)
-                vm.Selected.Remove(entry.c.Key);
-            else
-                vm.Selected.Add(entry.c.Key);
+            bool on = pageRows.All(i => vm.Selected.Contains(vm.Results[i].Key));
+            foreach (var i in pageRows)
+                if (on) vm.Selected.Remove(vm.Results[i].Key);
+                else vm.Selected.Add(vm.Results[i].Key);
             Mark();
         }, "\uE73A"), Flat("全选结果", SelectAll), Flat("清空", () => { vm.Clear(); Mark(); }));
-        var pager = Row(Flat("", () => { vm.Page--; Render(); }, "\uE76B"), T($"{vm.Page + 1} / {Pages}", 12, Muted, true), Flat("", () => { vm.Page++; Render(); }, "\uE76C"));
+        var pager = PageControls();
         var actions = Row(quantity, Flat("选前 N", () => Pick(false)), Btn("随机选", () => Pick(true), Soft, Light, "\uE8B1"));
         var send = Row(Btn("批量导入", ImportSelected, Soft, Light, "\uE898", 36), Hot("加入队列", () =>
         {
@@ -214,7 +252,18 @@ public partial class MainView
             vm.Enqueue(Selected().ToArray());
             Mark();
         }, "\uE896").Space(9));
-        bar.Content = Col(Rule().Space(0, 5, 0, 7), Dock(Dock(Row(select, actions.Space(9)), pager), send), Dock(chosen, T("单击选择    ·    Ctrl 多选    ·    Shift 连选    ·    双击详情", 11, Muted)).Space(9, 8, 0, 0));
+        var footer = Dock(chosen, T(Tracker != null ? "每页 24 组   ·   Ctrl 跨页多选   ·   Shift 页内连选" : "单击选择    ·    Ctrl 多选    ·    Shift 连选    ·    双击详情", 11, Muted));
+        var buttons = Row(select, actions.Space(9));
+        if (Tracker != null)
+        {
+            var navigation = new Grid();
+            navigation.Children.Add(footer);
+            pager.HorizontalAlignment = HorizontalAlignment.Center;
+            navigation.Children.Add(pager);
+            bar.Content = Col(Rule().Space(0, 5, 0, 7), Dock(buttons, send), navigation.Space(9, 6));
+        }
+        else
+            bar.Content = Col(Rule().Space(0, 5, 0, 7), Dock(Dock(buttons, pager), send), footer.Space(9, 8));
     }
     async void SelectAll()
     {

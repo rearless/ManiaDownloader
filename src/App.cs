@@ -16,17 +16,27 @@ class App : Application
     public static void Main(string[] args)
     {
         var app = new App();
-        string? preview = args.Length == 2 && args[0] == "--ui-test" ? Path.GetFullPath(args[1]) : null;
+        bool trackerCheck = args.Length == 2 && args[0] == "--ui-test-tracker";
+        string? preview = args.Length == 2 && (trackerCheck || args[0] == "--ui-test") ? Path.GetFullPath(args[1]) : null;
         var dir = preview ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManiaDownloader");
         using var mutex = new Mutex(true, "Local\\ManiaDownloader-" + (preview == null ? "main" : "test"), out var ok);
         if (!ok)
         {
-            MessageBox.Show("程序已在运行，请从任务栏切回。", "Mania Downloader");
+            MessageBox.Show("已有 Mania Downloader 正在运行。请先正常退出旧窗口，再打开新版。", "Mania Downloader");
             return;
         }
         try
         {
-            var window = new MainView(new Session(new Store(dir)), preview);
+            if (trackerCheck && File.Exists(Path.Combine(dir,"mania.sqlite")))
+                throw new InvalidOperationException("请为 Tracker UI 测试指定全新的临时目录");
+            var session = new Session(new Store(dir));
+            if (trackerCheck)
+            {
+                var profile = new Store(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManiaDownloader"), readOnly: true);
+                var settings = profile.LoadSettings();
+                session.Config = new Settings { Secret = settings.Secret, Source = "Mania Tracker", Covers = settings.Covers, AutoScan = false };
+            }
+            var window = new MainView(session, preview);
             app.DispatcherUnhandledException += (s, e) =>
             {
                 e.Handled = true;

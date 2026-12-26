@@ -1,3 +1,4 @@
+Regression / --live
 PASS 1  Windows protected settings
 PASS 2  stream / rolling NPS / rice
 PASS 3  same column jack
@@ -39,8 +40,58 @@ PASS 38  immediate dedup and preservation
 PASS 39  outstanding imports persist
 PASS 40  coverage bounded
 PASS 41  2 timed retries
-PASS 42  real local mania ownership
-PASS 43  cache read only
-PASS 44  live search 7k + stars + bpm
-PASS 45  live second batch distinct
-PASS 46  live title search
+PASS 42  capped set count determines 209 display pages
+PASS 43  pair of 24-set pages in one request
+PASS 44  direct jump to final eight sets
+PASS 45  cached back navigation
+PASS 46  expired navigation cache is refreshed
+PASS 47  range check before network
+PASS 48  cancel keeps prior page
+PASS 49  set count boundary 0
+PASS 50  set count boundary 1
+PASS 51  set count boundary 24
+PASS 52  set count boundary 25
+PASS 53  set count boundary 48
+PASS 54  set count boundary 49
+PASS 55  set count boundary 5000
+PASS 56  failed jump keeps page and selection
+PASS 57  retry recovers with intermediate gap
+PASS 58  reject mismatched response
+PASS 59  load all after random jump covers all intervening batches
+PASS 60  pick across batches
+PASS 61  shift selects displayed indexes only
+PASS 62  fresh query resets stale totals and selection
+PASS 63  interrupted bulk read is resumable
+PASS 64  resume only fills gaps
+PASS 65  empty client-side page retains server navigation
+scan 39.00s, maps 2354 7K 1421, community 5755, dates 241492, errors 0 
+PASS 66  real local mania ownership
+PASS 67  cache read only
+direct results 115  tagged 48  LN 115
+PASS 68  live search 7k + stars + bpm
+PASS 69  live second batch distinct
+PASS 70  live title search
+completed 70
+
+Tracker / --tracker
+7K sets 5000, capped True, pages 209, batch charts 178
+PASS 1  first page / server count
+page 2, sets 24, matches 82, batches 1
+PASS 2  tracker page 2
+page 9, sets 24, matches 78, batches 2
+PASS 3  tracker page 9
+page 209, sets 8, matches 31, batches 3
+PASS 4  tracker page 209
+page 1, sets 24, matches 96, batches 3
+PASS 5  tracker page 1
+live tracker completed 5
+
+Published Windows EXE / --ui-test-tracker
+page 1/209 | sets 24 | rows 96 | selected 1 | requests 1
+page 2/209 | sets 24 | rows 82 | selected 2 | requests 1
+page 9/209 | sets 24 | rows 78 | selected 3 | requests 2
+page 209/209 | sets 8 | rows 31 | selected 4 | requests 3
+page 1/209 | sets 24 | rows 96 | selected 3 | requests 3
+
+Published Windows EXE / --ui-test
+remote 420, visible 331, local 2354, exercise 1, selected 1, 
