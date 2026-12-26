@@ -64,6 +64,14 @@ public sealed partial class Session
                 Changed?.Invoke();
             }
             Index = await Task.Run(() => LibraryIndex.Scan(settings, Store, s => ((IProgress<string>)reporter).Report(s), default, metadata));
+            if(settings.Remote.Enabled)
+            {
+                ScanStatus="正在读取联网文件库";
+                ScanProgress?.Invoke();
+                try { Index.Remote=await Task.Run(()=>WebDav.List(settings.Remote,shutdown.Token)); RemoteIssue=""; }
+                catch(Exception e) { RemoteIssue=NetworkError(e); Alert?.Invoke(RemoteIssue); }
+            }
+            ReviewInbox();
             Scanned = true;
             ScanStatus = $"{Index.Maps.Count:N0} 张本地难度 · {Index.Maps.Count(c => c.Keys == 7):N0} 张 7K";
             if (Index.Skipped > 0)
@@ -240,6 +248,7 @@ public sealed partial class Session
             merged += group.Count() - 1;
         }
         Clear();
+        ReviewInbox();
         SaveJobs();
         Alert?.Invoke($"加入 {added} 组，合并 {merged} 个重复难度，跳过已有 {skipped} 组");
         Changed?.Invoke();
@@ -258,6 +267,7 @@ public sealed partial class Session
     }
     public void ResumeAll()
     {
+        ReviewInbox();
         foreach (var j in Jobs.Where(j => j.State is "已暂停" or "失败"))
             Transfer.Resolve(j, Index, Config);
         SaveJobs();
@@ -283,6 +293,7 @@ public sealed partial class Session
     }
     public void Resume(Job j)
     {
+        ReviewInbox();
         Transfer.Resolve(j, Index, Config);
         SaveJobs();
         Changed?.Invoke();
@@ -290,23 +301,23 @@ public sealed partial class Session
     }
     public async Task Pump()
     {
-        if (processing || Scanning || PreparingImport)
+        if (processing || Scanning || PreparingImport || shutdown.IsCancellationRequested)
             return;
         processing = true;
         List<(string file, string? id)> ready = [];
         try
         {
-            while (!Scanning && !PreparingImport)
+            while (!Scanning && !PreparingImport && !shutdown.IsCancellationRequested)
             {
-                if (Jobs.Any(x => x.State == "待导入"))
+                if (Jobs.Any(x => x.State == "待导入") && (Jobs.Count(x=>x.State=="待导入")>=30 || !Jobs.Any(x=>x.State=="排队中")))
                 {
                     if (Importing) { await Task.Delay(200); continue; }
                     await SendImportBatch();
-                    if (Jobs.Any(x => x.State == "待导入")) await Task.Delay(1200);
+                    if (Jobs.Any(x => x.State == "待导入") && (Jobs.Count(x=>x.State=="待导入")>=30 || !Jobs.Any(x=>x.State=="排队中"))) await Task.Delay(1200);
                     continue;
                 }
                 if (Jobs.FirstOrDefault(x => x.State == "排队中") is not { } j) break;
-                if (Index.Has(j.Map))
+                if (j.ImportWhenReady ? Index.InLazer(j.Map) : Index.Has(j.Map))
                 {
                     j.State = "已跳过";
                     j.Message = "已在本地谱库";
@@ -322,21 +333,46 @@ public sealed partial class Session
                     Changed?.Invoke();
                     try
                     {
-                        await Task.Run(() => Transfer.Copy(j, Config, ct), ct);
+                        var settings=Config;
+                        await Task.Run(() => j.Network!=null ? WebDav.Download(j,settings,ct) : Transfer.Copy(j, settings, ct), ct);
                         Index.MarkSaved(j.Map);
-                        j.State = "已保存";
+                        j.State = j.ImportWhenReady ? "待导入" : "已保存";
+                        if(j.ImportWhenReady) j.ImportFile=j.Output;
                         j.Message = "已通过完整性校验";
                         break;
                     }
-                    catch (OperationCanceledException) { break; }
+                    catch (OperationCanceledException) when(ct.IsCancellationRequested) { break; }
+                    catch (MissingPack e)
+                    {
+                        j.State="待获取"; j.Message=e.Message;
+                        if(Index.Remote is { } directory)
+                            Index.Remote=new RemoteCatalog(directory.Folder,directory.Files.Where(p=>p.Key!=j.Map.Set).ToDictionary());
+                        break;
+                    }
+                    catch (LibraryUnavailable e)
+                    {
+                        RemoteIssue=e.Message;
+                        foreach(var waiting in Jobs.Where(x=>x.Network!=null && x.State=="排队中"))
+                            waiting.State="已暂停";
+                        j.State="失败"; j.Message=RemoteIssue;
+                        Alert?.Invoke(RemoteIssue);
+                        break;
+                    }
                     catch (Exception e)
                     {
                         if (ct.IsCancellationRequested)
                             break;
-                        j.Message = e.Message;
+                        j.Message = j.Network!=null ? NetworkError(e) : e.Message;
                         if (j.Retries >= 2 || e is InvalidDataException)
                         {
                             j.State = "失败";
+                            if (j.Network!=null && e is not InvalidDataException)
+                            {
+                                RemoteIssue=j.Message;
+                                foreach(var next in Jobs.Where(x=>x.Network!=null && x.State=="排队中"))
+                                    next.State="已暂停";
+                                Alert?.Invoke("联网文件库不可用，其他下载已暂停");
+                            }
                             break;
                         }
                         j.Retries++;
@@ -349,7 +385,7 @@ public sealed partial class Session
                         catch (OperationCanceledException) { break; }
                     }
                 }
-                if (j.State == "已取消")
+                if (j.State == "已取消" && j.Output.Length>0 && Transfer.Inside(j.Output,Config.Destination))
                     Transfer.Discard(j);
                 transfer.Dispose();
                 transfer = null;

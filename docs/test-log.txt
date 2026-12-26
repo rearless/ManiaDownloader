@@ -1,8 +1,3 @@
-Published Windows EXE / --ui-test-player
-Player UI | key modes 3 | default 7K | skills and history ok | scores ok
-Player UI | switch key count and compact layout ok
-Player UI | account by ID, saved override and missing key ok
-
 Regression / --live
 PASS 1  Windows protected settings
 PASS 2  stream / rolling NPS / rice
@@ -59,51 +54,72 @@ PASS 52  one folder scan automatically sends newly matched packages
 PASS 53  already sent and installed sets never resubmitted
 PASS 54  public catalog loads all pages regardless of partial selection
 PASS 55  209-page simulated search retains all 5000 missing sets once without fake submissions
-PASS 56  capped set count determines 209 display pages
-PASS 57  pair of 24-set pages in one request
-PASS 58  direct jump to final eight sets
-PASS 59  cached back navigation
-PASS 60  expired navigation cache is refreshed
-PASS 61  range check before network
-PASS 62  cancel keeps prior page
-PASS 63  set count boundary 0
-PASS 64  set count boundary 1
-PASS 65  set count boundary 24
-PASS 66  set count boundary 25
-PASS 67  set count boundary 48
-PASS 68  set count boundary 49
-PASS 69  set count boundary 5000
-PASS 70  failed jump keeps page and selection
-PASS 71  retry recovers with intermediate gap
-PASS 72  reject mismatched response
-PASS 73  load all after random jump covers all intervening batches
-PASS 74  pick across batches
-PASS 75  shift selects displayed indexes only
-PASS 76  fresh query resets stale totals and selection
-PASS 77  interrupted bulk read is resumable
-PASS 78  resume only fills gaps
-PASS 79  empty client-side page retains server navigation
-PASS 80  lazer account read-only, numeric names preserved
-PASS 81  missing game configuration allows manual entry
-PASS 82  lookup by username and numeric ID
-PASS 83  invalid account paths rejected
-PASS 84  profile headline kept separate from MSD Overall
-PASS 85  independent dan ratings and clear-window samples
-PASS 86  provisional and missing ratings kept distinct, new patterns retained
-PASS 87  unrated player does not get fictional scores
-PASS 88  history ordered by true timestamp with unmodified values
-PASS 89  wrong mode history rejected
-PASS 90  plays isolate modes, rates, accuracy and feed-specific timestamps
-PASS 91  other player's scores rejected
-PASS 92  missing API key handled locally
-scan 7.67s, maps 2354 7K 1421, community 5755, dates 241492, errors 0 
-PASS 93  real local mania ownership
-PASS 94  cache read only
+PASS 56  WebDAV password is protected before persistence
+PASS 57  reject cleartext remote URLs, embedded credentials and query strings
+PASS 58  directory listing isolates the authorized origin and direct .osz children
+PASS 59  real loopback PROPFIND with dedicated credentials, no browser cookies
+PASS 60  interrupted GET automatically retries using Range and If-Range
+PASS 61  existing pending queue downloads, verifies and separates save-only from automatic import
+PASS 62  unmatched items retained and remote availability exposed to filters
+PASS 63  library settings restored and tracker token isolated
+PASS 64  malformed partial content rejected
+PASS 65  server ignoring range restarts safely
+PASS 66  wrong difficulty blocks save and import
+PASS 67  missing online file distinguished from authorization failure
+PASS 68  library stops without redirect or repeated authorization on 401
+PASS 69  library stops without redirect or repeated authorization on redirect
+PASS 70  browser inbox stages only the matching queue item, preserves original
+PASS 71  inbox does not duplicate and official sequence skips submitted jobs
+PASS 72  official website and lazer detail arguments generated from IDs
+PASS 73  simulated lazer file arrival confirms group without resubmission
+PASS 74  capped set count determines 209 display pages
+PASS 75  pair of 24-set pages in one request
+PASS 76  direct jump to final eight sets
+PASS 77  cached back navigation
+PASS 78  expired navigation cache is refreshed
+PASS 79  range check before network
+PASS 80  cancel keeps prior page
+PASS 81  set count boundary 0
+PASS 82  set count boundary 1
+PASS 83  set count boundary 24
+PASS 84  set count boundary 25
+PASS 85  set count boundary 48
+PASS 86  set count boundary 49
+PASS 87  set count boundary 5000
+PASS 88  failed jump keeps page and selection
+PASS 89  retry recovers with intermediate gap
+PASS 90  reject mismatched response
+PASS 91  load all after random jump covers all intervening batches
+PASS 92  pick across batches
+PASS 93  shift selects displayed indexes only
+PASS 94  fresh query resets stale totals and selection
+PASS 95  interrupted bulk read is resumable
+PASS 96  resume only fills gaps
+PASS 97  empty client-side page retains server navigation
+PASS 98  lazer account read-only, numeric names preserved
+PASS 99  missing game configuration allows manual entry
+PASS 100  lookup by username and numeric ID
+PASS 101  invalid account paths rejected
+PASS 102  profile headline kept separate from MSD Overall
+PASS 103  independent dan ratings and clear-window samples
+PASS 104  provisional and missing ratings kept distinct, new patterns retained
+PASS 105  unrated player does not get fictional scores
+PASS 106  history ordered by true timestamp with unmodified values
+PASS 107  wrong mode history rejected
+PASS 108  plays isolate modes, rates, accuracy and feed-specific timestamps
+PASS 109  other player's scores rejected
+PASS 110  missing API key handled locally
+scan 21.12s, maps 2354 7K 1421, community 5755, dates 241492, errors 0 
+PASS 111  real local mania ownership
+PASS 112  cache read only
 direct results 115  tagged 48  LN 115
-PASS 95  live search 7k + stars + bpm
-PASS 96  live second batch distinct
-PASS 97  live title search
-completed 97
+PASS 113  live search 7k + stars + bpm
+PASS 114  live second batch distinct
+PASS 115  live title search
+completed 115
+
+Read only / --queue
+PASS 1  current queue compatibility without starting any processes
 
 Tracker / --tracker
 7K sets 5000, capped True, pages 209, batch charts 178
@@ -124,7 +140,13 @@ page 2/209 | sets 24 | rows 82 | selected 2 | requests 1
 page 9/209 | sets 24 | rows 78 | selected 3 | requests 2
 page 209/209 | sets 8 | rows 31 | selected 4 | requests 3
 page 1/209 | sets 24 | rows 96 | selected 3 | requests 3
-bulk UI | server sets 301 | pages 13 | batches 7 | selected 0 | matching charts 318 | waiting sets 301 | submitted 0
+bulk UI | server sets 302 | pages 13 | batches 7 | selected 0 | matching charts 319 | waiting sets 302 | submitted 0
+Network UI | queue, WebDAV settings and compact layout ok
+
+Published Windows EXE / --ui-test-player
+Player UI | key modes 3 | default 7K | skills and history ok | scores ok
+Player UI | switch key count and compact layout ok
+Player UI | account by ID, saved override and missing key ok
 
 Published Windows EXE / --ui-test
 remote 420, visible 331, local 2354, exercise 1, selected 1, 

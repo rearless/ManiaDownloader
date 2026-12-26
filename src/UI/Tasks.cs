@@ -23,13 +23,15 @@ public partial class MainView
         if (!history)
         {
             tools.Children.Add(Btn("重新匹配", () => _ = vm.Scan(), Soft, Light, "\uE72C"));
-            tools.Children.Add(Flat("全部暂停", vm.PauseAll));
+            tools.Children.Add(Flat("全部暂停", ()=>{EndSeries();vm.PauseAll();}));
             tools.Children.Add(Flat("全部继续", vm.ResumeAll));
+            tools.Children.Add(Flat("本地文件夹",ChooseImportFolder).Tip("选择本地已授权谱包文件夹"));
         }
         tools.Children.Add(Btn("选择 .osz 导入", ImportDialog).Space(9));
         if (saved.Count > 0)
             tools.Children.Add(Hot($"导入已保存 ({saved.Count})", () => _ = vm.Import(saved.Select(j => (j.Output, (string?)j.Id)).ToList())).Space(9));
         var all = vm.Jobs.Where(j => history ? j.Finished || j.State == "失败" : !j.Finished || j.State == "已保存").Reverse().ToList();
+        if(!history) all=all.OrderBy(j=>j.State switch { "获取中" or "导入中" or "重试中"=>0, "失败"=>1, "待导入" or "排队中"=>2, _=>3 }).ToList();
         int pages = Math.Max(1, (all.Count + 39) / 40);
         taskPage = Math.Clamp(taskPage, 0, pages - 1);
         var pager = Row(T($"共 {all.Count} 组", 13, Muted, true), Flat("", () => { taskPage--; Tasks(); }, "\uE76B"), T($"{taskPage + 1} / {pages}", 12, Muted), Flat("", () => { taskPage++; Tasks(); }, "\uE76C"));
@@ -42,13 +44,7 @@ public partial class MainView
             var summary = report.Summary;
             top.Children.Add(Col(T(summary, 13, Light, true).Tip(summary), gauge.Space(0, 9)).Space(0, 0, 0, 12));
         }
-        if (!history && all.Any(j => j.ImportWhenReady && j.State == "待获取"))
-        {
-            var prompt = vm.Scanning ? "正在扫描谱包文件夹…" : "缺少的 .osz 将保留在队列中。选择授权文件夹后，匹配到的谱包会自动导入。";
-            var folder = Btn("选择谱包文件夹", ChooseImportFolder, Soft, Pink, "\uE8B7")
-                .Tip("设为已授权文件库，扫描文件夹及子目录，无需逐个选择谱包");
-            top.Children.Add(Box(Dock(Para(prompt).Space(0, 3, 12), folder), Ui.Panel, 11).Space(0, 0, 0, 12));
-        }
+        if(!history)top.Children.Add(AcquisitionPanel().Space(0,0,0,12));
         if (!history && all.Count > 0 && vm.LastImport == null)
         {
             int done = all.Count(j => j.State == "已保存");
@@ -72,8 +68,14 @@ public partial class MainView
             {
                 if (j.State is "排队中" or "获取中" or "重试中" or "待导入")
                     actions.Children.Add(Flat("暂停", () => vm.Pause(j)));
-                if (j.State == "待获取")
-                    actions.Children.Add(Flat("配置文件库", () => Navigate(6)));
+                if (j.State == "待获取" && j.Map.Set>0)
+                {
+                    if(vm.Config.Game!="")
+                        actions.Children.Add(Btn("在 lazer 打开",()=>ShowOfficial(j.Map,true),Soft,Pink,"\uE768")
+                            .Tip("打开游戏内的谱面详情，请在游戏里点下载"));
+                    actions.Children.Add(Flat("官网",()=>ShowOfficial(j.Map,false),"\uE8A7")
+                        .Tip("打开 osu! 官方谱面页，在浏览器中登录并选择下载。默认自动接收系统下载目录中的匹配谱包"));
+                }
                 if (j.State is "失败" or "已暂停")
                     actions.Children.Add(Flat(j.State == "失败" ? "重试" : "继续", () => vm.Resume(j)));
                 if (!j.Finished && j.State != "导入中")
@@ -101,8 +103,38 @@ public partial class MainView
         UpdateProgress();
         var msg = history ? "“已发送”表示已交给游戏。“已确认”表示已识别谱面文件，最终结果请在游戏中查看。" :
             vm.Jobs.Any(j => j.ImportWhenReady && !j.Finished) ? "全部导入每批最多发送 30 组。全部暂停会暂停尚未发送的批次和待匹配的导入任务。" :
-            vm.Config.Library == "" ? "尚未设置授权库。未匹配的谱面会保留在待获取清单。" : vm.Config.AutoImport ? "获取完成后自动发送给 lazer" : "仅保存文件，稍后可批量导入";
+            vm.Config.Library == "" && !vm.Config.Remote.Enabled ? "可从官网或 lazer 获取，未匹配的谱面会保留在待获取清单。" : vm.Config.AutoImport ? "获取完成后自动发送给 lazer" : "仅保存文件，稍后可批量导入";
         content.Content = Frame(Scroll(list), top, Para(msg).Space(0, 12)).Space(26, 22, 26, 20);
+    }
+    void ShowDialogTest(Action open, string name)
+    {
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            var dialog = OwnedWindows.Cast<Window>().FirstOrDefault();
+            if (dialog?.Content is not FrameworkElement el)
+                return;
+            try
+            {
+                var bmp = new RenderTargetBitmap((int)dialog.ActualWidth, (int)dialog.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+                var surface = new DrawingVisual();
+                using (var dc = surface.RenderOpen())
+                {
+                    dc.DrawRectangle(B(Bg), null, new Rect(0,0,dialog.ActualWidth,dialog.ActualHeight));
+                    dc.DrawRectangle(new VisualBrush(el), null, new Rect(el.Margin.Left,el.Margin.Top,el.ActualWidth,el.ActualHeight));
+                }
+                bmp.Render(surface);
+                var png = new PngBitmapEncoder();
+                png.Frames.Add(BitmapFrame.Create(bmp));
+                using var stream = File.Create(Path.Combine(preview!, name + ".png"));
+                png.Save(stream);
+            }
+            finally { dialog.Close(); }
+        };
+        timer.Start();
+        open();
+        timer.Stop();
     }
     async Task Preview()
     {
@@ -222,6 +254,12 @@ public partial class MainView
                 throw new Exception($"全部导入窗口检查失败 · {vm.Notice} · {flash.Text} · {vm.Jobs.Count}/{sets}");
             log.Add($"bulk UI | server sets {subset.Total} | pages {subset.PageCount} | batches {subset.Loaded} | selected 0 | matching charts {matches.Count} | waiting sets {sets} | submitted 0");
             await Save("import-queue");
+            if (networkButton==null || !networkButton.IsLoaded)throw new Exception("Connection button missing");
+            ShowDialogTest(()=>networkButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)), "network");
+            if (!File.Exists(Path.Combine(preview!,"network.png")))throw new Exception("No network dialog");
+            Width=930; Height=615;
+            await Save("compact-queue");
+            log.Add("Network UI | queue, WebDAV settings and compact layout ok");
             File.WriteAllLines(Path.Combine(preview!,"done.txt"), log);
             Close();
             return;
@@ -244,36 +282,6 @@ public partial class MainView
             Favorite(selected);
             await Save("favorite");
             Favorite(selected);
-            void ShowDialogTest(Action open, string name)
-            {
-                var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
-                timer.Tick += (_, _) =>
-                {
-                    timer.Stop();
-                    var dialog = OwnedWindows.Cast<Window>().FirstOrDefault();
-                    if (dialog?.Content is not FrameworkElement el)
-                        return;
-                    try
-                    {
-                        var bmp = new RenderTargetBitmap((int)dialog.ActualWidth, (int)dialog.ActualHeight, 96, 96, PixelFormats.Pbgra32);
-                        var surface = new DrawingVisual();
-                        using (var dc = surface.RenderOpen())
-                        {
-                            dc.DrawRectangle(B(Bg), null, new Rect(0,0,dialog.ActualWidth,dialog.ActualHeight));
-                            dc.DrawRectangle(new VisualBrush(el), null, new Rect(el.Margin.Left,el.Margin.Top,el.ActualWidth,el.ActualHeight));
-                        }
-                        bmp.Render(surface);
-                        var png = new PngBitmapEncoder();
-                        png.Frames.Add(BitmapFrame.Create(bmp));
-                        using var stream = File.Create(Path.Combine(preview!, name + ".png"));
-                        png.Save(stream);
-                    }
-                    finally { dialog.Close(); }
-                };
-                timer.Start();
-                open();
-                timer.Stop();
-            }
             ShowDialogTest(() => Details(selected), "detail");
             ShowDialogTest(Advanced, "advanced");
             ShowDialogTest(() => SavePreset(-1), "preset");

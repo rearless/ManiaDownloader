@@ -210,6 +210,8 @@ public record Settings
     public string Game { get; set; } = "";
     public string DataFolder { get; set; } = "";
     public string Library { get; set; } = "";
+    public RemoteLibrary Remote { get; set; } = new();
+    public string Inbox { get; set; } = "";
     public string OwnedFolder { get; set; } = "";
     public string Destination { get; set; } = "";
     public bool AutoImport

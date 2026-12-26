@@ -103,7 +103,10 @@ public partial class MainView : Window
         {
             if (tab == 1)
                 UpdateProgress();
-            if (++ticks % 9 == 0 && vm.Sent.Count > 0)
+            ticks++;
+            if (ticks % 5 == 0 && preview==null) _=vm.CheckArrivals();
+            if (preview==null) FollowOfficial();
+            if (ticks % 9 == 0 && vm.Sent.Count > 0)
                 try
                 {
                     vm.Confirm();
@@ -111,10 +114,11 @@ public partial class MainView : Window
                 catch (IOException) { }
         };
         timer.Start();
-        Closing += (_, _) => { StopPlayer(); bulkStop?.Cancel(); vm.CancelSearch(); vm.SaveJobs(); };
+        Closing += (_, _) => { StopPlayer(); bulkStop?.Cancel(); vm.CancelSearch(); vm.StopTransfers(); vm.SaveJobs(); };
         Loaded += async (_, _) =>
         {
             Navigate(0);
+            if(preview==null) vm.WatchGame();
             if (vm.Config.AutoScan)
                 _ = vm.Scan();
             await vm.Search(draft with
@@ -207,7 +211,7 @@ public partial class MainView : Window
         scanLabel.TextWrapping = TextWrapping.Wrap;
         scanLabel.MaxHeight = 49;
         bool game = File.Exists(vm.Config.Game);
-        var bottom = Col(Row(T("●", 10, game ? Green : Gold), T(game ? "osu! lazer 已检测" : "未检测到 lazer", 12, Light, true).Space(7)), scanLabel.Space(0, 7), Rule().Space(0, 16, 0, 12), T("Mania Downloader    1.3", 11, Muted)).Space(21, 0, 14, 20);
+        var bottom = Col(Row(T("●", 10, game ? Green : Gold), T(game ? "osu! lazer 已检测" : "未检测到 lazer", 12, Light, true).Space(7)), scanLabel.Space(0, 7), Rule().Space(0, 16, 0, 12), T("Mania Downloader    1.4", 11, Muted)).Space(21, 0, 14, 20);
         nav.Content = Frame(Scroll(links), null, bottom);
     }
     void Navigate(int n, bool refreshSource = true)
@@ -252,7 +256,7 @@ public partial class MainView : Window
     {
         string subtitle = tab switch
         {
-            1 => "按谱面组合并 · 从授权库获取",
+            1 => "官网接收 · 联网文件库",
             2 => vm.ScanStatus,
             3 => "保存在这台电脑",
             4 => "获取与导入记录",

@@ -38,11 +38,19 @@
 
 只在用户进入“我的数据”后查询。API 不触发网站重新计算。未评级、隐私限制或账号不可用时显示对应提示。雷达图不把缺失项补成零，少于三个已知维度时直接列出数值。程序不会把游玩记录、账号 ID 或个人截图写进分发包。
 
+## 官方入口与联网文件库
+
+- [osu! API 文档](https://osu.ppy.sh/docs/index.html) 把谱包下载路由标为 lazer 专用，普通第三方 OAuth 不能使用该路由。[Tracker API 文档](https://mania-tracker.com/developers) 中的谱面查询提供元数据，未列出整包下载路由。应用不读取网页登录凭据。
+- [lazer 桌面启动代码](https://github.com/ppy/osu/blob/master/osu.Desktop/Program.cs)、[协议解析](https://github.com/ppy/osu/blob/master/osu.Game/Online/Chat/MessageFormatter.cs) 和 [游戏链接处理](https://github.com/ppy/osu/blob/master/osu.Game/OsuGame.cs) 说明了按难度 ID 或谱面组 ID 打开详情的处理方式。程序用配置的游戏程序打开 osu://b/ 或 osu://s/ 详情页。用户在游戏中决定是否下载。“连续看谱”只在游戏文件中识别到当前组后才继续打开下一组。
+- [官网添加谱面说明](https://osu.ppy.sh/wiki/en/Client/Installation) 介绍了网站的下载方式。本软件仅打开谱面页，接收目录中的 .osz 需经过谱面 ID 与归档检查。
+- WebDAV 使用 [RFC 4918 的目录读取方式](https://www.rfc-editor.org/rfc/rfc4918#section-9.1)，用 Depth 1 的 PROPFIND 获取所选文件夹第一层清单。只对同源同目录下符合命名规则、与任务匹配的文件发 GET。拒绝重定向、网址中携带的登录凭据和查询参数。除本机回环测试外要求 HTTPS。请求按至少 800 毫秒间隔串行发出，遇临时错误限次退避。
+- 下载限制 2 GiB。中断时保留 .part 和强 ETag。按 [HTTP If-Range](https://www.rfc-editor.org/rfc/rfc9110#section-13.1.5) 请求续传，校验响应范围与总长度。收到完整响应则从头写入。校验 ZIP 条目 CRC、谱面组及请求的难度 ID 后才移入最终目录，同名文件不会覆盖。
+
 ## 本机和文件获取
 
 - [lazer 文件存储说明](https://github.com/ppy/osu/wiki/User-file-storage) 介绍了内容寻址的文件结构。程序在指定仓库的 files 下只读识别 osu file format 文件头，按谱面内容中的 ID、谱面组和 SHA-256 建索引。不会打开或写入 client.realm。文件仓库可能残留旧版本和待清理文件，识别结果与游戏内实际列表可能有差异。
 - 若存在兼容版本的 online.db，用 SQLite 的只读、immutable 模式读 beatmap_tags、tags、osu_beatmaps、osu_beatmapsets 的公开标签和日期。它不能证明用户拥有某张谱面。缺少或不兼容时跳过补充。仅在本机查询，按 Beatmap ID 关联。缓存更新后可重扫。
-- ICatalog 只提供元数据，Transfer 只在设置指定的授权文件库中匹配 .osz。支持本机、同步盘、Windows 映射盘和共享目录。未设置用户授权来源时保留待获取项。未实现第三方网络谱包下载、账号托管或绕过登录。复制时按组去重，优先依据正数 Beatmapset ID。无组 ID 时按包路径合并，无谱面 ID 时按内容哈希去重。不同版本仍须通过所选难度 ID 校验。
+- ICatalog 只提供元数据。文件模块支持授权 WebDAV 目录、本机、同步盘、映射盘、浏览器下载目录和共享目录。未匹配时保留待获取项。复制时按组去重，优先依据正数 Beatmapset ID。无组 ID 时按包路径合并，无谱面 ID 时按内容哈希去重。不同版本仍须通过所选难度 ID 校验。
 - 使用 [lazer 桌面入口的文件导入机制](https://github.com/ppy/osu/blob/master/osu.Desktop/Program.cs) 向指定的 osu!.exe 传递独立临时副本路径，最多每批 30 个。只在识别到对应谱面哈希后按设置删除应用自己创建的临时文件。程序不替换原包，不向游戏仓库写文件。文件识别无法确认游戏内审核、音频完整性或可玩性。
 - 程序拒绝跨目录压缩项、单谱超过 16 MiB、解压合计超过 3 GiB 或多于 20,000 项的包。队列源包上限 2 GiB。压缩包按流校验，不解压到游戏目录。对服务请求有超时和最大响应限制。公开目录请求间隔至少 780 毫秒，Tracker 至少 1,150 毫秒，封面间隔至少 350 毫秒、并发最多 3。限流和临时繁忙响应按 Retry-After 退避，长时间等待会提示用户。
  
@@ -52,6 +60,6 @@
 - src/Core/Online.cs 包含统一搜索接口、两个适配器和限速客户端。TrackerPages.cs 处理服务器分页、缓存和缺失批次，src/UI/Pagination.cs 实现跳页操作。
 - src/Core/Library.cs 负责扫描、只读关联与 ZIP 检查。Analysis.cs 负责特征与估算规则。
 - src/Core/Transfers.cs 负责复制、谱包校验与游戏分发。Session.cs 集中维护选择、查询和队列状态。BulkImport.cs 负责读取全部结果、按谱面组匹配、持久化待获取项与分批发送。
-- 1.2 的“全部导入”仅使用本机配置过的授权库、保存目录和已有谱面目录中的 .osz。不会把网络元数据里的路径当作文件来源。先加载完所有可获取的页，再逐难度复核同一份筛选条件。只含散装 .osu 的目录不能替代完整的谱包。文件缺失时会记录待获取任务，重新扫描匹配到文件后自动导入。
+- src/Core/RemoteLibrary.cs 负责联网目录和下载。Acquisition.cs 负责已有队列的匹配、游戏文件通知与浏览器接收。src/UI/Connection.cs 提供详情入口和联网设置。不会把网络元数据里的路径当作文件来源。先加载完所有可获取的页，再逐难度复核同一份筛选条件。只含散装 .osu 的目录不能替代完整的谱包。文件缺失时会记录待获取任务，重新扫描匹配到文件后自动导入。
 - src/Core/Model.cs 定义模型、筛选和 SQLite 持久化。WPF 界面位于 src/App.cs 与 src/UI，采用 C# 构建控件和事件驱动的视图状态，未引入第三方 MVVM 框架。
 - 软件本身不附带歌曲、谱面和个人数据库。依赖 .NET 10 WPF、Microsoft.Data.Sqlite、SQLitePCLRaw 和 SQLite。SQLitePCLRaw © 2014–2024 SourceGear, LLC，遵循 [Apache 2.0](licenses/Apache-2.0.txt)。其他通知及许可见 licenses 目录。

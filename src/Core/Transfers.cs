@@ -16,6 +16,9 @@ public class Job
     public string Message { get; set; } = "";
     public bool ImportWhenReady { get; set; }
     public string ImportFile { get; set; } = "";
+    public RemotePack? Network { get; set; }
+    public string NetworkRoot { get; set; } = "";
+    public string Validator { get; set; } = "";
     public int Retries
     {
         get; set;
@@ -63,11 +66,25 @@ public static class Transfer
     }
     public static void Resolve(Job j, LibraryIndex index, Settings s)
     {
-        if (j.ImportWhenReady)
-        {
-            ResolveImport(j, index, s);
-            return;
-        }
+        var previous=j.Network;
+        j.Network=null;
+        if (j.ImportWhenReady) ResolveImport(j,index,s);
+        else ResolveLocal(j,index,s);
+        if (j.State!="待获取" || !s.Remote.Enabled || index.Remote is not { } listing ||
+            listing.Folder!=s.Remote.Root().AbsoluteUri || !listing.Files.TryGetValue(j.Map.Set,out var pack))return;
+        var output=Path.Combine(s.Destination,pack.Set+".osz");
+        if (previous?.Name!=pack.Name || j.NetworkRoot!=listing.Folder || output!=j.Output) j.Validator="";
+        j.NetworkRoot=listing.Folder;
+        j.Network=pack;
+        j.Output=output;
+        j.Source="";
+        j.Total=Math.Max(0,pack.Size);
+        j.Retries=0;
+        j.State="排队中";
+        j.Message="等待联网下载";
+    }
+    static void ResolveLocal(Job j, LibraryIndex index, Settings s)
+    {
         if (index.Has(j.Map))
         {
             j.State = "已跳过";
@@ -117,7 +134,8 @@ public static class Transfer
     }
     public static void VerifyTarget(Job j, List<Chart> maps)
     {
-        if (j.Map.Set > 0 && !maps.Any(c => c.Set == j.Map.Set) || j.Requested.Any(id => !maps.Any(c => c.Id == id)))
+        if (j.Map.Set > 0 && (!maps.Any(c => c.Set == j.Map.Set) || maps.Any(c=>c.Set>0 && c.Set!=j.Map.Set)) ||
+            j.Map.Id>0 && !maps.Any(c=>c.Id==j.Map.Id) || j.Requested.Any(id => !maps.Any(c => c.Id == id)))
             throw new InvalidDataException("谱包缺少目标谱面或版本不符");
     }
     static async Task<byte[]> Digest(string path, CancellationToken ct)
@@ -128,7 +146,7 @@ public static class Transfer
     public static async Task Copy(Job j, Settings settings, CancellationToken ct)
     {
         Validate(settings);
-        if (!Inside(j.Output, settings.Destination) || !Inside(j.Source, settings.Library) || !j.Source.EndsWith(".osz", StringComparison.OrdinalIgnoreCase))
+        if (!Inside(j.Output, settings.Destination) || (!Inside(j.Source, settings.Library) && !Inside(j.Source,settings.Inbox)) || !j.Source.EndsWith(".osz", StringComparison.OrdinalIgnoreCase))
             throw new IOException("文件库设置已变更，请重新匹配");
         if (!File.Exists(j.Source))
             throw new FileNotFoundException("授权库文件不可用");

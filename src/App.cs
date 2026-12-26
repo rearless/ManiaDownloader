@@ -36,7 +36,7 @@ class App : Application
                 var profile = new Store(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManiaDownloader"), readOnly: true);
                 var settings = profile.LoadSettings();
                 session.Config = new Settings { Secret = settings.Secret, Source = playerCheck ? "本地谱库" : "Mania Tracker",
-                    Covers = !playerCheck && settings.Covers, AutoScan = false, Game = playerCheck ? settings.Game : "",
+                    Covers = !playerCheck && settings.Covers, AutoScan = false, Game = settings.Game,
                     DataFolder = playerCheck ? settings.DataFolder : Path.Combine(dir, "empty-game"), Destination = Path.Combine(dir,"empty-output") };
             }
             var window = new MainView(session, preview);

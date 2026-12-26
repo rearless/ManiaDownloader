@@ -90,6 +90,7 @@ public sealed partial class Session
                 var planned = Jobs.Select(j => replacements.GetValueOrDefault(j, j)).Concat(added).ToList();
                 Store.Save("jobs", planned);
                 Jobs = planned;
+                ReviewInbox();
             }
             LastImport = new(groups.Sum(g => g.Length), groups.Count, skipped, items);
             return LastImport;

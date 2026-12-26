@@ -1,0 +1,230 @@
+using System.Collections.Concurrent;
+using System.Net.Http;
+
+namespace Mania;
+
+public static class Official
+{
+    public static string Website(Chart c) => c.Set > 0 ?
+        $"https://osu.ppy.sh/beatmapsets/{c.Set}" + (c.Id>0 ? $"#mania/{c.Id}" : "") :
+        throw new InvalidDataException("缺少谱面组 ID");
+    public static ProcessStartInfo InGame(Settings s,Chart c)
+    {
+        if(c.Set<=0)throw new InvalidDataException("缺少谱面组 ID");
+        var p=Lazer.StartInfo(s.Game,[]);
+        p.ArgumentList.Add(c.Id>0 ? $"osu://b/{c.Id}" : $"osu://s/{c.Set}");
+        return p;
+    }
+}
+
+public sealed partial class Session
+{
+    readonly CancellationTokenSource shutdown = new();
+    public string RemoteIssue { get; private set; } = "";
+    public string InboxIssue { get; private set; } = "";
+    public static string NetworkError(Exception e) => e switch
+    {
+        HttpRequestException => "联网文件库读取失败，请检查地址、证书与连接",
+        System.Security.Cryptography.CryptographicException => "请重新输入文件库应用密码",
+        System.Xml.XmlException => "目录未返回有效的 WebDAV 列表",
+        OperationCanceledException => "连接已取消或超时",
+        _ => e.Message
+    };
+    public bool BusyFiles => Scanning || PreparingImport || Importing || Jobs.Any(j=>j.State is "获取中" or "重试中");
+    public void StopTransfers()
+    {
+        shutdown.Cancel();
+        transfer?.Cancel();
+        gameWatcher?.Dispose();
+        gameWatcher=null;
+    }
+    public async Task SetRemote(RemoteLibrary source,RemoteCatalog? listing)
+    {
+        if(BusyFiles)throw new InvalidOperationException("正在处理文件，请稍后再连接");
+        if (source.Enabled && (listing==null || source.Root().AbsoluteUri!=listing.Folder))
+            throw new InvalidOperationException("请先读取联网目录");
+        if (!Scanned)
+        {
+            await Scan();
+            if(!Scanned || shutdown.IsCancellationRequested)throw new IOException("请先完成本机谱库扫描");
+        }
+        if(BusyFiles)throw new InvalidOperationException("正在处理本地谱包，请稍后再试");
+        Config = Config with { Remote=source };
+        Store.Save("settings",Config);
+        Index.Remote=source.Enabled ? listing : null;
+        RemoteIssue="";
+        foreach(var j in Jobs.Where(j=>j.State=="待获取" || j.State=="排队中" && j.Network!=null))
+            Transfer.Resolve(j,Index,Config);
+        SaveJobs();
+        Changed?.Invoke();
+        _=Pump();
+    }
+
+    FileSystemWatcher? gameWatcher;
+    string gameRoot="";
+    public bool WatchingGame=>gameWatcher!=null;
+    public Job? NextOfficialJob()=>Jobs.LastOrDefault(x=>x.State=="待获取" && x.Map.Set>0 && !Index.InLazer(x.Map));
+    readonly ConcurrentDictionary<string,long> gameCandidates=new(StringComparer.OrdinalIgnoreCase);
+    readonly Dictionary<string,(long size,long stamp)> inboxSeen=new(StringComparer.OrdinalIgnoreCase);
+    bool readingInbox;
+    string inboxRoot="";
+    // Observe only new content-addressed files, never open the game's database.
+    public void WatchGame()
+    {
+        var folder=Path.Combine(Config.DataFolder,"files");
+        if (Config.DataFolder.Length==0 || gameRoot==folder && gameWatcher!=null) return;
+        gameWatcher?.Dispose(); gameWatcher=null;
+        gameCandidates.Clear();
+        if (!Directory.Exists(folder))return;
+        try
+        {
+            gameRoot=folder;
+            gameWatcher=new FileSystemWatcher(folder){IncludeSubdirectories=true,
+                NotifyFilter=NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size};
+            void Observe(object sender,FileSystemEventArgs e)
+            {
+                var name=Path.GetFileName(e.FullPath);
+                if(name.Length==64 && name.All(Uri.IsHexDigit))gameCandidates[e.FullPath]=Environment.TickCount64;
+            }
+            gameWatcher.Created+=Observe;
+            gameWatcher.Renamed+=Observe;
+            gameWatcher.Changed+=Observe;
+            gameWatcher.EnableRaisingEvents=true;
+        }
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            gameWatcher?.Dispose(); gameWatcher=null;
+            Alert?.Invoke("无法自动识别游戏内新增谱面，可点击重新匹配");
+        }
+    }
+    public void ChooseInbox(string path)
+    {
+        if(path!="" && (!Path.IsPathFullyQualified(path) || !Directory.Exists(path) ||
+            Transfer.Inside(path,Config.DataFolder)))throw new IOException("请选择可访问的浏览器下载目录");
+        Config=Config with {Inbox=path};
+        Store.Save("settings",Config);
+        InboxIssue="";
+        inboxSeen.Clear();
+        Changed?.Invoke();
+    }
+    public void ReviewInbox() => inboxSeen.Clear();
+
+    static (int set,int id)? ReadNewMap(string file)
+    {
+        var info=new FileInfo(file);
+        if(!info.Exists || info.Length is <20 or >16777216 || info.Attributes.HasFlag(FileAttributes.ReparsePoint))return null;
+        using var input=File.Open(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite);
+        Span<byte> prefix=stackalloc byte[32];
+        int n=input.Read(prefix);
+        if(prefix[..n].IndexOf("osu file format"u8)<0)return null;
+        input.Position=0;
+        byte[] data=new byte[info.Length];
+        input.ReadExactly(data);
+        var map=Analyzer.Parse(data,file,true,false);
+        return map!=null ? (map.Set,map.Id) : null;
+    }
+
+    // Called on the UI timer. All file and ZIP reads run off the dispatcher.
+    public async Task CheckArrivals()
+    {
+        if(readingInbox || Scanning || PreparingImport || shutdown.IsCancellationRequested)return;
+        var waiting=Jobs.Where(j=>j.State=="待获取" && j.Map.Set>0).Select(j=>j.Map.Set).ToHashSet();
+        if(waiting.Count==0){gameCandidates.Clear();return;}
+        string inbox=Config.Inbox;
+        if(inbox=="" && gameCandidates.IsEmpty)return;
+        if(inbox!=inboxRoot){inboxSeen.Clear();inboxRoot=inbox;}
+        var known=new Dictionary<string,(long size,long stamp)>(inboxSeen,StringComparer.OrdinalIgnoreCase);
+        var game=gameRoot;
+        var ct=shutdown.Token;
+        readingInbox=true;
+        try
+        {
+            var files=new Dictionary<int,string>();
+            var installed=new List<(int set,int id)>();
+            var seen=new Dictionary<string,(long size,long stamp)>(StringComparer.OrdinalIgnoreCase);
+            await Task.Run(()=>
+            {
+                foreach(var row in gameCandidates.Where(x=>Environment.TickCount64-x.Value>1200).Take(256))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if(!gameCandidates.TryRemove(row.Key,out _))continue;
+                    try
+                    {
+                        if(Transfer.Inside(row.Key,game) && ReadNewMap(row.Key) is { } m && waiting.Contains(m.set))
+                            installed.Add(m);
+                    }
+                    catch(IOException) { }
+                    catch(UnauthorizedAccessException) { }
+                }
+                if(inbox=="")return;
+                foreach(var file in Directory.EnumerateFiles(inbox,"*.osz",SearchOption.TopDirectoryOnly))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    try
+                    {
+                        var info=new FileInfo(file);
+                        if(info.Attributes.HasFlag(FileAttributes.ReparsePoint) || info.Length is <=0 or >2147483648L)continue;
+                        var signature=(info.Length,info.LastWriteTimeUtc.Ticks);
+                        if(known.TryGetValue(file,out var old) && signature==old)continue;
+                        int id=WebDav.SetFromName(info.Name);
+                        if(id>0 && !waiting.Contains(id))continue;
+                        if(DateTime.UtcNow-info.LastWriteTimeUtc<TimeSpan.FromSeconds(1))continue;
+                        using var locked=File.Open(file,FileMode.Open,FileAccess.Read,FileShare.Read);
+                        var charts=Archive.Read(file,false,false,ct);
+                        var ids=charts.Select(c=>c.Set).Where(i=>i>0).Distinct().ToArray();
+                        if(ids.Length==1 && waiting.Contains(ids[0]))files.TryAdd(ids[0],file);
+                        seen[file]=signature;
+                    }
+                    catch(InvalidDataException)
+                    {
+                        var changedFile=new FileInfo(file);
+                        if(changedFile.Exists)seen[file]=(changedFile.Length,changedFile.LastWriteTimeUtc.Ticks);
+                    }
+                    catch(IOException) { }
+                    catch(UnauthorizedAccessException) { }
+                }
+            },ct);
+            if(ct.IsCancellationRequested || Scanning || PreparingImport || Config.Inbox!=inbox || gameRoot!=game)return;
+            InboxIssue="";
+            foreach(var entry in seen)inboxSeen[entry.Key]=entry.Value;
+            if(files.Count==0 && installed.Count==0)return;
+            bool changed=false;
+            foreach(var j in Jobs.Where(j=>j.State=="待获取"))
+            {
+                if(installed.FirstOrDefault(m=>m.set==j.Map.Set) is {set:>0} hit)
+                {
+                    Index.MarkInstalled(hit.set,hit.id);
+                    j.State="已确认";j.Message="已在 lazer 识别到该谱面组";
+                    j.ImportWhenReady=false;
+                }
+                else if(files.TryGetValue(j.Map.Set,out var path))
+                {
+                    if(Index.InLazer(j.Map)) {j.State="已跳过";j.Message="游戏中已有";}
+                    else if(j.ImportWhenReady || Transfer.Inside(path,Config.Destination))
+                    {
+                        j.ImportFile=path;
+                        if(j.ImportWhenReady || Config.AutoImport)j.State="待导入";
+                        else {j.Output=path;j.State="已保存";Index.MarkSaved(j.Map);}
+                        j.Message="已接收浏览器下载";
+                    }
+                    else
+                    {
+                        j.Source=path;
+                        j.Output=Path.Combine(Config.Destination,j.Map.Set+".osz");
+                        j.State="排队中";j.Message="已匹配浏览器下载";
+                    }
+                    j.Network=null;
+                }
+                else continue;
+                changed=true;
+            }
+            if(changed){SaveJobs();Changed?.Invoke();_=Pump();}
+        }
+        catch(OperationCanceledException) { }
+        catch(Exception e)
+        {
+            if(InboxIssue!=e.Message){InboxIssue=e.Message;Changed?.Invoke();}
+        }
+        finally {readingInbox=false;}
+    }
+}

@@ -14,6 +14,17 @@ void Check(bool test, string label)
     Console.WriteLine($"PASS {++count}  {label}");
 }
 
+if (args.Contains("--queue"))
+{
+    var profile = new Store(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManiaDownloader"), readOnly: true);
+    var settings = profile.LoadSettings();
+    var pending = profile.Read("jobs",new List<Job>()).Where(j=>j.State=="待获取").ToList();
+    int websites = pending.Count(j=>j.Map.Set>0 && new Uri(Official.Website(j.Map)).Host=="osu.ppy.sh");
+    int games = pending.Count(j=>j.Map.Set>0 && Official.InGame(settings,j.Map).ArgumentList.Single().StartsWith("osu://"));
+    Console.WriteLine($"Read-only queue | waiting {pending.Count} | website links {websites} | lazer arguments {games} | auto-import {pending.Count(j=>j.ImportWhenReady)}");
+    Check(websites==pending.Count && games==pending.Count && pending.Count>0,"current queue compatibility without starting any processes");
+    return;
+}
 if (args.Contains("--tracker"))
 {
     var profile = new Store(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManiaDownloader"), readOnly: true);

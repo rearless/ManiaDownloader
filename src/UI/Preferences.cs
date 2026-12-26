@@ -36,6 +36,7 @@ public partial class MainView
         Section("文件库与保存位置");
         var library = PathField("已授权文件库", s.Library);
         rows.Children.Add(Para("选择你有权使用的本地、同步或网络共享文件夹。仅读取其中的 .osz 谱包和 .osu 谱面，原文件始终保留。").Space(165, 6));
+        rows.Children.Add(Dock(Para("连接有权使用的 WebDAV 目录，自动下载队列中匹配的 .osz。").Space(0,3,10),Btn("联网文件库",()=>{ConnectLibrary();s.Remote=vm.Config.Remote;},Soft,Pink)).Space(165,8,8));
         var owned = PathField("已有谱面目录（可选）", s.OwnedFolder);
         var dest = PathField("保存到", s.Destination);
         rows.Children.Add(Rule().Space(0, 19));
@@ -99,6 +100,7 @@ public partial class MainView
                 {
                 };
                 vm.Store.Save("settings", vm.Config);
+                if(preview==null) vm.WatchGame();
                 src = s.Source;
                 Navigation();
                 Say("设置已保存，正在更新索引");

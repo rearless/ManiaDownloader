@@ -59,6 +59,7 @@ public class LibraryIndex
     public List<Chart> Maps { get; private set; } = [];
     public Dictionary<int, string[]> Community { get; private set; } = [];
     public Dictionary<int, (string? Date, string? Ranked, string? State)> Dates { get; private set; } = [];
+    public RemoteCatalog? Remote { get; set; }
     public int Skipped;
     public string Warning = "";
     readonly Dictionary<string, Chart> byId = [];
@@ -67,7 +68,19 @@ public class LibraryIndex
     readonly HashSet<string> owned = new(StringComparer.OrdinalIgnoreCase);
     readonly HashSet<string> ownedIds = [];
     readonly HashSet<string> installed = [];
-    public bool InLazer(Chart c) => installed.Contains(c.SetKey) || installed.Contains(c.Key);
+    public bool InLazer(Chart c)
+    {
+        lock(installed) return installed.Contains(c.SetKey) || installed.Contains(c.Key);
+    }
+    public void MarkInstalled(int set,int id)
+    {
+        lock(installed)
+        {
+            if(set>0)installed.Add("s"+set);
+            if(id>0)installed.Add("b"+id);
+        }
+        MarkSaved(new Chart { Set=set, Id=id });
+    }
     public void MarkSaved(Chart c)
     {
         lock (owned)
@@ -110,7 +123,7 @@ public class LibraryIndex
         return c with
         {
             Owned = Has(c),
-            Available = available != null,
+            Available = available != null || Remote?.Files.ContainsKey(c.Set)==true,
             Date = c.Date ?? row.Date,
             RankedDate = c.RankedDate ?? row.Ranked,
             Status = c.Status ?? row.State
