@@ -272,7 +272,7 @@ public partial class MainView : Window
         System.Windows.Automation.AutomationProperties.SetName(launch, "启动游戏");
         var status = Row(T("●", 10, game ? Green : Gold), T(game ? "osu! lazer 已检测" : "未检测到 lazer", 12, Light, true).Space(7));
         var bottom = Col(launch.Space(12, 8, 12, 12), status.Space(21), scanLabel.Space(21, 7, 14),
-            Rule().Space(21, 16, 14, 12), T("Mania Downloader    1.9", 11, Muted).Space(21, 0, 14, 20));
+            Rule().Space(21, 16, 14, 12), T($"Mania Downloader    {App.ProductVersion}", 11, Muted).Space(21, 0, 14, 20));
         var menu = Scroll(links);
         menu.SizeChanged += (_, e) =>
         {

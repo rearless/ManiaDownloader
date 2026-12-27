@@ -57,7 +57,7 @@ public static class WebDav
     {
         if(request.RequestUri==null || !config.Root().IsBaseOf(request.RequestUri))
             throw new InvalidDataException("文件不在已授权目录内");
-        request.Headers.UserAgent.ParseAdd("ManiaDownloader/1.9");
+        request.Headers.UserAgent.ParseAdd(App.UserAgent);
         request.Headers.Authorization = config.Authorization();
         await gate.WaitAsync(ct);
         try

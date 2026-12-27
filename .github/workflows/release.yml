@@ -1,0 +1,54 @@
+name: Windows release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Check version, run tests and build ZIP files
+        shell: pwsh
+        run: |
+          $version = & ./version.ps1
+          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_NAME -cne "v$version") {
+            throw "Tag $env:GITHUB_REF_NAME must match project version v$version"
+          }
+          & ./package.ps1
+          $files = "ManiaDownloader-$version-win-x64.zip","ManiaDownloader-$version-source.zip"
+          $hashes = Get-FileHash -LiteralPath $files -Algorithm SHA256 | ForEach-Object {
+            "$($_.Hash.ToLowerInvariant())  $(Split-Path $_.Path -Leaf)"
+          }
+          @(
+            "Windows x64 用户请下载 **$($files[0])**，完整解压后运行 **ManiaDownloader.exe**。"
+            ""
+            "### SHA-256"
+            '~~~text'
+            $hashes
+            '~~~'
+          ) | Set-Content -LiteralPath release-notes.md -Encoding utf8
+          Get-Content -LiteralPath release-notes.md | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+      - name: Publish the tagged version
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = & ./version.ps1
+          gh release create "v$version" --verify-tag --title "Mania Downloader $version" `
+            --notes-file release-notes.md --generate-notes `
+            "ManiaDownloader-$version-win-x64.zip" "ManiaDownloader-$version-source.zip"

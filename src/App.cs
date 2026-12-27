@@ -6,12 +6,17 @@ global using System.Windows.Threading;
 global using System.Windows.Media.Imaging;
 global using System.Runtime.InteropServices;
 global using static Mania.Ui;
+using System.Reflection;
 using System.Windows.Interop;
 using System.Windows.Controls.Primitives;
 namespace Mania;
 
 class App : Application
 {
+    internal static string ProductVersion { get; } = typeof(App).Assembly
+        .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
+    internal static string UserAgent => $"ManiaDownloader/{ProductVersion}";
+
     internal static bool EndingSession { get; private set; }
     internal static bool SayoCheck { get; private set; }
     internal static bool FourCheck { get; private set; }

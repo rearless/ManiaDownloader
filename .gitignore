@@ -6,3 +6,7 @@ dist/
 *.part
 *.sqlite*
 *.zip
+
+# Local captures outside docs
+/*.png
+/*.mp4

@@ -1,4 +1,8 @@
-# Mania Downloader 1.9 · Windows x64
+# Mania Downloader · Windows x64
+
+[下载最新版](https://github.com/rearless/ManiaDownloader/releases/latest) · [全部版本](https://github.com/rearless/ManiaDownloader/releases) · [发布新版本](docs/RELEASE.md)
+
+在下载页的 **Assets** 中选择以 `-win-x64.zip` 结尾的文件，完整解压后双击 **ManiaDownloader.exe**。源码包供开发者使用。
 
 面向 osu!mania 的中文谱面管理器。首次启动默认搜索 7K，支持切换到 4K，可按键型、星数和谱包数量挑选。可为一批谱面选择六个镜像之一或官网浏览器入口，选择仅保存谱包或保存后导入 osu! lazer。
 
@@ -85,7 +89,7 @@
 
 ## 从旧版升级
 
-正常退出旧窗口，再双击解压后的 **ManiaDownloader.exe**。本机项目中，含回放渲染和启动游戏的 1.9 版位于 **dist/1.9-replay/ManiaDownloader.exe**。同一 Windows 用户会沿用原来的设置、密钥、收藏和任务。1.5 的单谱功能移到 **仅 .osu**，升级自 1.5 的单谱来源保留为 **仅 SayoBot**。
+正常退出旧窗口，再双击解压后的 **ManiaDownloader.exe**。本机编译的程序位于 `dist/<版本号>/ManiaDownloader.exe`。同一 Windows 用户会沿用原来的设置、密钥、收藏和任务。1.5 的单谱功能移到 **仅 .osu**，升级自 1.5 的单谱来源保留为 **仅 SayoBot**。
 
 ## 让旧队列继续获取谱包
 
@@ -218,7 +222,7 @@ Tracker 提供谱面资料和个人评分，不提供本软件可直接使用的
 ./package.ps1
 ```
 
-build.ps1 默认运行隔离测试并发布到 dist/1.9-replay。-ReplayTest 使用合成回放和本机 FFmpeg 验证播放与导出。-FourTest 用本机已配置的 Tracker 密钥和 lazer 用户名测试 4K 翻页、主键型、谱面文本、本地分析和发布版窗口。-CloseTest 在隔离窗口验证关闭提示、最小化后继续下载和退出保存。-PackTest 检查发布版的选源窗口。-OfficialTest 和 -SayoTest 分别用官网和小夜，在命令行和发布版窗口中验证一张真实 7K 谱面文本。-Live 增加真实网络搜索和只读本机 lazer 测试，需要有效的游戏谱库和兼容的 online.db。-UiTest 会运行独立发布程序，把检查图和独立测试数据库放在 .work。可选参数 -TrackerTest 会只读访问当前用户的设置，用已配置的密钥在隔离窗口中测试 Tracker 跳页。-PlayerTest 使用本机已配置的 Tracker 密钥和 lazer 用户名验证个人实力页面，截图仅存于 .work，包含账号资料，请勿对外分享。package.ps1 生成运行包和源代码包。用户使用成品无需执行脚本。
+build.ps1 默认运行隔离测试并发布到 `dist/<版本号>`。-ReplayTest 使用合成回放和本机 FFmpeg 验证播放与导出。-FourTest 用本机已配置的 Tracker 密钥和 lazer 用户名测试 4K 翻页、主键型、谱面文本、本地分析和发布版窗口。-CloseTest 在隔离窗口验证关闭提示、最小化后继续下载和退出保存。-PackTest 检查发布版的选源窗口。-OfficialTest 和 -SayoTest 分别用官网和小夜，在命令行和发布版窗口中验证一张真实 7K 谱面文本。-Live 增加真实网络搜索和只读本机 lazer 测试，需要有效的游戏谱库和兼容的 online.db。-UiTest 会运行独立发布程序，把检查图和独立测试数据库放在 .work。可选参数 -TrackerTest 会只读访问当前用户的设置，用已配置的密钥在隔离窗口中测试 Tracker 跳页。-PlayerTest 使用本机已配置的 Tracker 密钥和 lazer 用户名验证个人实力页面，截图仅存于 .work，包含账号资料，请勿对外分享。package.ps1 生成运行包和源代码包。用户使用成品无需执行脚本。
 
 默认回归测试会短暂占用本机回调端口 42831。-AccountTest 使用隔离账号和模拟官网响应验证账号窗口，不需要真实密钥。-SettingsTest 使用独立临时目录验证分类切换、紧凑窗口、目录校验和设置保存，并生成截图。
 
