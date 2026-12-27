@@ -1,4 +1,4 @@
-param([switch]$Live,[switch]$FourTest,[switch]$SayoTest,[switch]$SkipTests,[switch]$UiTest,[switch]$TrackerTest,[switch]$PlayerTest,[switch]$OfficialTest,[switch]$PackTest,[switch]$CloseTest,[switch]$AccountTest)
+param([switch]$Live,[switch]$FourTest,[switch]$SayoTest,[switch]$SkipTests,[switch]$UiTest,[switch]$TrackerTest,[switch]$PlayerTest,[switch]$OfficialTest,[switch]$PackTest,[switch]$CloseTest,[switch]$AccountTest,[switch]$SettingsTest)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $env:DOTNET_CLI_TELEMETRY_OPTOUT='1'
@@ -17,6 +17,7 @@ if ($FourTest) { Invoke-CheckedDotnet run -c Release --project tests --no-restor
 if ($SayoTest) { Invoke-CheckedDotnet run -c Release --project tests --no-restore -- --sayo }
 if ($OfficialTest) { Invoke-CheckedDotnet run -c Release --project tests --no-restore -- --official }
 if ($AccountTest) { Invoke-CheckedDotnet run -c Release --project tests --no-restore -- --oauth-ui }
+if ($SettingsTest) { Invoke-CheckedDotnet run -c Release --project tests --no-restore -- --settings-ui }
 if ($CloseTest) { Invoke-CheckedDotnet run -c Release --project tests --no-restore -- --close }
 Invoke-CheckedDotnet publish src/ManiaDownloader.csproj -c Release --no-restore -o dist/1.9 '-p:DebugType=None' '-p:DebugSymbols=false'
 $checks = @()

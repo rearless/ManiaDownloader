@@ -1,5 +1,9 @@
 # 数据来源、授权和限制
 
+## 软件设置界面
+
+设置面板的视觉设计参考 OPP 的[弹窗](https://github.com/osuplusplus/OPP/blob/eef646046fbadef67ea36d9846134b989d7add0c/src/shared/components/RouteDialog.tsx)、[分类导航](https://github.com/osuplusplus/OPP/blob/eef646046fbadef67ea36d9846134b989d7add0c/src/features/settings/SettingsLayout.tsx)和[开关](https://github.com/osuplusplus/OPP/blob/eef646046fbadef67ea36d9846134b989d7add0c/src/features/settings/panels/Toggle.tsx)。本项目使用 WPF 和 Windows 系统图标实现，沿用 Mania Downloader 的设置项和本地存储。
+
 ## osu! 账号和官网搜索
 
 登录参考 [OPP 的本机回调设计](https://github.com/osuplusplus/OPP/blob/eef646046fbadef67ea36d9846134b989d7add0c/src-tauri/src/features/account/oauth.rs) 和 [官方授权码流程](https://osu.ppy.sh/docs/index.html#authorization-code-grant)。使用用户自行注册的应用，仅请求 `public identify`。登录期间临时监听 `127.0.0.1:42831`，校验回调路径、Host 和随机 state。取消、超时或收到有效回调后关闭监听。凭据和刷新令牌存入当前 Windows 用户的 DPAPI 加密记录。访问令牌临近过期时自动刷新，遇到 401 最多刷新后重试一次。撤销使用 `DELETE /api/v2/oauth/tokens/current`。官方认证客户端不跟随重定向，账号令牌不会传给镜像、头像服务或 Tracker。

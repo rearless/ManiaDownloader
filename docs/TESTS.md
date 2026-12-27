@@ -1,5 +1,11 @@
 # Mania Downloader 1.9 测试报告
 
+## 软件设置改版
+
+运行 `dotnet run -c Release --project tests -- --settings-ui` 可在独立临时目录复测。17 项窗口检查全部通过，涵盖五个分类、780 × 510 窗口、返回原页面、保留和放弃草稿、退出时校验、目录冲突、密钥保存及账号跳转。默认回归测试 201 项通过。另用测试配置运行发布程序的 `--ui-test`，检查了设置面板及关闭后的工作区。[常规设置](settings.png) · [文件库设置](settings-library.png)
+
+## 原版 1.9
+
 2026-12-27 在 Windows x64 上运行 `./build.ps1 -Live -FourTest -UiTest -TrackerTest -PlayerTest -CloseTest -AccountTest`。编译成功，0 个警告，0 个错误。共 232 项检查通过，另运行了 4 组发布版窗口测试。[逐项输出](test-log-1.9.txt)
 
 | 测试 | 结果 |
