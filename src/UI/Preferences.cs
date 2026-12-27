@@ -70,7 +70,7 @@ public partial class MainView
 
         var gamePath = PathField("游戏程序", "选择 osu! lazer 的 osu!.exe。留空时自动检测。", config.Game, out var game, true);
         var dataPath = PathField("游戏数据目录", "选择包含 files 子目录的文件夹。软件只读识别谱面，导入由游戏处理。", config.DataFolder, out var data);
-        panel.AddPage(PreferenceTab.Game, "指定本机用于识别和导入谱面的客户端。",
+        panel.AddPage(PreferenceTab.Game, "设置启动游戏、识别和导入谱面时使用的客户端。",
             Section("osu! lazer"), gamePath, dataPath);
 
         var libraryPath = PathField("已授权文件库", "选择有权使用的本地、同步或共享目录。只读取 .osz 和 .osu，保留原文件。", config.Library, out var library);
@@ -145,9 +145,9 @@ public partial class MainView
                         return;
                     }
                 }
-                if (next.Game != "" && !File.Exists(next.Game))
+                if (next.Game != "" && !Lazer.IsExecutable(next.Game))
                 {
-                    PathError(PreferenceTab.Game, game, "找不到游戏程序，请检查游戏路径。");
+                    PathError(PreferenceTab.Game, game, "请选择 osu! lazer 的 osu!.exe，或留空自动检测。");
                     return;
                 }
                 try { Transfer.Validate(next); }

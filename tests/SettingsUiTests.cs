@@ -1,4 +1,5 @@
 using Mania;
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -31,20 +32,28 @@ static class SettingsUiTests
                 var original = new Settings
                 {
                     Source = "本地谱库", AutoScan = false, PreferredKeys = 4,
-                    Game = Path.Combine(store.Root, "client", "osu!.exe"),
+                    Game = Path.Combine(store.Root, "游戏 client", "osu!.exe"),
                     DataFolder = Path.Combine(store.Root, "game"), Destination = Path.Combine(store.Root, "saved")
                 };
                 Directory.CreateDirectory(Path.GetDirectoryName(original.Game)!);
                 File.WriteAllText(original.Game, "");
                 store.Save("settings", original);
-                var session = new Session(store, _ => throw new Exception("unexpected game launch"));
+                var launches = new List<ProcessStartInfo>();
+                bool failLaunch = false;
+                var session = new Session(store, info =>
+                {
+                    if (failLaunch) throw new IOException("模拟启动失败");
+                    launches.Add(info);
+                });
                 var window = new MainView(session, null) { ShowActivated = false, ShowInTaskbar = false,
                     Opacity = 0, Width = 1340, Height = 872 };
                 var shell = (Grid)window.Content;
                 var workspace = shell.Children[0];
+                Button Sidebar(string label) => Tree(workspace).OfType<Button>()
+                    .First(b => Tree(b).OfType<TextBlock>().Any(t => t.Text == label));
                 SettingsPanel Open()
                 {
-                    Click(Tree(workspace).OfType<Button>().First(b => Tree(b).OfType<TextBlock>().Any(t => t.Text == "软件设置")));
+                    Click(Sidebar("软件设置"));
                     window.UpdateLayout();
                     return shell.Children.OfType<SettingsPanel>().Single();
                 }
@@ -67,6 +76,16 @@ static class SettingsUiTests
                     try
                     {
                         session.Selected.Add("prior-selection");
+                        await Capture("launch");
+                        window.Width = 780;
+                        window.Height = 510;
+                        await Capture("launch-small");
+                        var launch = Sidebar("启动游戏");
+                        var pos = launch.TranslatePoint(new Point(), shell);
+                        check(launch.IsVisible && launch.ActualHeight >= 36 && pos.Y > 0 &&
+                              pos.Y + launch.ActualHeight <= shell.ActualHeight, "launch remains visible in a compact window");
+                        window.Width = 1340;
+                        window.Height = 872;
                         var panel = Open();
                         await Capture("settings");
                         check(!workspace.IsEnabled && panel.Categories.Items.Count == 5 &&
@@ -142,6 +161,39 @@ static class SettingsUiTests
                         Click(Tree(panel.Body).OfType<Button>().Single(b => Tree(b).OfType<TextBlock>().Any(t => t.Text == "连接 osu! 账号")));
                         check(workspace.IsEnabled && Tree(workspace).OfType<TextBlock>().Any(t => t.Text == "用官网成绩安排练习"),
                             "account shortcut dismisses settings and opens the existing account screen");
+                        session.Selected.Add("keep");
+                        Click(Sidebar("启动游戏"));
+                        var start = launches.Single();
+                        check(start.FileName == original.Game && start.WorkingDirectory == Path.GetDirectoryName(original.Game) &&
+                              !start.UseShellExecute && start.ArgumentList.Count == 0 && start.Arguments == "",
+                            "sidebar starts the configured game without chart or URL arguments");
+                        check(session.Selected.Contains("keep") && session.Sent.Count == 0 && session.Jobs.Count == 0 &&
+                              Tree(workspace).OfType<TextBlock>().Any(t => t.Text == "用官网成绩安排练习"),
+                            "launch preserves page, selection and queue");
+                        failLaunch = true;
+                        Click(Sidebar("启动游戏"));
+                        check(workspace.IsEnabled && Tree(shell).OfType<TextBlock>().Any(t => t.IsVisible && t.Text.Contains("模拟启动失败")),
+                            "a launch failure is reported without leaving the current page");
+                        failLaunch = false;
+                        File.Delete(original.Game);
+                        Click(Sidebar("启动游戏"));
+                        window.UpdateLayout();
+                        panel = shell.Children.OfType<SettingsPanel>().Single();
+                        check(panel.Heading.Text == "游戏目录" && panel.Notice.Text.Contains("osu!.exe") && launches.Count == 1,
+                            "missing executable opens the game settings without starting a process");
+                        var game = Tree(panel.Body).OfType<TextBox>().First();
+                        game.Text = Path.Combine(store.Root, "wrong.exe");
+                        File.WriteAllText(game.Text, "");
+                        Click(panel.Save);
+                        check(!workspace.IsEnabled && panel.Notice.Text.Contains("osu!.exe") && store.LoadSettings().Game == original.Game,
+                            "an unrelated executable cannot be saved as the game");
+                        game.Text = Path.Combine(Directory.CreateDirectory(Path.Combine(store.Root, "new path")).FullName, "osu!.exe");
+                        File.WriteAllText(game.Text, "");
+                        Click(panel.Save);
+                        while (session.Scanning) await Task.Delay(25);
+                        Click(Sidebar("启动游戏"));
+                        check(launches.Count == 2 && launches[1].FileName == game.Text && store.LoadSettings().Game == game.Text,
+                            "launch uses the corrected game path immediately after saving");
                         done.TrySetResult();
                     }
                     catch (Exception ex) { done.TrySetException(ex); }

@@ -258,14 +258,22 @@ public static class Lazer
 {
     public static bool Detected(string data, Submission sent) => sent.Hashes.Length > 0 && sent.Hashes.All(h =>
         h.Length == 64 && h.All(Uri.IsHexDigit) && File.Exists(Path.Combine(data, "files", h[..1], h[..2], h)));
+    public static bool IsExecutable(string game) => File.Exists(game) && Path.IsPathFullyQualified(game) &&
+        Path.GetFileName(game).Equals("osu!.exe", StringComparison.OrdinalIgnoreCase);
+
     public static ProcessStartInfo StartInfo(string game, IEnumerable<string> files)
     {
-        if (!File.Exists(game) || !Path.GetFileName(game).Equals("osu!.exe", StringComparison.OrdinalIgnoreCase))
+        if (!IsExecutable(game))
             throw new IOException("请在设置中指定 lazer 的 osu!.exe");
         var p = new ProcessStartInfo(game) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(game)! };
         foreach (var file in files)
             p.ArgumentList.Add(Path.GetFullPath(file));
         return p;
+    }
+    internal static void Start(ProcessStartInfo info, Action<ProcessStartInfo>? launch)
+    {
+        if (launch != null) launch(info);
+        else (Process.Start(info) ?? throw new IOException("启动游戏失败")).Dispose();
     }
     public static List<Submission> Send(Settings settings, string root, IEnumerable<(string file, string? job)> files, Action<ProcessStartInfo>? launch = null, Func<Chart, bool>? skip = null, Action<string?>? skipped = null,
         IReadOnlyDictionary<string, Job>? targets = null, Action<string, string>? invalid = null)
@@ -305,11 +313,7 @@ public static class Lazer
             }
             if (prepared.Count == 0)
                 return [];
-            var p = StartInfo(settings.Game, prepared.Select(v => v.File));
-            if (launch != null)
-                launch(p);
-            else
-                (Process.Start(p) ?? throw new IOException("启动游戏失败")).Dispose();
+            Start(StartInfo(settings.Game, prepared.Select(v => v.File)), launch);
             return prepared;
         }
         catch { foreach (var a in prepared) if (File.Exists(a.File)) File.Delete(a.File); throw; }

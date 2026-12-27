@@ -233,12 +233,13 @@ public partial class MainView : Window
         }
         var brand = Row(logo, Col(T("Mania", 20, Light, true), T("DOWNLOADER", 10, Pink, true)).Space(9)).Space(23, 24, 0, 34);
         var links = Col(brand, T("工作区", 11, Muted, true).Space(25, 0, 0, 10));
+        var divider = Rule().Space(20, 14, 20, 16);
         string[] icons = ["\uE721", "\uE896", "\uE8F1", "\uEB51", "\uE81C", "\uE9E9", "\uE713", "\uE9D9", "\uE77B"];
         foreach (int i in new[] { 0, 1, 2, 3, 7, 8, 4, 5, 6 })
         {
             if (i == 4)
             {
-                links.Children.Add(Rule().Space(20, 14, 20, 16));
+                links.Children.Add(divider);
                 links.Children.Add(T("管理", 11, Muted, true).Space(25, 0, 0, 10));
             }
             int n = i;
@@ -261,9 +262,38 @@ public partial class MainView : Window
         scanLabel.Text = vm.ScanStatus;
         scanLabel.TextWrapping = TextWrapping.Wrap;
         scanLabel.MaxHeight = 49;
-        bool game = File.Exists(vm.Config.Game);
-        var bottom = Col(Row(T("●", 10, game ? Green : Gold), T(game ? "osu! lazer 已检测" : "未检测到 lazer", 12, Light, true).Space(7)), scanLabel.Space(0, 7), Rule().Space(0, 16, 0, 12), T("Mania Downloader    1.9", 11, Muted)).Space(21, 0, 14, 20);
-        nav.Content = Frame(Scroll(links), null, bottom);
+        bool game = Lazer.IsExecutable(vm.Config.Game);
+        var launch = Hot("启动游戏", LaunchGame, "\uE768").Tip(game ? "打开 osu! lazer" : "选择 osu! lazer 的 osu!.exe");
+        launch.Height = 40;
+        System.Windows.Automation.AutomationProperties.SetName(launch, "启动游戏");
+        var status = Row(T("●", 10, game ? Green : Gold), T(game ? "osu! lazer 已检测" : "未检测到 lazer", 12, Light, true).Space(7));
+        var bottom = Col(launch.Space(12, 8, 12, 12), status.Space(21), scanLabel.Space(21, 7, 14),
+            Rule().Space(21, 16, 14, 12), T("Mania Downloader    1.9", 11, Muted).Space(21, 0, 14, 20));
+        var menu = Scroll(links);
+        menu.SizeChanged += (_, e) =>
+        {
+            bool compact = e.NewSize.Height < 590;
+            brand.Margin = compact ? M(23, 10, 0, 12) : M(23, 24, 0, 34);
+            divider.Margin = compact ? M(20, 6, 20, 6) : M(20, 14, 20, 16);
+            foreach (var link in links.Children.OfType<Button>()) link.Height = compact ? 32 : 43;
+        };
+        nav.Content = Frame(menu, null, bottom);
+    }
+    void LaunchGame()
+    {
+        if (!Lazer.IsExecutable(vm.Config.Game))
+        {
+            SettingsPage(PreferenceTab.Game);
+            settingsPanel?.Error("未找到 osu! lazer。请选择 osu!.exe，保存后再点「启动游戏」。");
+            return;
+        }
+        try
+        {
+            var result = vm.LaunchGame();
+            if (result == GameLaunch.Started) Say("正在启动 osu! lazer…");
+            if (result == GameLaunch.AlreadyRunning) Say("osu! lazer 已在运行，请从任务栏切换到游戏。");
+        }
+        catch (Exception ex) { Say("无法启动 osu! lazer：" + ex.Message); }
     }
     void Navigate(int n, bool refreshSource = true)
     {
