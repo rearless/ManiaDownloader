@@ -55,6 +55,8 @@ public record Chart
     {
         get; init;
     }
+    public int? Objects { get; init; }
+    public bool Converted { get; init; }
     public double? Dan
     {
         get; init;

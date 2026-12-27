@@ -13,6 +13,15 @@ public partial class MainView
         readonly TextBox minPass = Field("最低通过率", "20"), maxPass = Field("最高通过率", "100");
         readonly TextBox minRecord = Field("最低破纪录率", "20"), maxRecord = Field("最高破纪录率", "100");
         readonly CheckBox hidePlayed = Flag("隐藏玩过的谱面"), skipOwned = Flag("隐藏本地已有");
+        readonly CheckBox auto = Flag("每分钟检查");
+        readonly StackPanel sources = Row();
+        readonly TextBlock checkedAt = T("", 12, Muted);
+        readonly ContentControl tools = new();
+        readonly System.Windows.Threading.DispatcherTimer timer = new();
+        readonly LocalPp engine;
+        readonly Button web, useName;
+        LocalReport? report;
+        bool personal = true, polling;
         readonly StackPanel keys = Row(), lines = Col();
         readonly ContentControl action = new(), summary = new(), footer = new();
         readonly ScrollViewer list;
@@ -32,24 +41,29 @@ public partial class MainView
         {
             this.owner = owner;
             vm = owner.vm;
+            engine = new(vm.Store, vm.Osu);
+            timer.Interval = vm.PpCheckInterval;
+            timer.Tick += (_, _) => RefreshLocal();
+            auto.IsChecked = true;
+            auto.ToolTip = "只在本页打开时检查官网 BP 和近期成绩，有变化时重新计算。";
+            auto.Click += (_, _) => Schedule();
             list = Scroll(lines);
             player.MaxLength = 32;
             search.MaxLength = 100;
             player.Text = LocalPlayer();
             SelectMode(owner.draft.Keys);
             skipOwned.Click += (_, _) => Draw();
-            var web = Flat("AlphaOSU 网页版", () => Open(AlphaOsu.Website), "\uE8A7");
+            web = Flat("AlphaOSU 网页版", () => Open(AlphaOsu.Website), "\uE8A7");
             synchronize = Btn("同步 osu! 数据", () => Submit(true), Soft, Pink, "\uE72C")
                 .Tip("让 AlphaOSU 从 osu! 更新该玩家的 mania 成绩，再按当前条件查找。请勿频繁同步。");
-            var header = Dock(Row(T("PP 图推荐", 23, Light, true),
-                T("AlphaOSU  /  osu!mania", 12, Muted).Space(16, 6)), Row(synchronize, web.Space(8)));
-            var local = Flat("", () =>
+            var header = Dock(Row(T("PP 图推荐", 23, Light, true), sources.Space(20)), tools);
+            useName = Flat("", () =>
             {
                 string name = LocalPlayer();
                 if (name.Length == 0) owner.Say("未识别到本机账号，请填写 osu! 玩家名。");
                 else player.Text = name;
             }, "\uE77B").Tip("使用已连接的 osu! 账号或本机 lazer 玩家名");
-            var first = Row(T("玩家名", 13, Light, true), player.Space(9), local.Space(2),
+            var first = Row(T("玩家名", 13, Light, true), player.Space(9), useName.Space(2),
                 keys.Space(10), T("曲名或难度", 13, Muted).Space(20), search.Space(9));
             var second = Row(Range("星数", minStars, maxStars),
                 Range("通过率 %", minPass, maxPass).Space(22),
@@ -65,7 +79,40 @@ public partial class MainView
             };
             var panel = Box(Dock(form, action), Ui.Panel, 15, 10);
             Root = Frame(list, Col(header, panel.Space(0, 14), summary), footer).Space(24, 19, 24, 14);
-            Buttons();
+            Root.Loaded += (_, _) =>
+            {
+                Schedule();
+                if (report != null && (report.Index != vm.Index ||
+                    auto.IsChecked == true && DateTime.Now - report.Scores.Checked > vm.PpCheckInterval)) RefreshLocal();
+            };
+            Root.Unloaded += (_, _) => timer.Stop();
+        }
+
+        void Switch(bool local)
+        {
+            if (local == personal) return;
+            Cancel();
+            personal = local;
+            report = null;
+            result = null;
+            mod = "全部 Mod";
+            selected.Clear();
+            syncNotice = "";
+            player.Text = LocalPlayer();
+            Show();
+        }
+
+        void Schedule()
+        {
+            timer.Stop();
+            if (Root.IsLoaded && owner.tab == 10 && personal && report != null && auto.IsChecked == true &&
+                pending == null && vm.Osu.Connected) timer.Start();
+        }
+
+        void RefreshLocal()
+        {
+            if (personal && report != null && pending == null && owner.tab == 10 && Root.IsLoaded)
+                _ = Load(report.Query, result?.Page ?? 1, background: true);
         }
 
         string LocalPlayer() => vm.Osu.Connected ? vm.Osu.Username :
@@ -100,8 +147,10 @@ public partial class MainView
             bool busy = pending != null;
             form.IsEnabled = !busy;
             synchronize.IsEnabled = !busy;
+            tools.IsEnabled = !busy;
             var primary = busy ? Btn("停止查询", Cancel, Soft, Pink, "\uE71A", 36) :
-                Hot("查找 PP 图", () => Submit(), "\uE721").Tip("读取 AlphaOSU 已有的推荐。刚打出新成绩时可点右上角「同步 osu! 数据」。");
+                Hot("查找 PP 图", () => Submit(), "\uE721").Tip(personal ?
+                    "同步官网成绩，结合本地谱库和官网 Ranked 谱面在本机预测。" : "读取 AlphaOSU 已有的推荐。刚打出新成绩时可点右上角「同步 osu! 数据」。");
             var reset = Flat("重置筛选", Reset, "\uE72C");
             reset.IsEnabled = !busy;
             action.Content = Col(primary, reset.Space(0, 8));
@@ -109,6 +158,8 @@ public partial class MainView
 
         void Reset()
         {
+            Cancel();
+            report = null;
             SelectMode(owner.draft.Keys);
             search.Clear();
             minStars.Text = "0";
@@ -125,7 +176,13 @@ public partial class MainView
 
         void Submit(bool sync = false)
         {
+            if (polling) Cancel();
             if (pending != null) return;
+            if (personal && !vm.Osu.Connected)
+            {
+                if (!owner.ShowOsuLogin()) return;
+                Show();
+            }
             double Number(TextBox field, double fallback)
             {
                 string value = field.Text.Trim().Replace(',', '.');
@@ -147,12 +204,41 @@ public partial class MainView
 
         public void Show()
         {
-            if (player.Text == "" && result == null) player.Text = LocalPlayer();
+            sources.Children.Clear();
+            sources.Children.Add(Toggle("本地推荐", personal, () => Switch(true)));
+            sources.Children.Add(Toggle("AlphaOSU", !personal, () => Switch(false)).Space(6));
+            useName.Visibility = personal ? Visibility.Collapsed : Visibility.Visible;
+            player.IsReadOnly = personal;
+            hidePlayed.ToolTip = personal ? "排除已同步的 BP 和近期成绩，包含未通过的尝试。" : null;
+            if (personal)
+            {
+                if (report?.Scores.Profile.Id != vm.Osu.UserId)
+                {
+                    report = null;
+                    result = null;
+                    selected.Clear();
+                }
+                player.Text = vm.Osu.Connected ? vm.Osu.Username : "尚未连接";
+                Detach(auto);
+                tools.Content = Row(auto, Btn(vm.Osu.Connected ? "更新成绩" : "连接 osu! 账号",
+                    () => Submit(), Soft, Pink, "\uE72C").Space(16));
+            }
+            else
+            {
+                if (player.Text == "" && result == null) player.Text = LocalPlayer();
+                Detach(synchronize);
+                Detach(web);
+                tools.Content = Row(synchronize, web.Space(8));
+            }
+            Buttons();
             Draw();
+            Schedule();
         }
 
         public void Cancel()
         {
+            timer.Stop();
+            polling = false;
             if (pending == null) return;
             pending.Cancel();
             pending = null;
@@ -160,20 +246,58 @@ public partial class MainView
             Draw();
         }
 
-        async Task Load(PpQuery query, int page, bool sync = false)
+        public void ForgetAccount()
+        {
+            if (!personal) return;
+            Cancel();
+            report = null;
+            result = null;
+            selected.Clear();
+            player.Clear();
+            Draw();
+        }
+
+        void UpdateStatus()
+        {
+            checkedAt.Text = report?.Status ?? "";
+            checkedAt.ToolTip = checkedAt.Text + "\n官网变化取自两次同步，推荐涨幅按 mania BP 前 100 加权估算，不含奖励 PP。";
+        }
+
+        async Task Load(PpQuery query, int page, bool sync = false, bool background = false)
         {
             if (pending != null) return;
+            timer.Stop();
             using var request = new CancellationTokenSource();
             pending = request;
-            Buttons();
-            summary.Content = footer.Content = null;
-            lines.Children.Clear();
-            lines.Children.Add(Centered(sync ? $"正在通过 AlphaOSU 同步 {query.Player} 的 mania 成绩并重新查找…" :
-                "正在查询 AlphaOSU…", 15).Space(0, 65));
+            polling = background;
+            if (!background)
+            {
+                Buttons();
+                summary.Content = footer.Content = null;
+                lines.Children.Clear();
+                lines.Children.Add(Centered(personal ? "正在同步 osu! 官网成绩，计算本地推荐…" :
+                    sync ? $"正在通过 AlphaOSU 同步 {query.Player} 的 mania 成绩并重新查找…" :
+                    "正在查询 AlphaOSU…", 15).Space(0, 65));
+            }
             string? error = null;
+            bool statusOnly = false;
             syncNotice = "";
             try
             {
+                if (personal)
+                {
+                    var next = await engine.Search(query, vm.Index, request.Token, report);
+                    if (pending != request) return;
+                    statusOnly = background && report?.Rows == next.Rows && report.Notice == next.Notice;
+                    report = next;
+                    result = next.Page(background ? result?.Page ?? page : page);
+                    if (!background)
+                    {
+                        selected.Clear();
+                        list.ScrollToTop();
+                    }
+                    return;
+                }
                 var data = await vm.Alpha.Search(query, page, request.Token, sync);
                 if (pending != request) return;
                 if (sync)
@@ -191,7 +315,7 @@ public partial class MainView
             }
             catch (Exception e) when (!request.IsCancellationRequested)
             {
-                error = e switch
+                error = personal ? e is ArgumentException ? e.Message : OsuProblem(e) : e switch
                 {
                     OperationCanceledException => "AlphaOSU 查询超时，请稍后重试。",
                     System.Net.Http.HttpRequestException => "无法连接 AlphaOSU，请检查网络或打开网页版。",
@@ -205,14 +329,19 @@ public partial class MainView
                 if (pending == request)
                 {
                     pending = null;
-                    Buttons();
-                    Draw(error);
+                    polling = false;
+                    if (personal && !vm.Osu.Connected) Show();
+                    if (!background) Buttons();
+                    if (statusOnly) UpdateStatus();
+                    else Draw(error);
+                    Schedule();
                 }
             }
         }
 
         public void CheckLibrary()
         {
+            if (personal && report != null && report.Index != vm.Index && !vm.Scanning) RefreshLocal();
             if (pending == null && result != null && !owned.SequenceEqual(result.Rows.Select(r => vm.Index.Has(r.Map))))
                 Draw();
         }
@@ -224,6 +353,13 @@ public partial class MainView
             marks.Clear();
             if (result is not { } data)
             {
+                if (personal)
+                {
+                    lines.Children.Add(Col(Centered(error ?? "从你的 4K 和 7K 成绩中找出适合涨 PP 的谱面", 17, error == null ? Light : Gold),
+                        Centered("点击查找后，从 osu! 官网读取 BP、近期成绩和候选谱面。在本机分析键型和原速表现。").Space(0, 12),
+                        Centered("扫描本地谱库后，可结合 LN、Jack、Chordstream 等键型调整预测。").Space(0, 7)).Space(0, 65));
+                    return;
+                }
                 lines.Children.Add(Col(Centered(error ?? "输入 osu! 玩家名，查找适合你的 PP 图", 17, error == null ? Light : Gold),
                     Centered("点击查找后，软件会将玩家名和筛选条件发送给 AlphaOSU，无需密码或密钥。").Space(0, 12),
                     Centered("刚打出新成绩时，点右上角「同步 osu! 数据」更新个人 BP 并重新查找。").Space(0, 7)).Space(0, 65));
@@ -231,14 +367,24 @@ public partial class MainView
             }
             owned = data.Rows.Select(r => vm.Index.Has(r.Map)).ToArray();
             var top = Col();
+            if (report != null)
+            {
+                var test = string.Join("   ·   ", report.Errors.Select(e => e.Label));
+                top.Children.Add(Dock(T(report.Summary, 13, Pink, true).Tip(report.Summary),
+                    T(test, 12, Muted).Tip(test + "\n逐张排除该难度的全部成绩后预测，对照原速结算准确率与 PP。样本优先取近期成绩，再补 BP，最多 30 张。")).Space(0, 10));
+                UpdateStatus();
+                Detach(checkedAt);
+                top.Children.Add(checkedAt.Space(0, 5));
+                if (report.Notice != "") top.Children.Add(Para(report.Notice, Gold).Space(0, 6));
+            }
             if (error != null) top.Children.Add(Para(error + "  仍显示上次的查询结果。", Gold).Space(0, 8));
             else if (syncNotice.Length > 0) top.Children.Add(Para(syncNotice, Muted).Space(0, 8));
             Detach(skipOwned);
-            var filters = Row(T("本页筛选", 12, Muted), Choice(mod, ["全部 Mod", "NM", "DT", "HT"],
+            var filters = personal ? Row(T("原速 NM", 12, Muted), skipOwned.Space(16)) : Row(T("本页筛选", 12, Muted), Choice(mod, ["全部 Mod", "NM", "DT", "HT"],
                 choice => { mod = choice; Draw(); }).Space(10), skipOwned.Space(16));
             var visibleRows = data.Rows.Where(r => (mod == "全部 Mod" || r.Mods == mod) &&
                 (skipOwned.IsChecked != true || !vm.Index.Has(r.Map))).ToArray();
-            string text = $"{data.Query.Player}    ·    {data.Query.KeyLabel}    ·    来源共 {data.Total:N0} 条    ·    本页显示 {visibleRows.Length} 条";
+            string text = $"{data.Query.Player}    ·    {data.Query.KeyLabel}    ·    {(personal ? "推荐" : "来源共")} {data.Total:N0} 条    ·    本页显示 {visibleRows.Length} 条";
             if (data.Skipped > 0) text += $"    ·    {data.Skipped} 条数据不完整";
             if (data.Unmatched > 0) text += $"    ·    已过滤 {data.Unmatched} 条无关结果";
             top.Children.Add(Dock(T(text, 13, Light, true).Tip(text), filters).Space(0, 12, 0, 7));
@@ -258,7 +404,7 @@ public partial class MainView
             UpdateSelection();
         }
 
-        static Grid Columns(FrameworkElement? song, PpRecommendation? r, FrameworkElement? actions = null)
+        Grid Columns(FrameworkElement? song, PpRecommendation? r, FrameworkElement? actions = null)
         {
             var grid = new Grid();
             void Column(int width, string title, Func<PpRecommendation, FrameworkElement> render, string tip = "")
@@ -285,14 +431,19 @@ public partial class MainView
                 return Col(Centered($"{value * 100:0.#}%", 13, Light), track.Space(0, 6));
             }
             Column(0, "谱面 / 难度", _ => song!);
-            Column(74, "星数 / 模组", x => Col(Star(x.Map).Tip("AlphaOSU 按推荐模组计算的星数"),
+            Column(74, "星数 / 模组", x => Col(Star(x.Map).Tip(personal ? "原速星数，≈ 表示本地估算" : "AlphaOSU 按推荐模组计算的星数"),
                 Centered($"{x.Map.Keys}K · {x.Mods}", 11).Space(0, 3)));
-            Column(76, "当前 PP", x => Score(x.CurrentPp, x.CurrentAccuracy, Muted), "当前 PP 和用于计算 PP 的准确率，未提供时显示 —");
-            Column(78, "预测 PP", x => Score(x.PredictedPp, x.PredictedAccuracy, Pink), "预测单曲 PP 和用于计算 PP 的准确率");
-            Column(72, "通过率", x => Chance(x.Pass, Blue), "最佳状态下通过并进入 BP 的概率");
-            Column(74, "破纪录率", x => Chance(x.Record, Pink), "刷新个人纪录的概率");
-            Column(96, "期望涨幅", x => Col(Centered($"{x.Expected:+0.00;-0.00;0.00} pp", 14, Green),
-                Centered($"破纪录 {x.Gain:+0.##;-0.##;0}", 11).Space(0, 3)), "期望涨幅 = 破纪录时的总 PP 涨幅 × 通过率 × 破纪录率");
+            Column(76, "当前 PP", x => Score(x.CurrentPp, x.CurrentAccuracy, Muted), personal ?
+                "已同步成绩中的最高单曲 PP 和结算准确率，未发现时显示 —" : "当前 PP 和用于计算 PP 的准确率，未提供时显示 —");
+            Column(78, "预测 PP", x => Score(x.PredictedPp, x.PredictedAccuracy, Pink), personal ?
+                r?.Explanation ?? "预测单曲 PP 和结算准确率" : "预测单曲 PP 和用于计算 PP 的准确率");
+            Column(72, "通过率", x => Chance(x.Pass, Blue), personal ? "参考相近星数近期尝试估算" : "最佳状态下通过并进入 BP 的概率");
+            Column(74, "破纪录率", x => personal && x.CurrentPp == null ? T("无记录", 12, Muted) : Chance(x.Record, Pink),
+                personal ? "通过后超过已知最佳 PP 的概率，未发现成绩按首次通过计算" : "刷新个人纪录的概率");
+            Column(96, personal ? "总 PP 期望" : "期望涨幅", x => Col(Centered($"{x.Expected:+0.00;-0.00;0.00} pp", 14, Green),
+                Centered($"破纪录 {x.Gain:+0.##;-0.##;0}", 11).Space(0, 3)), personal ?
+                "按 mania 混合 BP 前 100 加权估算，不含奖励 PP。期望涨幅 = 达到预测分时的涨幅 × 通过率 × 破纪录率。\n未进入总 BP 时仍可能提高单独的 4K 或 7K PP。" :
+                "期望涨幅 = 破纪录时的总 PP 涨幅 × 通过率 × 破纪录率");
             Column(108, "操作", _ => actions!);
             return grid;
         }
@@ -306,8 +457,10 @@ public partial class MainView
             var title = T(map.Title, 14, Light, true);
             var labels = Row();
             if (vm.Index.Has(map)) labels.Children.Add(Pill("已有", Blue));
-            if (r.LowConfidence) labels.Children.Add(Pill("数据少", Gold).Tip("AlphaOSU 数据不足，预测可能不准确"));
+            if (r.LowConfidence) labels.Children.Add(Pill("数据少", Gold).Tip(personal ? r.Explanation : "AlphaOSU 数据不足，预测可能不准确"));
             var caption = $"{map.Diff}    ·    {map.Length}    ·    {Chart.Val(map.Bpm)} BPM    ·    LN {Chart.Val(map.Ln, "%")}";
+            if (personal && (map.Main ?? map.Tags.FirstOrDefault()) is string pattern)
+                caption = $"{pattern}    ·    {caption}";
             var song = Dock(Col(Dock(title, labels), T(caption, 12, Muted).Space(0, 4)).Space(0, 0, 6), null, left)
                 .Tip($"{map.Title}\n{caption}\n双击查看谱面详情");
             bool favorite = vm.Favorites.Any(x => x.Id == map.Id);
@@ -357,8 +510,16 @@ public partial class MainView
                 .Where(c => selected.Contains(c.Id)).DistinctBy(c => c.Id).Select(vm.Index.Enrich).ToArray()), "\uE896");
             download.IsEnabled = selected.Count > 0;
             int count = Math.Max(1, (int)Math.Ceiling(data.Total / (double)PpQuery.PageSize));
-            var prev = Btn("上一页", () => _ = Load(data.Query, data.Page - 1));
-            var next = Btn("下一页", () => _ = Load(data.Query, data.Page + 1));
+            void Page(int target)
+            {
+                if (report == null) { _ = Load(data.Query, target); return; }
+                result = report.Page(target);
+                selected.Clear();
+                Draw();
+                list.ScrollToTop();
+            }
+            var prev = Btn("上一页", () => Page(data.Page - 1));
+            var next = Btn("下一页", () => Page(data.Page + 1));
             prev.IsEnabled = data.Page > 1;
             next.IsEnabled = data.More;
             var number = Field("页码", data.Page.ToString(), 52).Tip("输入页码后按回车跳转");
@@ -372,7 +533,7 @@ public partial class MainView
                     owner.Say($"请输入 1 到 {count} 之间的页码。");
                     number.SelectAll();
                 }
-                else if (target != data.Page) _ = Load(data.Query, target);
+                else if (target != data.Page) Page(target);
             };
             var pages = Row(prev, number.Space(10), T($"/  {count}", 13, Light, true).Space(8, 0, 12), next);
             var controls = Row(pick, T($"已选 {selected.Count} 张难度", 13, Muted).Space(14), download.Space(15));

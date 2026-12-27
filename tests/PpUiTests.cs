@@ -26,10 +26,13 @@ static class PpUiTests
             {
                 var app = new Application();
                 var server = new PpTests.Server();
+                var local = new LocalPpTests.Data();
+                using var official = new HttpClient(new OsuTests.Server { Fixture = local.Reply });
                 using var http = new HttpClient(server);
                 var session = new Session(store, _ => throw new Exception("unexpected launch"))
                 {
                     Alpha = new AlphaOsu(http), PackDownloads = new PackClient(http, TimeSpan.Zero),
+                    Index = local.Library(), Osu = new(store, official), PpCheckInterval = TimeSpan.FromMilliseconds(900),
                     Config = new Settings { DataFolder = Path.Combine(store.Root, "lazer"), Source = "本地谱库", PreferredKeys = 7,
                         AutoScan = false, Covers = false, Destination = Path.Combine(store.Root, "sink") }
                 };
@@ -89,6 +92,38 @@ static class PpUiTests
                     try
                     {
                         Click("PP 图推荐");
+                        check(Field("osu! 玩家名").IsReadOnly && Has(shell, "连接 osu! 账号") && local.Reads == 0,
+                            "local PP opens without network or credentials");
+                        Click("我的收藏");
+                        await OsuTests.SignIn(session.Osu);
+                        Click("PP 图推荐");
+                        Click("查找 PP 图");
+                        await Wait("Skyline");
+                        check(Has(shell, "擅长 Jack") && Has(shell, "官网 7K 2000.00") &&
+                            Has(shell, "回测 9 张") && server.Logins == 0,
+                            "personal 7K profile and predictions without AlphaOSU");
+                        Click("下一页");
+                        check(Field("页码").Text == "2" && local.Searches == 1, "local page switch without network");
+                        Click("上一页");
+                        local.Revision++;
+                        await Wait("成绩有变化");
+                        check(Has(shell, "较上次 +3.00") && local.Searches == 1, "auto refresh on recent-only score and official variant pp");
+                        var auto = Tree(window).OfType<CheckBox>().Single(x => Has(x, "每分钟检查"));
+                        auto.IsChecked = false;
+                        auto.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+                        await Capture("local-pp");
+                        window.Width = 780;
+                        window.Height = 510;
+                        await Capture("local-pp-small");
+                        var update = ButtonFor("更新成绩");
+                        check(update.TranslatePoint(new Point(update.ActualWidth, 0), shell).X <= shell.ActualWidth &&
+                            ButtonFor("下载谱面").ActualHeight > 0, "compact local PP header and results fit");
+                        window.Width = 1340;
+                        window.Height = 872;
+                        Click("更新成绩");
+                        await Wait("成绩无变化");
+                        check(local.Reads == 3 && local.Searches == 1, "manual refresh reuses catalog");
+                        Click("AlphaOSU");
                         check(Field("osu! 玩家名").Text == "DemoPlayer" && server.Logins == 0, "PP page offers local name without sending it");
                         Click("查找 PP 图");
                         await Wait("Night Flight");
@@ -176,7 +211,8 @@ static class PpUiTests
                         }
                         Modal("下载谱面", dialog => Tree(dialog).OfType<Button>().Single(b => Has(b, "确认下载"))
                             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent)));
-                        await Wait("已保存 1 / 1");
+                        for (int i = 0; i < 80 && !session.Jobs.Any(j => j.State == "已保存"); i++)
+                            await Task.Delay(40);
                         check(session.Jobs.Single() is { Map.Id: 1700, Map.Set: 700, State: "已保存" } job &&
                             job.Output == path && session.Sent.Count == 0, "PP selection queues and verifies a local synthetic archive without importing");
                         Click("PP 图推荐");

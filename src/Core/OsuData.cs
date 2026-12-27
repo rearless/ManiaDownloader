@@ -4,9 +4,12 @@ using System.Net.Http;
 namespace Mania;
 
 internal record OsuProfile(int Id, string Name, string Country, double? Pp, double? Accuracy,
-    int GlobalRank, int CountryRank, int PlayCount, int PlaySeconds);
+    int GlobalRank, int CountryRank, int PlayCount, int PlaySeconds, double? FourPp = null, double? SevenPp = null)
+{
+    public double? ForKeys(int keys) => keys switch { 4 => FourPp, 7 => SevenPp, _ => Pp };
+}
 internal record OsuScore(Chart Map, string Rank, string Mods, double? Accuracy, double? Pp,
-    int Combo, DateTime? Played, int Position = 0)
+    int Combo, DateTime? Played, int Position = 0, long ScoreId = 0, double? PpAccuracy = null, double Rate = 1)
 {
     public bool Passed => Rank != "F";
     public string Percent => Accuracy is double n ? $"{100*n:0.00}%" : "—";
@@ -21,9 +24,11 @@ internal sealed partial class OsuAccount
         var stats = data.Field("statistics");
         if (data.Id("id") <= 0 || data.Text("username") is not { Length: > 0 } name)
             throw new InvalidDataException("官网没有返回有效的玩家资料。");
+        double? Variant(string keys) => stats.Field("variants").Items()
+            .FirstOrDefault(v => v.Text("variant") == keys && v.Text("mode") is "mania" or null).Num("pp");
         return new(data.Id("id"), name, data.Text("country_code") ?? "", stats.Num("pp"),
             stats.Num("hit_accuracy"), stats.Id("global_rank"), stats.Id("country_rank"),
-            stats.Id("play_count"), stats.Id("play_time"));
+            stats.Id("play_count"), stats.Id("play_time"), Variant("4k"), Variant("7k"));
     }
 
     public async Task<OsuProfile> Profile(string input, CancellationToken ct)
@@ -38,25 +43,38 @@ internal sealed partial class OsuAccount
         return ParseProfile(await Get($"users/{Uri.EscapeDataString(name)}/mania?key={key}", ct));
     }
 
-    static OsuScore ParseScore(JsonElement row, Chart? fallback = null, int position = 0)
+    internal static OsuScore ParseScore(JsonElement row, Chart? fallback = null, int position = 0)
     {
         var m = row.Field("beatmap");
         var s = row.Field("beatmapset");
         var map = fallback ?? DirectCatalog.ParseMap(s, m, Source);
         if (map.Id == 0) map = map with { Id = row.Id("beatmap_id") };
         var mods = row.Field("mods").Items().Select(x => x.ValueKind == JsonValueKind.String
-            ? x.GetString() : x.Text("acronym")).Where(x => !string.IsNullOrEmpty(x));
+            ? x.GetString() : x.Text("acronym")).Where(x => !string.IsNullOrEmpty(x)).ToArray();
         string mod = string.Join(" ", mods);
+        double rate = row.Field("mods").Items().Select(x => x.Field("settings").Num("speed_change"))
+            .FirstOrDefault(x => x is >= .5 and <= 2) ??
+            (mods.Any(x => x is "DT" or "NC") ? 1.5 : mods.Any(x => x is "HT" or "DC") ? .75 : 1);
+        var stats = row.Field("statistics");
+        double Count(string current, string legacy) => Math.Max(0, stats.Num(current) ?? stats.Num(legacy) ?? 0);
+        double perfect = Count("perfect", "count_geki"), great = Count("great", "count_300"),
+            good = Count("good", "count_katu"), ok = Count("ok", "count_100"),
+            meh = Count("meh", "count_50"), miss = Count("miss", "count_miss");
+        double hits = perfect + great + good + ok + meh + miss;
+        double? ppAccuracy = hits > 0 ? (320 * perfect + 300 * great + 200 * good + 100 * ok + 50 * meh) / (320 * hits) : null;
+        long.TryParse(row.Field("id").ToString(), out long scoreId);
         string rank = row.Field("passed").ValueKind == JsonValueKind.False ? "F" : row.Text("rank") ?? "—";
         var time = row.Text("ended_at") ?? row.Text("created_at");
         DateTime? played = DateTimeOffset.TryParse(time, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal,
             out var date) ? date.LocalDateTime : null;
-        return new(map, rank, mod == "" ? "NM" : mod, row.Num("accuracy"), row.Num("pp"), row.Id("max_combo"), played, position);
+        return new(map, rank, mod == "" ? "NM" : mod, row.Num("accuracy"), row.Num("pp"), row.Id("max_combo"), played,
+            position, scoreId, ppAccuracy, rate);
     }
 
-    public async Task<OsuScore[]> Scores(int id, bool recent, CancellationToken ct)
+    public async Task<OsuScore[]> Scores(int id, bool recent, CancellationToken ct, int offset = 0)
     {
         var path = $"users/{id}/scores/{(recent ? "recent" : "best")}?mode=mania&limit=100&legacy_only=0";
+        if (offset > 0) path += $"&offset={offset}";
         var data = await Get(path + (recent ? "&include_fails=1" : ""), ct);
         if (data.ValueKind != JsonValueKind.Array) throw new InvalidDataException("官网成绩格式异常。");
         return data.Items().Select(x => ParseScore(x)).ToArray();
@@ -82,7 +100,7 @@ internal sealed partial class OsuAccount
         return data.Field("scores").GetArrayLength() > 0;
     }
 
-    public Task<JsonElement> SearchSets(Filter f, string cursor, CancellationToken ct)
+    public Task<JsonElement> SearchSets(Filter f, string cursor, CancellationToken ct, bool rankedOnly = false)
     {
         var q = new List<string> { f.Query.Trim() };
         if (f.Keys > 0) q.Add("cs=" + f.Keys);
@@ -97,19 +115,19 @@ internal sealed partial class OsuAccount
         Add("od", f.Od);
         var route = Fields.Url("beatmapsets/search", new()
         {
-            ["m"] = "3", ["s"] = "any", ["q"] = string.Join(" ", q).Trim(), ["cursor_string"] = cursor
+            ["m"] = "3", ["s"] = rankedOnly ? "ranked" : "any", ["q"] = string.Join(" ", q).Trim(), ["cursor_string"] = cursor
         });
         return Get(route, ct);
     }
 }
 
-internal sealed class OsuCatalog(OsuAccount account) : ICatalog
+internal sealed class OsuCatalog(OsuAccount account, bool rankedOnly = false) : ICatalog
 {
     readonly List<string> cursors = [""];
     public async Task<Batch> Page(Filter f, int page, CancellationToken token)
     {
         if (page < 0 || page >= cursors.Count) throw new InvalidOperationException("分页已过期，请重新搜索。");
-        var data = await account.SearchSets(f, cursors[page], token);
+        var data = await account.SearchSets(f, cursors[page], token, rankedOnly);
         var sets = data.Field("beatmapsets");
         if (sets.ValueKind != JsonValueKind.Array) throw new InvalidDataException("官网谱面格式异常。");
         var maps = DirectCatalog.ParseSets(sets, OsuAccount.Source);

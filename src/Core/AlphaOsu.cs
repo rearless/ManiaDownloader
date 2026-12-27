@@ -11,25 +11,33 @@ internal sealed record PpQuery(string Player, int Keys, string Search = "", bool
     public const int PageSize = 20;
     public string KeyLabel => Keys == 0 ? "全部键数" : $"{Keys}K";
 
-    public string Url(int page)
+    public void Validate(int page)
     {
         if (string.IsNullOrWhiteSpace(Player) || Player.Length > 32 || Player.Any(char.IsControl))
             throw new ArgumentException("请输入 osu! 玩家名。请使用名称，数字 ID 无法查询。");
         if (Keys is not (0 or 4 or 7) || page < 1) throw new ArgumentOutOfRangeException();
-        static string Range(string label, double min, double max, int limit)
+        static void Check(string label, double min, double max, int limit)
         {
             if (!(min >= 0 && min <= max && max <= limit))
                 throw new ArgumentException($"{label}范围应在 0 到 {limit} 之间，下限不能高于上限。");
-            int scale = limit == 100 ? 100 : 1;
-            return FormattableString.Invariant($"{min / scale:0.####},{max / scale:0.####}");
         }
+        Check("星数", MinStars, MaxStars, 15);
+        Check("通过率", MinPass, MaxPass, 100);
+        Check("破纪录率", MinRecord, MaxRecord, 100);
+    }
+
+    public string Url(int page)
+    {
+        Validate(page);
+        static string Range(double min, double max, int scale = 1) =>
+            FormattableString.Invariant($"{min / scale:0.####},{max / scale:0.####}");
         return Fields.Url(AlphaOsu.Api + "self/maps/recommend", new()
         {
             ["current"] = page.ToString(CultureInfo.InvariantCulture), ["pageSize"] = PageSize.ToString(),
             ["gameMode"] = "3", ["rule"] = "4", ["keyCount"] = Keys == 0 ? "4,7" : Keys.ToString(),
-            ["difficulty"] = Range("星数", MinStars, MaxStars, 15),
-            ["passPercent"] = Range("通过率", MinPass, MaxPass, 100),
-            ["newRecordPercent"] = Range("破纪录率", MinRecord, MaxRecord, 100),
+            ["difficulty"] = Range(MinStars, MaxStars),
+            ["passPercent"] = Range(MinPass, MaxPass, 100),
+            ["newRecordPercent"] = Range(MinRecord, MaxRecord, 100),
             ["hidePlayed"] = HidePlayed ? "1" : "0", ["search"] = Search
         });
     }
@@ -37,7 +45,7 @@ internal sealed record PpQuery(string Player, int Keys, string Search = "", bool
 
 internal sealed record PpRecommendation(Chart Map, string Mods, double? CurrentPp, double? CurrentAccuracy,
     double PredictedPp, double? PredictedAccuracy, double Pass, double Record, double Gain, double Expected,
-    bool LowConfidence);
+    bool LowConfidence, string Explanation = "");
 
 internal sealed record PpResults(PpQuery Query, int Page, int Total, bool More, PpRecommendation[] Rows,
     int Skipped, int Unmatched);

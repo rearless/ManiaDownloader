@@ -14,6 +14,16 @@ void Check(bool test, string label)
     Console.WriteLine($"PASS {++count}  {label}");
 }
 
+if (args.Contains("--local-pp-live"))
+{
+    await LocalPpTests.Live(store, Check);
+    return;
+}
+if (args.Contains("--local-pp"))
+{
+    await LocalPpTests.Run(store, Check);
+    return;
+}
 if (args.Contains("--pp-ui"))
 {
     Console.WriteLine("PP UI | " + root);
@@ -217,6 +227,7 @@ if (args.Contains("--tracker"))
 await OsuTests.Run(store, Check);
 if (args.Contains("--oauth")) return;
 await PpTests.Run(Check);
+await LocalPpTests.Run(new Store(Path.Combine(root, "local-pp")), Check);
 await Suite.Run(store, Check);
 await PaginationTests.Run(store, Check);
 await PlayerTests.Run(store, Check);

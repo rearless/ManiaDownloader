@@ -184,6 +184,8 @@ public class DirectCatalog : ICatalog
             Mapper = s.Text("creator") ?? "—",
             Diff = m.Text("version") ?? "—",
             Stars = m.Num("difficulty_rating"),
+            Objects = total > 0 ? (int)total : null,
+            Converted = m.Field("convert").ValueKind == JsonValueKind.True,
             Bpm = m.Num("bpm") ?? s.Num("bpm"),
             Ln = total > 0 ? 100 * m.Num("count_sliders") / total : null,
             Od = m.Num("accuracy"),

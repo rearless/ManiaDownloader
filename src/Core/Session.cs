@@ -29,6 +29,7 @@ public sealed partial class Session
     internal PackClient PackDownloads { get; init; } = PackClient.Shared;
     internal OsuAccount Osu { get; init; }
     internal AlphaOsu Alpha { get; init; } = new();
+    internal TimeSpan PpCheckInterval { get; init; } = TimeSpan.FromMinutes(1);
     OsuCatalog? osuCatalog;
     public Session(Store store, Action<ProcessStartInfo>? testLauncher = null)
     {

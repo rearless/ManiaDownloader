@@ -82,10 +82,11 @@ public partial class MainView
         if (loggingOut) return;
         var dialog = Modal(this, "断开 osu! 账号", 466, 280);
         dialog.Content = Frame(Col(T("断开与 osu! 的连接？", 19, Light, true),
-            Para("将清除本机的客户端密钥和登录令牌，并尝试在官网撤销当前授权。下次连接时需要重新填写密钥。").Space(0, 13)),
+            Para("将清除本机的客户端密钥、登录令牌和推荐用的个人成绩缓存，并尝试在官网撤销当前授权。下次连接时需要重新填写密钥。").Space(0, 13)),
             null, Dock(new Border(), Row(Flat("取消", dialog.Close), Hot("断开连接", () => dialog.DialogResult = true).Space(8)))).Space(24,24,24,22);
         if (dialog.ShowDialog() != true) return;
         StopOsu();
+        ppView?.ForgetAccount();
         if (vm.ActiveSource == OsuAccount.Source) vm.CancelSearch();
         loggingOut = true;
         OsuPage();

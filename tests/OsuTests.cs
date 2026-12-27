@@ -12,6 +12,7 @@ static class OsuTests
         public bool RejectNext, RejectRefresh, Throttled, Empty = true;
         public string ProfileKey = "", SearchQuery = "";
         public int Lifetime = 3600;
+        public Func<Uri,string?>? Fixture;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var uri = request.RequestUri!;
@@ -43,6 +44,7 @@ static class OsuTests
                 !request.Headers.Contains("x-api-version")) throw new Exception("Missing access token");
             if (RejectNext) { RejectNext = false; return new(HttpStatusCode.Unauthorized); }
             if (Throttled) return new(HttpStatusCode.TooManyRequests);
+            if (Fixture?.Invoke(uri) is string body) return Json(body);
             if (path == "/api/v2/oauth/tokens/current" && request.Method == HttpMethod.Delete)
             {
                 Revocations++;

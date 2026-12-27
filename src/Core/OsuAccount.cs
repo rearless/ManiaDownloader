@@ -54,6 +54,8 @@ internal sealed partial class OsuAccount
 
     void Save(Ticket? value)
     {
+        if (value == null || ticket != null && value.UserId != ticket.UserId)
+            store.Save<LocalScores?>(LocalPp.Personal, null);
         if (value == null) store.Save(Key, "");
         else
         {

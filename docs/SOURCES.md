@@ -2,6 +2,16 @@
 
 ## PP 图推荐
 
+### 本地推荐
+
+- 使用当前授权账号，读取 [osu! 成绩接口](https://osu.ppy.sh/docs/index.html#usersuseridscorestype) 的 mania best 和 recent（含失败），再从 `me/mania` 读取总 PP 和 4K、7K 分项。官网的 [BP 查询实现](https://github.com/ppy/osu-web/blob/master/app/Models/Traits/UserScoreable.php) 最多提供混合前 200 条。每次最多取 100 条近期记录。按成绩 ID 合并并保留最近 400 条，断开授权后清除个人数据。每分钟检查只在本页首次查询后运行，离开页面即暂停。
+- 候选包括同步到的成绩谱面、本地索引、官网 mania 排名谱面搜索每种键数前两页。默认按个人星数附近查找，输入关键词时按选定星数范围查找。仅推荐有排名的原生 4K、7K 难度。官网元数据最多缓存 2,500 张，搜索条件改变或六小时后重新查询。断网时可使用同一账号的缓存，页面标注时间。候选覆盖有限，未下载的谱面也可能缺少键型标签。
+- 4K、7K 独立拟合。每个难度取最近一次有效通过，无近期记录时补入该键数的 BP。用星数拟合判定错误率的对数，变速样本按速率平方根粗略调整星数并降低权重。同一键型至少有三张样本才修正预测，少量样本的影响会减弱。相近星数的失败记录影响通过率。通过率和破纪录率是经验估计。
+- [mania 官方 PP 计算](https://github.com/ppy/osu/blob/master/osu.Game.Rulesets.Mania/Difficulty/ManiaPerformanceCalculator.cs) 使用 320、300、200、100、50 和 0 判定。按原速星数、物件数和预测判定准确率计算单曲 PP，根据该玩家的两种准确率平均差值推算结算准确率。每种键数最多抽取 30 张原速谱面做回测，每次从训练集中排除该难度的所有成绩。回测包含 BP 样本，不能代表未来每一局的误差。
+- 以同一难度最高 PP 去重，模拟新分替换旧分，按降序取前 100 条并用 `0.95^序号` 加权（从 0 开始）。涨幅忽略奖励 PP 和长尾分数。列表按涨幅乘以通过率、破纪录率排序。若预计涨幅都为零，再按单曲 PP 乘以这两项概率排序。官方分项变化单独显示。
+
+### AlphaOSU
+
 推荐来自 [AlphaOSU 在线页面](https://alphaosu.keytoix.vip/self/pp-recommend) 使用的服务。[开源仓库](https://github.com/AlphaOSU/AlphaOSU) 提供模型训练和推理代码。客户端直接读取服务器预测，不在本机训练模型。网页接口可能调整，模型覆盖范围和成绩更新时间由服务端决定。
 
 - 新查询用 `POST /api/v1/login` 提交公开玩家名。以返回的数字 `uid` 作为请求头调用 `GET /api/v1/self/maps/recommend`，使用 mania 模式 3、规则 4、每页 20 条。客户端禁用 Cookie 和自动跳转。进入页面不会自动查询。
