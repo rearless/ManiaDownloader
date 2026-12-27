@@ -10,6 +10,7 @@ public partial class MainView
     void SettingsPage(PreferenceTab initial = PreferenceTab.General)
     {
         if (settingsPanel != null || bulkStop != null) return;
+        StopSongPreview();
         toastTimer.Stop();
         ((Border)flash.Parent).Visibility = Visibility.Collapsed;
         var panel = new SettingsPanel();
@@ -19,11 +20,12 @@ public partial class MainView
         var autoScan = Switch("启动时扫描本地谱库", "打开软件时更新已安装谱面和文件库索引。", config.AutoScan);
         var covers = Switch("加载谱面封面", "从 osu! 封面服务获取图片，显示在搜索结果中。", config.Covers);
         var autoImport = Switch("获取后自动导入 lazer", "关闭后只保存谱包，也可以在下载时单独选择导入。", config.AutoImport);
+        var waitForAll = Switch("全部下载完成后再导入", $"适用于自动导入和「全部导入」。关闭时每满 {Lazer.BatchSize} 组就发送一次。下载谱包时可单独选择。", config.ImportAfterDownloads);
         var cleanup = Switch("清理导入临时副本", "仅在游戏识别到谱面后清理，保留保存目录中的原文件。", config.Cleanup);
         panel.AddPage(PreferenceTab.General, "设置谱面搜索、启动和导入偏好。",
             Section("默认搜索源"), source, sourceHelp,
             Section("启动与显示", 26), autoScan, covers,
-            Section("谱面导入", 26), autoImport, cleanup);
+            Section("谱面导入", 26), autoImport, waitForAll, cleanup);
 
         var token = new PasswordBox { CaretBrush = B(Pink), SelectionBrush = B(Pink) };
         bool tokenChanged = false;
@@ -87,7 +89,8 @@ public partial class MainView
         bool SettingsChanged() =>
             tokenChanged || source.SelectedIndex != Array.IndexOf(sources, config.Source) ||
                 autoScan.IsChecked != config.AutoScan || covers.IsChecked != config.Covers ||
-                autoImport.IsChecked != config.AutoImport || cleanup.IsChecked != config.Cleanup ||
+                autoImport.IsChecked != config.AutoImport || waitForAll.IsChecked != config.ImportAfterDownloads ||
+                cleanup.IsChecked != config.Cleanup ||
                 library.Text != config.Library || owned.Text != config.OwnedFolder ||
                 destination.Text != config.Destination || game.Text != config.Game || data.Text != config.DataFolder;
         void UpdateDraft() => panel.Modified(SettingsChanged() || !panel.ValidColor ||
@@ -109,7 +112,7 @@ public partial class MainView
         token.PasswordChanged += (_, _) => { tokenChanged = true; UpdateDraft(); };
         foreach (var field in new[] { library, owned, destination, game, data })
             field.TextChanged += (_, _) => UpdateDraft();
-        foreach (var flag in new[] { autoScan, covers, autoImport, cleanup })
+        foreach (var flag in new[] { autoScan, covers, autoImport, waitForAll, cleanup })
         {
             flag.Checked += (_, _) => UpdateDraft();
             flag.Unchecked += (_, _) => UpdateDraft();
@@ -154,8 +157,11 @@ public partial class MainView
                 Destination = destination.Text.Trim(), DataFolder = data.Text.Trim(), Game = game.Text.Trim(),
                 AutoScan = autoScan.IsChecked == true, Covers = covers.IsChecked == true,
                 AutoImport = autoImport.IsChecked == true, Cleanup = cleanup.IsChecked == true,
+                ImportAfterDownloads = waitForAll.IsChecked == true,
                 Source = sources[source.SelectedIndex]
             };
+            if (next.ImportAfterDownloads != config.ImportAfterDownloads && next.LastPack is { } last)
+                next.LastPack = last with { ImportAfterDownloads = next.ImportAfterDownloads };
             bool searchChanged = next.Source != config.Source || tokenChanged && next.Source == "Mania Tracker";
             if (tab == 0 && searchChanged && vm.Searching)
             {
@@ -197,6 +203,7 @@ public partial class MainView
         }
 
         panel.Select(initial);
+        panel.Guide.Click += (_, _) => ShowGuide();
         panel.Folder.Click += (_, _) => Open(vm.Store.Root);
         panel.Save.Click += (_, _) => Save();
         panel.PreviewKeyDown += (_, e) =>

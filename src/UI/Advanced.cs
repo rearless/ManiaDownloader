@@ -208,6 +208,8 @@ public partial class MainView
             list.Children.Add(Box(Dock(Col(T(p.Name, 15, Light, true), T(caption, 12, Muted).Space(0, 6).Tip(caption)), actions), Ui.Panel, 16).Space(0, 0, 5, 8));
         }
         }
-        content.Content = Frame(Scroll(list), heading).Space(26, 22, 26, 20);
+        var presets = Scroll(list);
+        presets.Name = "PresetList";
+        content.Content = Frame(presets, heading).Space(26, 22, 26, 20);
     }
 }

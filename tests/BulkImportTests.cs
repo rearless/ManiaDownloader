@@ -130,5 +130,17 @@ static class BulkImportTests
         var full = await fresh.ImportAllResults("Mania Tracker",default);
         check(full.Groups==5000 && full.Waiting==5000 && fresh.Jobs.Count==5000 && large.Calls.Count==105 &&
             fresh.Tracker!.PageCount==209 && fresh.Sent.Count==0,"209-page simulated search retains all 5000 missing sets once without fake submissions");
+
+        var largeStore = new Store(Path.Combine(root.Root, "large import"));
+        var batches = new List<ProcessStartInfo>();
+        var deferred = new Session(largeStore, batches.Add) { Config = settings with { ImportAfterDownloads = true } };
+        int limit = Lazer.FilesPerLaunch(settings.Game, largeStore.Root);
+        for (int i = 1; i <= limit + 1; i++)
+            deferred.Jobs.Add(new Job { Map = new Chart { Set = i, Id = i * 10 + 1 }, State = "待导入",
+                ImportWhenReady = true, ImportFile = Make(i, largeStore.Root) });
+        await deferred.Pump();
+        check(limit > 30 && batches.Select(p => p.ArgumentList.Count).SequenceEqual([limit, 1]) &&
+              batches.All(p => p.FileName.Length + 3 + p.ArgumentList.Sum(path => path.Length + 3) <= 32767) &&
+              deferred.Sent.Count == limit + 1, "large deferred imports split only at the command line budget");
     }
 }

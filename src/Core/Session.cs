@@ -252,6 +252,7 @@ public sealed partial class Session
             Config = Config with { LastPack = plan };
             Store.Save("settings", Config);
         }
+        Guid? browserBatch = plan is { Browser: true, Import: true, ImportAfterDownloads: true } ? Guid.NewGuid() : null;
         int added = 0, merged = 0, skipped = 0;
         var existing = Jobs.Where(j => j.State != "已取消" && j.State != "已跳过" && (!j.Finished || File.Exists(j.Output)))
             .GroupBy(j => j.Map.SetKey).ToDictionary(g => g.Key, g => g.Last());
@@ -267,6 +268,7 @@ public sealed partial class Session
                 {
                     prev.Include(group);
                     prev.Pack = plan;
+                    prev.BrowserBatchId = browserBatch;
                     Transfer.Resolve(prev, Index, Config);
                     if (prev.State == "已跳过") skipped++; else added++;
                     continue;
@@ -281,7 +283,7 @@ public sealed partial class Session
                 merged += group.Count();
                 continue;
             }
-            var j = new Job { Map = c, Pack = plan };
+            var j = new Job { Map = c, Pack = plan, BrowserBatchId = browserBatch };
             j.Include(group);
             Transfer.Resolve(j, Index, Config);
             Jobs.Add(j);
@@ -336,6 +338,7 @@ public sealed partial class Session
             catch (IOException) { }
         SaveJobs();
         Changed?.Invoke();
+        if (j.BrowserBatchId.HasValue) _ = Pump();
     }
     public void Resume(Job j)
     {
@@ -350,22 +353,26 @@ public sealed partial class Session
         if (processing || Scanning || PreparingImport || shutdown.IsCancellationRequested)
             return;
         processing = true;
-        List<(string file, string? id)> ready = [];
         try
         {
             // Prefer already downloaded .osz files to starting per-chart requests.
             if (Config.Inbox != "" && Jobs.Any(j => j.Sayo && j.State == "排队中"))
                 await CheckArrivals();
+            bool justSent = false;
             while (!Scanning && !PreparingImport && !shutdown.IsCancellationRequested)
             {
-                if (Jobs.Any(x => x.State == "待导入") && (Jobs.Count(x=>x.State=="待导入")>=30 || !Jobs.Any(x=>x.State=="排队中")))
+                var j = Jobs.FirstOrDefault(x => x.State == "排队中");
+                var batch = NextImportBatch(j != null);
+                if (batch.Count > 0)
                 {
                     if (Importing) { await Task.Delay(200); continue; }
-                    await SendImportBatch();
-                    if (Jobs.Any(x => x.State == "待导入") && (Jobs.Count(x=>x.State=="待导入")>=30 || !Jobs.Any(x=>x.State=="排队中"))) await Task.Delay(1200);
+                    if (justSent) { justSent = false; await Task.Delay(1200); continue; }
+                    await SendImportBatch(batch);
+                    justSent = true;
                     continue;
                 }
-                if (Jobs.FirstOrDefault(x => x.State == "排队中") is not { } j) break;
+                if (j == null) break;
+                justSent = false;
                 if (j.ImportWhenReady || j.Pack != null ? j.Modes().All(Index.InLazer) : j.Modes().All(Index.Has))
                 {
                     j.State = "已跳过";
@@ -401,8 +408,7 @@ public sealed partial class Session
                             await Task.Run(() => j.Network!=null ? WebDav.Download(j,settings,ct) : Transfer.Copy(j, settings, ct), ct);
                         ct.ThrowIfCancellationRequested();
                         Index.MarkSaved(j);
-                        j.State = j.ImportWhenReady ? "待导入" : "已保存";
-                        if(j.ImportWhenReady) j.ImportFile=j.Output;
+                        j.MarkDownloaded(j.Output, settings.AutoImport);
                         if (j.Pack is not { Browser: false }) j.Message = "已通过完整性校验";
                         break;
                     }
@@ -468,30 +474,13 @@ public sealed partial class Session
                 transfer = null;
                 SaveJobs();
                 Changed?.Invoke();
-                if (j.State == "已保存" && j.Pack == null && Config.AutoImport)
-                    ready.Add((j.Output, j.Id));
-                if (ready.Count >= 30)
-                {
-                    while (Importing)
-                        await Task.Delay(250);
-                    await Import(ready);
-                    ready.Clear();
-                }
             }
         }
         catch (Exception e) { Alert?.Invoke(e.Message); }
         finally
         {
-            if (ready.Count > 0)
-            {
-                while (Importing)
-                    await Task.Delay(250);
-                await Import(ready);
-            }
             processing = false;
             Changed?.Invoke();
-            if (!Scanning && !PreparingImport && Jobs.Any(j => j.State is "排队中" or "待导入"))
-                _ = Pump();
         }
     }
     public async Task Import(List<(string file, string? id)> files)
@@ -518,7 +507,7 @@ public sealed partial class Session
         int skipCount = 0;
         try
         {
-            foreach (var chunk in files.DistinctBy(p => p.file, StringComparer.OrdinalIgnoreCase).Chunk(30))
+            foreach (var chunk in files.DistinctBy(p => p.file, StringComparer.OrdinalIgnoreCase).Chunk(Lazer.BatchSize))
             {
                 var skipped = new List<string?>();
                 var sub = await Task.Run(() => Lazer.Send(Config, Store.Root, chunk, launcher, skip: Index.InLazer, skipped: skipped.Add));
@@ -537,7 +526,7 @@ public sealed partial class Session
                     j.Message = "已交给 lazer，等待文件识别";
                 }
                 SaveJobs();
-                if (files.Count > 30)
+                if (files.Count > Lazer.BatchSize)
                     await Task.Delay(1200);
             }
             Alert?.Invoke(skipCount == 0 ? "已发送给 lazer，导入结果以游戏内显示为准" : $"跳过游戏中已有的 {skipCount} 组，其余已发送");

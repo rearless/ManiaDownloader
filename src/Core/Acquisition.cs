@@ -311,10 +311,9 @@ public sealed partial class Session
                     if(j.Modes().All(Index.InLazer)) {j.State="已跳过";j.Message="游戏中已有";}
                     else if(j.ImportWhenReady || j.Pack is { Browser: true } || Transfer.Inside(path,Config.Destination))
                     {
-                        j.ImportFile=path;
-                        if (j.Pack is { Browser: true }) j.Output = path;
-                        if(j.ImportWhenReady || j.Pack == null && Config.AutoImport)j.State="待导入";
-                        else {j.Output=path;j.State="已保存";Index.MarkSaved(j);}
+                        if (j.Pack is { Browser: true } || !j.ImportWhenReady) j.Output = path;
+                        j.MarkDownloaded(path, Config.AutoImport);
+                        if (!j.ImportWhenReady) Index.MarkSaved(j);
                         j.Message="已接收并校验 .osz";
                     }
                     else

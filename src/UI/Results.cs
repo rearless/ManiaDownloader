@@ -102,6 +102,7 @@ public partial class MainView
         {
             var c = vm.Results[index];
             var tick = I("\uE739", 16, Muted);
+            var listen = ListenButton(c);
             var fav = vm.Favorites.Any(a => a.Key == c.Key);
             var heart = Btn("", () => Favorite(c), "Transparent", fav ? Pink : Muted, fav ? "\uEB52" : "\uEB51").Tip(fav ? "取消收藏" : "加入收藏");
             var name = T(c.Title, 14, Light, true).Tip(c.Title + "  /  " + c.Artist);
@@ -131,16 +132,18 @@ public partial class MainView
             if (c.Analysis != null && c.Tags.Length > 0)
                 tags.Children.Insert(0, T("≈", 12, Muted, true).Space(0, 0, 3).Tip("包含本地估算标签"));
             var details = Btn("", () => Details(c), "Transparent", Muted, "\uE946").Tip("查看谱面详情");
+            heart.Width = details.Width = 32;
+            heart.Padding = details.Padding = M(6, 3, 6, 3);
             Border outer;
             if (cards)
             {
-                var header = Dock(txt.Space(9, 0, 5), heart, tick.Space(0, 0, 2));
+                var header = Dock(txt.Space(9, 0, 5), Row(listen, heart), tick.Space(0, 0, 2));
                 outer = Box(Col(pic, header.Space(0, 9), Dock(Row(Star(c), T(Chart.Val(c.Bpm) + " BPM", 12, Muted).Space(12)), Row(state, details)).Space(0, 6), tags.Space(0, 6)), Ui.Panel, 11, 8).Space(0, 0, 9, 9);
             }
             else
             {
                 var left = Dock(txt, null, Row(tick.Space(0, 0, 13), pic.Space(0, 0, 13)));
-                var row = Columns(left, Star(c), T(Chart.Val(c.Bpm)), T(c.Length, 13, Muted), tags, state, false, Row(heart, details));
+                var row = Columns(left, Star(c), T(Chart.Val(c.Bpm)), T(c.Length, 13, Muted), tags, state, false, Row(listen, heart, details));
                 outer = Box(row, Ui.Panel, 0, 7).Space(0, 0, 0, 5);
                 outer.Height = 65;
             }
@@ -158,7 +161,7 @@ public partial class MainView
                 vm.Select(index, Keyboard.Modifiers.HasFlag(ModifierKeys.Shift), check || Keyboard.Modifiers.HasFlag(ModifierKeys.Control), tracker != null ? pageRows : null);
                 Mark();
             };
-            visible.Add((outer, tick, c));
+            visible.Add((outer, tick, c, listen));
             if (cards)
                 grid.Children.Add(outer);
             else
@@ -173,6 +176,8 @@ public partial class MainView
         }
         addRows = () => { Fill(Size); Mark(); };
         Fill(preserveRows);
+        if (songPreview != null && !visible.Any(v => v.c.Key == songPreview.Key))
+            StopSongPreview();
         if (count == 0)
         {
             string msg = vm.Searching ? "正在查询谱面…" : vm.Scanning && Local ? "正在分析本地谱面…" : tab == 3 ? "暂无匹配的收藏" : Current == "授权文件库" && vm.Config.Library == "" ? "尚未选择授权文件库" : "没有匹配的谱面";
@@ -214,7 +219,7 @@ public partial class MainView
     {
         var g = new Grid().Space(13, 0, 6);
         var values = new[] { name, star, bpm, time, tags, state, tail };
-        double[] widths = [0, 89, 66, 67, 175, 85, 76];
+        double[] widths = [0, 89, 66, 67, 175, 72, 96];
         for (int i = 0; i < widths.Length; i++)
         {
             g.ColumnDefinitions.Add(new()
@@ -233,7 +238,7 @@ public partial class MainView
     }
     void Mark()
     {
-        foreach (var (row, tick, c) in visible)
+        foreach (var (row, tick, c, _) in visible)
         {
             bool on = vm.Selected.Contains(c.Key);
             row.Background = B(on ? "#432A3D" : Ui.Panel);

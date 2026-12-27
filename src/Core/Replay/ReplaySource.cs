@@ -7,6 +7,7 @@ namespace Mania;
 internal sealed record ReplaySource(Chart Chart, Note[] Notes, string? Audio, bool Temporary = false) : IDisposable
 {
     internal List<(double Time, double Beat)> Timing { get; init; } = [];
+    internal string AudioExtension { get; init; } = Path.GetExtension(Audio) ?? "";
     internal static bool AudioType(string name) => Path.GetExtension(name).ToLowerInvariant() is ".mp3" or ".ogg" or ".wav" or ".flac" or ".m4a" or ".opus";
 
     internal static string? Find(LibraryIndex index, string md5) =>
@@ -87,7 +88,7 @@ internal sealed record ReplaySource(Chart Chart, Note[] Notes, string? Audio, bo
                 if (File.Exists(candidate) && !File.GetAttributes(candidate).HasFlag(FileAttributes.ReparsePoint)) track = candidate;
             }
         }
-        return new(map, notes, track) { Timing = timing };
+        return new(map, notes, track) { Timing = timing, AudioExtension = Path.GetExtension(filename) };
     }
 
     // Open only a disposable snapshot. No locks, migration or sidecar files in the game directory.

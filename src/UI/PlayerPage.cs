@@ -32,11 +32,13 @@ public partial class MainView
             playerField.Space(6), Hot("查询",()=>_ = LoadPlayer(playerField.Text)).Space(7),
             playerRefresh = Btn("",()=>_ = LoadPlayer(playerOverride),Soft,Pink,"\uE72C",36).Space(7).Tip("重新读取 Tracker 数据"));
         var host = new Grid();
+        account.Name = "TrackerQuery";
         host.Children.Add(heading);
         account.HorizontalAlignment = HorizontalAlignment.Right;
         host.Children.Add(account.Space(0,0,0,16));
         playerBody = new();
         playerScroll = Scroll(playerBody);
+        playerScroll.Name = "TrackerReport";
         content.Content = Frame(playerScroll,host).Space(24,19,24,14);
         _ = LoadPlayer(playerOverride);
     }

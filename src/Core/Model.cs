@@ -103,6 +103,8 @@ public record Chart
     }
     public string Hash { get; init; } = "";
     public string ReplayMd5 { get; init; } = "";
+    // Read from the selected difficulty when opening its audio, including older library entries.
+    internal int PreviewTime { get; init; } = -1;
     public string? Path
     {
         get; init;
@@ -272,6 +274,7 @@ public record Settings
     {
         get; set;
     }
+    public bool ImportAfterDownloads { get; set; }
     public bool AutoScan { get; set; } = true;
     public bool Cleanup { get; set; } = true;
     public bool Covers { get; set; } = true;

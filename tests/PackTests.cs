@@ -193,6 +193,82 @@ static class PackTests
             server.Calls.Last().AbsoluteUri == "https://mirror.hinamizawa.ai/api/v1/hinai/d/74" &&
             switched.Output == Path.Combine(replacement.Folder, "74.osz") && !Directory.Exists(old.Folder),
             "changing a paused job switches the source, video setting and destination without duplicating the job");
+
+        var maps = Enumerable.Range(100, 32).Select(set => map with { Set = set, Id = set * 10 }).ToArray();
+        server.Reply = url =>
+        {
+            int set = int.Parse(url.Segments.Last());
+            return Bytes(Pack(set, set == 131 ? 1 : set * 10));
+        };
+        foreach (bool defer in new[] { false, true })
+        {
+            server.Calls.Clear();
+            var events = new List<(int requests, int sent)>();
+            var batchStore = new Store(Path.Combine(store.Root, "batch-" + defer));
+            var batch = new Session(batchStore, p => events.Add((server.Calls.Count, p.ArgumentList.Count)))
+                { Config = settings with { ImportAfterDownloads = !defer }, PackDownloads = client };
+            var plan = Plan(defer ? "together" : "regular") with { Import = true, ImportAfterDownloads = defer };
+            batch.Enqueue(maps, plan);
+            await Wait(batch, batch.Jobs[30], "已发送");
+            check(defer ? events.SequenceEqual([(32, 31)]) : events.SequenceEqual([(30, 30), (32, 1)]),
+                defer ? "deferred batch launches once after the final download, excluding a failed verification"
+                      : "regular batch still launches after 30 and sends the remainder at queue end");
+            var reopened = new Session(batchStore);
+            check(reopened.Config.LastPack == plan && reopened.Jobs.All(j => j.Pack == plan) &&
+                reopened.Jobs.Last().State == "失败" && reopened.Sent.Count == 31,
+                $"per-download timing overrides the global setting and persists (deferred={defer})");
+            batch.StopTransfers();
+        }
+
+        var autoCalls = new List<int>();
+        var auto = new Session(new Store(Path.Combine(store.Root, "auto-queue")), p => autoCalls.Add(p.ArgumentList.Count))
+        {
+            Config = settings with { Library = Plan("together").Folder, ImportAfterDownloads = true,
+                Destination = Path.Combine(store.Root, "copies") }
+        };
+        await auto.Scan();
+        void PauseAtThirty()
+        {
+            if (auto.Jobs.Count(j => j.State == "待导入") != 30) return;
+            auto.Changed -= PauseAtThirty;
+            auto.PauseAll();
+        }
+        auto.Changed += PauseAtThirty;
+        auto.Enqueue(maps.Take(31));
+        await Wait(auto, auto.Jobs.Last(), "已暂停");
+        check(autoCalls.Count == 0 && auto.Jobs.All(j => j.State == "已暂停"),
+            "pause all holds the 30 completed automatic imports without starting lazer");
+        auto.ResumeAll();
+        await Wait(auto, auto.Jobs.Last(), "已发送");
+        check(autoCalls.SequenceEqual([31]) && auto.Sent.Count == 31, "automatic imports resume together after the last copy");
+        auto.StopTransfers();
+
+        var inboxCalls = new List<int>();
+        var inbox = new Session(new Store(Path.Combine(store.Root, "inbox-queue")), p => inboxCalls.Add(p.ArgumentList.Count))
+            { Config = settings };
+        var together = browser with { Import = true, ImportAfterDownloads = true };
+        inbox.Enqueue(maps.Take(2), together);
+        inbox.Enqueue(maps.Skip(2).Take(2), together);
+        foreach (var item in maps.Take(2))
+        {
+            var file = Path.Combine(browser.Folder, item.Set + ".osz");
+            File.WriteAllBytes(file, Pack(item.Set, item.Id));
+            File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddMinutes(-1));
+            await inbox.CheckArrivals();
+            if (item == maps[0])
+                check(inbox.Jobs[0].State == "待导入" && inbox.Jobs[1].State == "待获取" && inboxCalls.Count == 0,
+                    "first browser arrival waits for the other selected package");
+        }
+        await Wait(inbox, inbox.Jobs[1], "已发送");
+        check(inboxCalls.SequenceEqual([2]), "browser downloads import together without waiting for an unrelated batch");
+        var third = Path.Combine(browser.Folder, "102.osz");
+        File.WriteAllBytes(third, Pack(102, 1020));
+        File.SetLastWriteTimeUtc(third, DateTime.UtcNow.AddMinutes(-1));
+        await inbox.CheckArrivals();
+        inbox.Pause(inbox.Jobs[3], cancel: true);
+        await Wait(inbox, inbox.Jobs[2], "已发送");
+        check(inboxCalls.SequenceEqual([2, 1]), "cancelling the last missing browser download releases the remaining file");
+        inbox.StopTransfers();
         vm.StopTransfers();
         another.StopTransfers();
     }

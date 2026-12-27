@@ -13,6 +13,7 @@
   "DataFolder": "",
   "Destination": "",
   "AutoImport": false,
+  "ImportAfterDownloads": false,
   "Cleanup": true,
   "Covers": true,
   "AutoScan": true,

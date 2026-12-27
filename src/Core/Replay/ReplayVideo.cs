@@ -60,6 +60,11 @@ internal static class ReplayVideo
         }
     }
 
+    internal static Task DecodePreview(string exe, string input, TimeSpan start, TimeSpan length, string output, CancellationToken ct)
+        => Run(exe, ["-protocol_whitelist", "file", "-format_whitelist", "ogg,flac,mov,aac",
+            "-ss", Number(start.TotalSeconds), "-i", input, "-vn", "-map", "0:a:0",
+            "-t", Number(length.TotalSeconds), "-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le", output], null, ct);
+
     // The same PCM track is used for WPF playback and MP4 muxing, including pre-roll and rate mods.
     internal static async Task<string> PrepareAudio(string exe, string path, ReplayTimeline t, CancellationToken ct)
     {

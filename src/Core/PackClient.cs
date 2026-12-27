@@ -3,7 +3,8 @@ using System.Net.Http;
 
 namespace Mania;
 
-public sealed record PackPlan(string Provider, string Folder, bool Import, bool Fallback, bool Video)
+public sealed record PackPlan(string Provider, string Folder, bool Import, bool Fallback, bool Video,
+    bool ImportAfterDownloads = false)
 {
     [JsonIgnore] public bool Browser => Provider == "browser";
     public static readonly IReadOnlyDictionary<string, string> Names = new Dictionary<string, string>

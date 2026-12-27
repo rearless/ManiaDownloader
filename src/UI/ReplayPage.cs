@@ -80,6 +80,8 @@ internal sealed class ReplayPage : Grid, IDisposable
         message.TextWrapping = TextWrapping.Wrap;
         message.MaxHeight = 58;
         var actions = Dock(options, Row(cancel, export.Space(5)));
+        controls.Name = "Playback";
+        actions.Name = "ExportOptions";
         var footer = Col(label, controls, Rule().Space(0, 13, 0, 13), actions,
             Dock(message, folder).Space(0, 8));
         var left = Frame(Box(screen, "#13121C", 0, 10), null, footer).Space(0, 0, 17);
@@ -102,6 +104,7 @@ internal sealed class ReplayPage : Grid, IDisposable
         var searchBox = Dock(field, null, I("\uE721", 15).Space(0, 0, 9)).Space(0, 8, 0, 2);
         list = Scroll(entries);
         var right = Box(Frame(list, Col(title, searchBox, Dock(total, filter).Space(0, 3, 0, 6))), Ui.Panel, 15);
+        right.Name = "LocalReplays";
         SetRow(right, 1);
         SetColumn(right, 1);
         Children.Add(right);

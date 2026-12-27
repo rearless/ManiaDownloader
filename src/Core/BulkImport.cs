@@ -87,6 +87,7 @@ public sealed partial class Session
                 job.Include(remaining);
                 // A previous batch choice must not silently opt a new "import all" into mirror downloads.
                 job.Pack = null;
+                job.BrowserBatchId = null;
                 job.ImportWhenReady = true;
                 Transfer.Resolve(job, index, Config);
                 if (prior == null) added.Add(job);
@@ -113,9 +114,25 @@ public sealed partial class Session
         }
     }
 
-    async Task SendImportBatch()
+    internal bool ImportAfterDownloads(Job job) => job.Pack?.ImportAfterDownloads ?? Config.ImportAfterDownloads;
+
+    List<Job> NextImportBatch(bool downloading)
     {
-        var batch = Jobs.Where(j => j.State == "待导入").Take(30).ToList();
+        var ready = Jobs.Where(j => j.State == "待导入");
+        var regular = ready.Where(j => !ImportAfterDownloads(j)).Take(Lazer.BatchSize).ToList();
+        if (downloading) return regular.Count == Lazer.BatchSize ? regular : [];
+        if (regular.Count > 0) return regular;
+
+        // Browser downloads arrive through the inbox, without a queued transfer.
+        // Missing files from unrelated searches must not hold up completed downloads.
+        var receiving = Jobs.Where(j => j.State == "待获取" && j.BrowserBatchId.HasValue)
+            .Select(j => j.BrowserBatchId).ToHashSet();
+        return ready.Where(j => !receiving.Contains(j.BrowserBatchId))
+            .Take(Lazer.FilesPerLaunch(Config.Game, Store.Root)).ToList();
+    }
+
+    async Task SendImportBatch(List<Job> batch)
+    {
         var settings = Config with { };
         var index = Index;
         var targets = batch.ToDictionary(j => j.Id);

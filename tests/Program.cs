@@ -14,6 +14,23 @@ void Check(bool test, string label)
     Console.WriteLine($"PASS {++count}  {label}");
 }
 
+if (args.Contains("--onboarding-ui"))
+{
+    Console.WriteLine("Onboarding UI | " + root);
+    await OnboardingTests.Run(store, Check).WaitAsync(TimeSpan.FromSeconds(45));
+    Console.WriteLine($"Onboarding UI | completed {count}");
+    return;
+}
+// Other window fixtures exercise a returning user with automatic tips turned off.
+if (args.Any(a => a is "--pp-ui" or "--replay-ui" or "--preview-ui" or "--settings-ui" or "--oauth-ui" or "--close"))
+    store.Save("onboarding", new Onboarding { Entered = true, Automatic = false });
+
+if (args.Contains("--preview-ui"))
+{
+    Console.WriteLine("Song preview UI | " + root);
+    await PreviewTests.Run(store, Check).WaitAsync(TimeSpan.FromSeconds(30));
+    return;
+}
 if (args.Contains("--local-pp-live"))
 {
     await LocalPpTests.Live(store, Check);
@@ -231,7 +248,7 @@ await LocalPpTests.Run(new Store(Path.Combine(root, "local-pp")), Check);
 await Suite.Run(store, Check);
 await PaginationTests.Run(store, Check);
 await PlayerTests.Run(store, Check);
-ReplayTests.Core(store, Check);
+await ReplayTests.Core(store, Check);
 if (args.Contains("--live"))
 {
     var settings = new Settings();

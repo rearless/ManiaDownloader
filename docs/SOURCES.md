@@ -49,6 +49,8 @@
 
 封面根据 Beatmapset ID 从 assets.ppy.sh 的 beatmaps/{id}/covers/cover.jpg 请求，缓存在本机。冷启动、无图或网络故障时保留音符图标，不生成虚构封面。可在设置关闭联网封面。
 
+点击在线谱面行的试听按钮时，程序按 [osu! 官网的试听地址规则](https://github.com/ppy/osu-web/blob/master/app/Models/Beatmapset.php#L483-L486)，将谱面组 ID 用于 `https://b.ppy.sh/preview/{id}.mp3`，由 Windows 播放该片段。请求不附带账号令牌或 Tracker 密钥。试听不会加入下载队列。本地条目只读取本机音频。
+
 ## Mania Tracker
 
 参考 [4K 搜索页面](https://mania-tracker.com/maps?sKeys=4k)、[7K 搜索页面](https://mania-tracker.com/maps?country=US&sKeys=7k) 和 [公开 API 文档](https://mania-tracker.com/developers)。谱面搜索访问 api.mania-tracker.com 的 GET /api/public/v1/beatmaps/search，使用用户自己的 Bearer 密钥。每批最多读取 48 组，界面每页最多显示 24 组。每次查询最多可浏览 5,000 组。切换到此来源前请先在网站用 osu! 登录并创建密钥。密钥只进入发往该主机的请求头，禁用自动重定向。程序不读取浏览器登录凭据。

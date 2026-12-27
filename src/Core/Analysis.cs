@@ -101,6 +101,7 @@ public static class Analyzer
         {
             Id = Math.Max(0, Int(V("BeatmapID"))),
             Set = Math.Max(0, Int(V("BeatmapSetID"))),
+            PreviewTime = Int(V("PreviewTime"), -1),
             Title = V("Title"),
             Artist = V("Artist"),
             Diff = V("Version"),

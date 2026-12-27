@@ -78,6 +78,9 @@ public partial class MainView
                 }
             };
             var panel = Box(Dock(form, action), Ui.Panel, 15, 10);
+            sources.Name = "PpSources";
+            panel.Name = "PpFilters";
+            list.Name = "PpList";
             Root = Frame(list, Col(header, panel.Space(0, 14), summary), footer).Space(24, 19, 24, 14);
             Root.Loaded += (_, _) =>
             {

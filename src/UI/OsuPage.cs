@@ -17,6 +17,7 @@ public partial class MainView
         Detach(heading);
         var body = new ContentControl();
         var scrollPage = Scroll(body);
+        scrollPage.Name = "OsuProfile";
         var top = new ContentControl();
         content.Content = Frame(scrollPage, top).Space(24, 19, 24, 14);
         if (loggingOut || !vm.Osu.Connected) top.Content = heading;
@@ -24,6 +25,7 @@ public partial class MainView
         if (!vm.Osu.Connected)
         {
             var start = Hot("连接 osu! 账号", () => { if (ShowOsuLogin()) OsuPage(); }, "\uE77B");
+            start.Name = "OsuActions";
             start.HorizontalAlignment = HorizontalAlignment.Left;
             var intro = Col(T("用官网成绩安排练习", 22, Light, true),
                 Para("连接后可查看自己的 PP、排名和最近游玩，也可以按玩家名或 ID 查询其他玩家。").Space(0, 8),
@@ -58,6 +60,7 @@ public partial class MainView
         var controls = Row(Flat("查看自己", () => { field.Clear(); Load(); }, "\uE77B"),
             searchField.Space(8), Hot("查询", Load, "\uE721").Space(7),
             Flat("断开连接", () => _ = DisconnectOsu()).Space(10));
+        controls.Name = "OsuActions";
         top.Content = Dock(heading, controls.Space(0,0,0,16));
         Load();
     }

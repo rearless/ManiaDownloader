@@ -61,13 +61,20 @@ static class SettingsUiTests
                 }
                 void Escape() => window.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!, 0, Key.Escape)
                     { RoutedEvent = Keyboard.PreviewKeyDownEvent });
-                async Task Capture(string name)
+                async Task Capture(string name, Window? dialog = null)
                 {
                     await Task.Delay(280);
-                    window.UpdateLayout();
-                    var size = shell.LayoutTransform.TransformBounds(new Rect(shell.RenderSize));
+                    var surface = dialog == null ? shell : (FrameworkElement)dialog.Content;
+                    surface.UpdateLayout();
+                    var size = surface.LayoutTransform.TransformBounds(new Rect(surface.RenderSize));
                     var bitmap = new RenderTargetBitmap((int)size.Width, (int)size.Height, 96, 96, PixelFormats.Pbgra32);
-                    bitmap.Render(shell);
+                    if (dialog != null)
+                    {
+                        var background = new DrawingVisual();
+                        using (var dc = background.RenderOpen()) dc.DrawRectangle(dialog.Background, null, size);
+                        bitmap.Render(background);
+                    }
+                    bitmap.Render(surface);
                     var png = new PngBitmapEncoder();
                     png.Frames.Add(BitmapFrame.Create(bitmap));
                     using var stream = File.Create(Path.Combine(store.Root, name + ".png"));
@@ -97,8 +104,27 @@ static class SettingsUiTests
                               item.Foreground is SolidColorBrush fg && fg.Color.R < 120,
                             "download choices use dark text on a light surface in light mode");
                         combo.IsDropDownOpen = false;
+                        var after = Tree(dialog).OfType<ComboBox>().Single(c => AutomationProperties.GetName(c) == "下载后");
+                        var waitForAll = Tree(dialog).OfType<CheckBox>().Single(c => AutomationProperties.GetName(c) == "全部下载完成后再导入");
+                        check(!waitForAll.IsVisible && after.SelectedIndex == 0, "save-only hides import timing");
+                        after.SelectedIndex = 1;
+                        dialog.UpdateLayout();
+                        check(waitForAll.IsVisible && waitForAll.IsChecked == false &&
+                            Tree(dialog).OfType<TextBlock>().Any(t => t.Text.Contains("30 组")),
+                            "choosing import offers the timing switch and explains the default batch size");
+                        waitForAll.IsChecked = true;
+                        await Capture("download-import", dialog);
+                        session.Scanning = true; // Hold the queue so this UI test never contacts a mirror.
+                        Click(Tree(dialog).OfType<Button>().Single(b => Tree(b).OfType<TextBlock>().Any(t => t.Text == "确认下载")));
+                        check(session.Jobs.Single().Pack is { Import: true, ImportAfterDownloads: true } plan &&
+                              store.LoadSettings().LastPack == plan && !session.Config.ImportAfterDownloads,
+                            "download confirmation remembers the batch choice independently of the global switch");
                     }
-                    finally { dialog.Close(); }
+                    finally
+                    {
+                        session.Scanning = false;
+                        if (dialog.IsVisible) dialog.Close();
+                    }
                 }
                 window.ContentRendered += async (_, _) =>
                 {
@@ -118,7 +144,7 @@ static class SettingsUiTests
                         var panel = Open();
                         await Capture("settings");
                         check(!workspace.IsEnabled && panel.Categories.Items.Count == Enum.GetValues<PreferenceTab>().Length &&
-                              Tree(panel.Body).OfType<CheckBox>().Count() == 4, "overlay blocks the workspace and groups the four switches");
+                              Tree(panel.Body).OfType<CheckBox>().Count() == 5, "overlay blocks the workspace and groups the five switches");
                         foreach (var tab in Enum.GetValues<PreferenceTab>().Skip(1))
                         {
                             panel.Select(tab);
@@ -239,6 +265,7 @@ static class SettingsUiTests
                         check(picker.SelectedIndex == 4 && panel.Categories.SelectedIndex == 0, "category and source cannot be deselected");
                         picker.SelectedIndex = 3;
                         Tree(panel.Body).OfType<CheckBox>().First().IsChecked = true;
+                        Toggle("全部下载完成后再导入").IsChecked = true;
                         panel.Select(PreferenceTab.Account);
                         Tree(panel.Body).OfType<PasswordBox>().Single().Password = "sample";
                         panel.Select(PreferenceTab.Library);
@@ -262,7 +289,7 @@ static class SettingsUiTests
                         Click(panel.Save);
                         while (session.Scanning) await Task.Delay(25);
                         var saved = store.LoadSettings();
-                        check(workspace.IsEnabled && saved.AutoScan && saved.Library == library.Text && saved.Token() == "sample" &&
+                        check(workspace.IsEnabled && saved.AutoScan && saved.ImportAfterDownloads && saved.Library == library.Text && saved.Token() == "sample" &&
                               saved.Source == "授权文件库" && session.ActiveSource == saved.Source &&
                               saved.PreferredKeys == 4 && saved.ChartSource == ChartRoute.OfficialOnly,
                             "save updates active source, persists all sections and preserves separately committed values");

@@ -83,7 +83,8 @@ public partial class MainView
         var groups = maps.Where(c => c.Set > 0).DistinctBy(c => c.Set).ToArray();
         if (groups.Length + paused.Length == 0) { Say("请先选择带有谱面组 ID 的谱面"); return; }
         var settings = vm.Config;
-        var last = previous ?? settings.LastPack ?? new PackPlan("sayobot", settings.Destination, settings.AutoImport, true, true);
+        var last = previous ?? settings.LastPack ?? new PackPlan("sayobot", settings.Destination,
+            settings.AutoImport, true, true, settings.ImportAfterDownloads);
         var dialog = Modal(this, "下载谱面", 598, 498);
         dialog.WindowStyle = WindowStyle.None;
         dialog.ResizeMode = ResizeMode.NoResize;
@@ -118,7 +119,11 @@ public partial class MainView
         var path = Box(Dock(folder, browse.Space(9), caption.Space(0, 0, 12)), "#252630", 14, 10);
         var fallback = new CheckBox { Content = T("失败时自动换源", 13), IsChecked = last.Fallback, VerticalContentAlignment = VerticalAlignment.Center };
         var video = new CheckBox { Content = T("包含视频", 13), IsChecked = last.Video, VerticalContentAlignment = VerticalAlignment.Center };
-        var options = Row(fallback, video.Space(26));
+        var mirrorOptions = Row(fallback, video.Space(26)).Space(0, 0, 26);
+        var waitForAll = new CheckBox { Content = T("全部下载完成后再导入", 13), IsChecked = last.ImportAfterDownloads,
+            VerticalContentAlignment = VerticalAlignment.Center };
+        System.Windows.Automation.AutomationProperties.SetName(waitForAll, "全部下载完成后再导入");
+        var options = Row(mirrorOptions, waitForAll);
         var resume = new CheckBox { Content = T($"同时恢复已暂停的 {paused.Length:N0} 组"), IsChecked = false,
             Visibility = paused.Length > 0 ? Visibility.Visible : Visibility.Collapsed, VerticalContentAlignment = VerticalAlignment.Center };
         var hint = Para("");
@@ -138,6 +143,19 @@ public partial class MainView
         var footer = Dock(error, Row(Flat("取消", dialog.Close), confirm.Space(12)));
         string Source() => PackPlan.Names.Single(p => p.Value == (string)provider.SelectedItem).Key;
         bool browser = last.Browser;
+        void UpdateImport()
+        {
+            bool import = after.SelectedIndex == 1;
+            waitForAll.Visibility = import ? Visibility.Visible : Visibility.Collapsed;
+            options.Visibility = browser && !import ? Visibility.Collapsed : Visibility.Visible;
+            hint.Text = browser ? "打开首个谱面集的官网页面。请在浏览器下载到接收目录，其余任务可在队列中逐个点「官网」。" :
+                "仅下载你有权获取的谱包。按谱面集去重，校验所选难度。Hinai 仅在手动选择时使用。";
+            if (import)
+                hint.Text += "\n" + (waitForAll.IsChecked == true
+                    ? browser ? "收到本批全部谱包后，再一起导入 lazer。" : "队列下载结束后，再将校验通过的谱包一起导入 lazer。"
+                    : browser ? "收到谱包后立即导入 lazer。" : $"每下载满 {Lazer.BatchSize} 组就导入 lazer，剩余谱包在下载结束时导入。");
+            error.Text = "";
+        }
         void UpdateSource()
         {
             if (folder.Text != "")
@@ -147,20 +165,22 @@ public partial class MainView
             browser = Source() == "browser";
             folder.Text = browser ? inbox : saveRoot;
             caption.Text = browser ? "接收目录" : "保存目录";
-            options.Visibility = browser ? Visibility.Collapsed : Visibility.Visible;
-            hint.Text = browser ? "打开首个谱面集的官网页面。请在浏览器下载到接收目录，其余任务可在队列中逐个点「官网」。" :
-                "仅下载你有权获取的谱包。按谱面集去重，校验所选难度。Hinai 仅在手动选择时使用。";
+            mirrorOptions.Visibility = browser ? Visibility.Collapsed : Visibility.Visible;
+            UpdateImport();
             confirm.Content = Row(I(browser ? "\uE8A7" : "\uE896", 16, "#112C35"),
                 T(browser ? "打开官网" : "确认下载", 14, "#112C35", true).Space(8));
-            error.Text = "";
         }
         provider.SelectionChanged += (_, _) => UpdateSource();
+        after.SelectionChanged += (_, _) => UpdateImport();
+        waitForAll.Checked += (_, _) => UpdateImport();
+        waitForAll.Unchecked += (_, _) => UpdateImport();
         UpdateSource();
         void Confirm()
         {
             try
             {
-                var plan = new PackPlan(Source(), folder.Text.Trim(), after.SelectedIndex == 1, fallback.IsChecked == true, video.IsChecked == true);
+                var plan = new PackPlan(Source(), folder.Text.Trim(), after.SelectedIndex == 1,
+                    fallback.IsChecked == true, video.IsChecked == true, waitForAll.IsChecked == true);
                 if (plan.Import && !File.Exists(vm.Config.Game)) throw new IOException("请先在软件设置中选择 lazer 程序");
                 var chosen = resume.IsChecked == true ? maps.Concat(paused).ToArray() : maps;
                 vm.Enqueue(chosen, plan);

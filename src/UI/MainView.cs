@@ -12,7 +12,7 @@ public partial class MainView : Window
     readonly Grid shell = new();
     readonly ScrollViewer scroll = Scroll(new Border());
     readonly TextBox keyword = Edit(), quantity = Edit("10", 54);
-    readonly List<(Border row, TextBlock mark, Chart c)> visible = [];
+    readonly List<(Border row, TextBlock mark, Chart c, Button listen)> visible = [];
     readonly string[] sources = ["公开目录", OsuAccount.Source, "Mania Tracker", "授权文件库", "本地谱库"];
     const int Size = 24;
     int tab, selectedPreset = -1, autoPick;
@@ -62,7 +62,10 @@ public partial class MainView : Window
         flash.TextWrapping = TextWrapping.Wrap;
         toastTimer.Tick += (_, _) => { toast.Visibility = Visibility.Collapsed; toastTimer.Stop(); };
         shell.Children.Add(toast);
-        Content = shell;
+        filters.Name = "Filters";
+        bar.Name = "Selection";
+        scroll.Name = "Charts";
+        onboarding = preview == null ? vm.Store.Read("onboarding", new Onboarding()) : new() { Entered = true, Automatic = false };
         vm.Alert += s => { flash.Text = s; toast.Visibility = Visibility.Visible; toastTimer.Stop(); toastTimer.Start(); };
         vm.Changed += Refresh;
         vm.ScanProgress += () => { scanLabel.Text = vm.ScanStatus; scanLabel.ToolTip = vm.ScanStatus; };
@@ -81,6 +84,14 @@ public partial class MainView : Window
         keyword.KeyDown += (_, e) => { if (e.Key == Key.Return) Run(); };
         PreviewKeyDown += (_, e) =>
         {
+            if (Content != shell) return;
+            if (guide != null) { guide.HandleKey(e); return; }
+            if (e.Key == Key.F1 && bulkStop == null)
+            {
+                e.Handled = true;
+                ShowGuide();
+                return;
+            }
             if (settingsPanel != null)
             {
                 if (e.Key == Key.Escape)
@@ -100,6 +111,12 @@ public partial class MainView : Window
             if (tab == 9) ReplayView?.HandleKey(e);
             if (!Browser)
                 return;
+            if (e.Key == Key.Escape && songPreview != null)
+            {
+                StopSongPreview();
+                e.Handled = true;
+                return;
+            }
             if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.F)
             {
                 keyword.Focus();
@@ -128,10 +145,11 @@ public partial class MainView : Window
                 }
                 catch (IOException) { }
         };
-        timer.Start();
         if (preview == null) Closing += AskBeforeClosing;
+        StateChanged += (_, _) => { if (WindowState == WindowState.Minimized) StopSongPreview(); };
         Closed += (_, _) =>
         {
+            StopSongPreview();
             timer.Stop();
             toastTimer.Stop();
             StopPlayer();
@@ -141,24 +159,33 @@ public partial class MainView : Window
             bulkStop?.Cancel();
             vm.CancelSearch();
             vm.StopTransfers();
-            vm.SaveJobs();
+            if (Content == shell) vm.SaveJobs();
         };
-        Loaded += async (_, _) =>
+        Content = onboarding.Entered || vm.Osu.Connected ? shell : Welcome(StartWorkspace);
+        Loaded += async (_, _) => { if (Content == shell) await StartWorkspace(); };
+        async Task StartWorkspace()
         {
+            Content = shell;
+            if (!onboarding.Entered)
+            {
+                onboarding.Entered = true;
+                SaveOnboarding();
+                if (!vm.Osu.Connected && src == OsuAccount.Source) src = "公开目录";
+            }
+            timer.Start();
             Navigate(0);
+            ShowGuide(automatic: true);
             if(preview==null) vm.WatchGame();
             if (vm.Config.AutoScan)
                 _ = vm.Scan();
-            await vm.Search(draft with
-            {
-            }, src);
+            await vm.Search(draft with { }, src);
             if (preview != null)
                 await Preview();
-        };
+        }
     }
     void AskBeforeClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
-        if (App.EndingSession || e.Cancel) return;
+        if (Content != shell || App.EndingSession || e.Cancel) return;
         e.Cancel = true;
         var dialog = Modal(this, "关闭 Mania Downloader", 450);
         dialog.WindowStyle = WindowStyle.None;
@@ -234,10 +261,8 @@ public partial class MainView : Window
         (8, "account", "\uE77B"), (4, "history", "\uE81C"), (5, "presets", "\uE9E9"),
         (6, "settings", "\uE713")
     ];
-    void Navigation(string[]? hidden = null)
+    static StackPanel Brand()
     {
-        hidden ??= vm.Config.HiddenSidebar;
-        nav.Content = null;
         var logo = Row();
         foreach (var h in new[] { 19, 31, 24, 36, 22 })
         {
@@ -247,8 +272,16 @@ public partial class MainView : Window
             b.RenderTransform = new SkewTransform(-9, 0);
             logo.Children.Add(b.Space(0, 0, 3));
         }
-        var brand = Row(logo, Col(T("Mania", 20, Light, true), T("DOWNLOADER", 10, Pink, true)).Space(9)).Space(23, 24, 0, 34);
-        var links = Col(brand, T("工作区", 11, Muted, true).Space(25, 0, 0, 10));
+        return Row(logo, Col(T("Mania", 20, Light, true), T("DOWNLOADER", 10, Pink, true)).Space(9));
+    }
+    void Navigation(string[]? hidden = null)
+    {
+        hidden ??= vm.Config.HiddenSidebar;
+        nav.Content = null;
+        var brand = Brand().Space(23, 24, 0, 26);
+        var help = Flat("页面引导", () => ShowGuide(), "\uE897").Tip("查看当前页面的使用方法 (F1)");
+        help.Height = 28;
+        var links = Col(brand, Dock(T("工作区", 11, Muted, true), help).Space(25, 0, 12, 5));
         var divider = Rule().Space(20, 14, 20, 16);
         foreach (var (i, key, icon) in sidebarItems)
         {
@@ -260,7 +293,8 @@ public partial class MainView : Window
             if (i is not (0 or 6) && hidden.Contains(key)) continue;
             int n = i;
             bool on = i == tab;
-            var btn = Btn(titles[i], () => Navigate(n), on ? "#462B40" : "Transparent", on ? Pink : Muted, icon, 43);
+            var btn = Btn(titles[i], () => { Navigate(n); ShowGuide(automatic: true); },
+                on ? "#462B40" : "Transparent", on ? Pink : Muted, icon, 43);
             btn.HorizontalContentAlignment = HorizontalAlignment.Left;
             var layout = (StackPanel)btn.Content;
             layout.Children[1].SetValue(MarginProperty, M(14));
@@ -290,7 +324,7 @@ public partial class MainView : Window
         menu.SizeChanged += (_, e) =>
         {
             bool compact = e.NewSize.Height < 640;
-            brand.Margin = compact ? M(23, 10, 0, 12) : M(23, 24, 0, 34);
+            brand.Margin = compact ? M(23, 10, 0, 5) : M(23, 24, 0, 26);
             divider.Margin = compact ? M(20, 6, 20, 6) : M(20, 14, 20, 16);
             var buttons = links.Children.OfType<Button>().ToArray();
             double height = compact ? 32 : Math.Clamp(Math.Floor((e.NewSize.Height - 185) / buttons.Length) - 2, 32, 43);
@@ -324,6 +358,7 @@ public partial class MainView : Window
         if (tab == 10) ppView?.Cancel();
         if (n != tab)
         {
+            StopSongPreview();
             FadeIn(content);
             vm.Clear();
             vm.Page = 0;
@@ -387,6 +422,7 @@ public partial class MainView : Window
             }
         };
         var buttons = Row();
+        buttons.Name = "PageActions";
         if (tab == 0)
         {
             buttons.Children.Add(T("数据源", 12, Muted).Space(0, 0, 9));
@@ -459,6 +495,7 @@ public partial class MainView : Window
         draft.Query = keyword.Text.Trim();
         if (!ReadQuick())
             return;
+        StopSongPreview();
         vm.RememberKeys(draft.Keys);
         if (tab is 2 or 3)
         {

@@ -15,6 +15,7 @@ static class ReplayTests
 
         [General]
         AudioFilename: test.wav
+        PreviewTime: 1200
         Mode: 3
         [Metadata]
         Title:Motion Study
@@ -69,7 +70,7 @@ static class ReplayTests
         if (lazer) Blob(w, """{"mods":[{"acronym":"DT","settings":{"speed_change":1.25}},{"acronym":"MR"}]}""");
         return path;
     }
-    static (string dir, string osr, string osz) Sample(string root)
+    internal static (string dir, string osr, string osz) Sample(string root)
     {
         string dir = Directory.CreateDirectory(Path.Combine(root, "回放 样本")).FullName;
         string pack = Path.Combine(dir, "sample.osz");
@@ -84,7 +85,7 @@ static class ReplayTests
         return (dir, Replay(dir, "one"), pack);
     }
 
-    internal static void Core(Store store, Action<bool,string> check)
+    internal static async Task Core(Store store, Action<bool,string> check)
     {
         var (dir, path, pack) = Sample(store.Root);
         var replay = Osr.Load(path);
@@ -95,6 +96,25 @@ static class ReplayTests
         check(library.Replays.Length == 1 && ReplaySource.Find(library, replay.Header.Md5) == pack, "library pairs local .osr by raw map MD5");
         using var source = ReplaySource.Open(pack, replay.Header.Md5, "", default);
         check(source.Chart.Id == 1234 && File.Exists(source.Audio), "matching difficulty and audio inside multi-difficulty archive");
+        Duration length = TimeSpan.FromSeconds(10);
+        check(SongPreview.StartPosition(source.Chart.PreviewTime, length).TotalMilliseconds == 1200 &&
+              SongPreview.StartPosition(0, length) == TimeSpan.Zero, "song preview respects the selected difficulty's timestamp including zero");
+        check(SongPreview.StartPosition(-1, length).TotalSeconds == 4 &&
+              SongPreview.StartPosition(12000, length).TotalSeconds == 4 &&
+              SongPreview.StartPosition(-1, Duration.Automatic) == TimeSpan.Zero, "invalid preview timestamps fall back inside the track");
+        check(SongPreview.OnlineUri(new() { Id = 1234, Set = 567 })?.AbsoluteUri == "https://b.ppy.sh/preview/567.mp3" &&
+              SongPreview.OnlineUri(new() { Id = 1234 }) == null &&
+              SongPreview.OnlineUri(source.Chart with { Set = 567 }) == null, "online preview uses set ID only and local files stay offline");
+        string hashPath = Path.Combine(dir, new string('a', 64));
+        File.Copy(source.Audio!, hashPath);
+        string? copy;
+        using (var track = await SongPreview.PrepareLocal(source with { Audio = hashPath, Temporary = false }, default))
+        {
+            copy = track.Audio;
+            check(Path.GetExtension(copy) == ".wav" && File.ReadAllBytes(copy!).SequenceEqual(File.ReadAllBytes(hashPath)),
+                "lazer preview restores the original audio extension on a temporary copy");
+        }
+        check(!File.Exists(copy) && File.Exists(hashPath), "preview cleanup preserves the extensionless original");
         var t = new ReplayTimeline(source, replay);
         check(t.KeysAt(900) == 0 && t.KeysAt(1210) == 6 && t.KeysAt(1300) == 2 && t.KeysAt(999) == 1 &&
             t.Notes[1].Release == 2000 && t.Strikes.Count(s => s.Error == null) == 1, "simultaneous presses, long release, seeking backwards and missed key");

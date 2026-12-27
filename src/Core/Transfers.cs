@@ -18,6 +18,8 @@ public class Job
     public string ImportFile { get; set; } = "";
     public bool Sayo { get; set; }
     public PackPlan? Pack { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? BrowserBatchId { get; set; }
     public string SheetFolder { get; set; } = "";
     public int SheetCount { get; set; }
     public string MissingAudio { get; set; } = "";
@@ -72,6 +74,12 @@ public class Job
     public string When { get; set; } = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
     [JsonIgnore] public bool Finished => State is "已保存" or "已发送" or "已确认" or "已跳过" or "已取消";
     [JsonIgnore] public string Part => Output + "." + Id + ".part";
+    internal void MarkDownloaded(string path, bool autoImport)
+    {
+        if (Pack == null && autoImport) ImportWhenReady = true;
+        ImportFile = ImportWhenReady ? path : "";
+        State = ImportWhenReady ? "待导入" : "已保存";
+    }
 }
 public static class Transfer
 {
@@ -256,6 +264,16 @@ public static class Transfer
 public record Submission(string File, string[] Hashes, string? JobId, bool Cleanup);
 public static class Lazer
 {
+    public const int BatchSize = 30;
+
+    // Each staged argument is a GUID filename under the same folder. Budget for
+    // quotes and separators so large queues fit in a Windows process command line.
+    internal static int FilesPerLaunch(string game, string root)
+    {
+        int pathLength = Path.GetFullPath(Path.Combine(root, "import", Guid.Empty.ToString("N") + ".osz")).Length;
+        return Math.Max(1, (32_000 - game.Length - 3) / (pathLength + 3));
+    }
+
     public static bool Detected(string data, Submission sent) => sent.Hashes.Length > 0 && sent.Hashes.All(h =>
         h.Length == 64 && h.All(Uri.IsHexDigit) && File.Exists(Path.Combine(data, "files", h[..1], h[..2], h)));
     public static bool IsExecutable(string game) => File.Exists(game) && Path.IsPathFullyQualified(game) &&

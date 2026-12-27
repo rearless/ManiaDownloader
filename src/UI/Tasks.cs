@@ -20,6 +20,7 @@ public partial class MainView
         progress.Clear();
         var list = Col();
         var tools = Row();
+        tools.Name = "TaskTools";
         var saved = vm.Jobs.Where(j => j.State == "已保存" && File.Exists(j.Output)).ToList();
         if (!history)
         {
@@ -47,7 +48,9 @@ public partial class MainView
         }
         if (!history)
         {
-            top.Children.Add(AcquisitionPanel().Space(0,0,0,12));
+            var acquisition = AcquisitionPanel();
+            acquisition.Name = "Acquisition";
+            top.Children.Add(acquisition.Space(0,0,0,12));
             var sheets = all.Where(j => j.Sayo || j.WaitingAudio || j.WaitingPack).ToArray();
             if (vm.Config.SayoEnabled && sheets.Length > 0)
             {
@@ -60,13 +63,13 @@ public partial class MainView
         }
         if (!history && all.Count > 0 && vm.LastImport == null)
         {
-            int done = all.Count(j => j.State == "已保存");
+            int done = all.Count(j => j.State is "已保存" or "待导入" or "导入中");
             int waiting = all.Count(j => j.Label == "待获取");
             int audio = all.Count(j => j.WaitingAudio);
             int packs = all.Count(j => j.WaitingPack);
             int failed = all.Count(j => j.State == "失败");
             var total = new ProgressBar { Height = 5, Maximum = all.Count, Value = done, Foreground = B(Pink), Background = B(Soft), BorderThickness = new Thickness(0) };
-            top.Children.Add(Dock(total, T($"已保存 {done} / {all.Count}    待获取 {waiting}    待音频 {audio}    待完整包 {packs}    失败 {failed}", 12, Muted).Space(14)).Space(0,0,0,13));
+            top.Children.Add(Dock(total, T($"已就绪 {done} / {all.Count}    待获取 {waiting}    待音频 {audio}    待完整包 {packs}    失败 {failed}", 12, Muted).Space(14)).Space(0,0,0,13));
         }
         if (all.Count == 0)
         {
@@ -123,13 +126,19 @@ public partial class MainView
             list.Children.Add(Box(Dock(text, actions, label.Space(0, 0, 14)), Ui.Panel, 16).Space(0, 0, 6, 7));
         }
         UpdateProgress();
+        int deferred = all.Count(j => j.State == "待导入" && vm.ImportAfterDownloads(j));
         var msg = history ? "“已发送”表示已交给游戏。“已确认”表示已识别谱面文件，最终结果请在游戏中查看。" :
+            deferred > 0 ? $"已有 {deferred:N0} 组待导入，全部下载完成后会一起发送给 lazer。" :
             all.Any(j => j.Pack != null) ? "谱包按确认下载时的选项处理。下载失败时，可悬停查看原因或点击「换源」。" :
             vm.Config.SayoEnabled && vm.Jobs.Any(j => j.WaitingAudio || j.WaitingPack) ?
                 "可点「下载谱包」获取 .osz，或在「仅 .osu」中指定本地音频目录。" :
-            vm.Jobs.Any(j => j.ImportWhenReady && !j.Finished) ? "全部导入每批最多发送 30 组。全部暂停会暂停尚未发送的批次和待匹配的导入任务。" :
+            vm.Jobs.Any(j => j.ImportWhenReady && !j.Finished) ? vm.Config.ImportAfterDownloads
+                ? "队列下载结束后，校验通过的谱包会一起发送给 lazer。"
+                : $"全部导入每批最多发送 {Lazer.BatchSize} 组。全部暂停会暂停尚未发送的批次和待匹配的导入任务。" :
             vm.Config.Library == "" && !vm.Config.Remote.Enabled ? "点「下载谱包」批量选择来源，或在单条任务中点「下载」。" : vm.Config.AutoImport ? "获取完成后自动发送给 lazer" : "仅保存文件，稍后可批量导入";
-        content.Content = Frame(Scroll(list), top, Para(msg).Space(0, 12)).Space(26, 22, 26, 20);
+        var tasks = Scroll(list);
+        tasks.Name = "TaskList";
+        content.Content = Frame(tasks, top, Para(msg).Space(0, 12)).Space(26, 22, 26, 20);
     }
     void ShowDialogTest(Action open, string name)
     {
