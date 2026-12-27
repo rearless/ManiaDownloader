@@ -2,7 +2,9 @@
 
 [下载最新版](https://github.com/rearless/ManiaDownloader/releases/latest) · [全部版本](https://github.com/rearless/ManiaDownloader/releases) · [发布新版本](docs/RELEASE.md)
 
-在下载页的 **Assets** 中选择以 `-win-x64.zip` 结尾的文件，完整解压后双击 **ManiaDownloader.exe**。源码包供开发者使用。
+**[直接下载 ManiaDownloader.exe（1.9.1 · Windows x64）](https://github.com/rearless/ManiaDownloader/releases/download/1.9.1/ManiaDownloader.exe)**
+
+下载后双击运行，无需解压或另装 .NET。升级前请先退出旧版。若下载的是 Windows ZIP 包，请完整解压后再运行其中的 **ManiaDownloader.exe**。
 
 面向 osu!mania 的中文谱面管理器。首次启动默认搜索 7K，支持切换到 4K，可按键型、星数和谱包数量挑选。可为一批谱面选择六个镜像之一或官网浏览器入口，选择仅保存谱包或保存后导入 osu! lazer。
 

@@ -18,6 +18,10 @@ git push --atomic origin main "refs/tags/$tag"
 
 推送新标签后，GitHub Actions 会在 Windows 上核对标签和项目版本、运行默认回归测试，生成 Windows x64 运行包和源码包。测试和打包成功后，工作流会创建 GitHub Release，并在说明中附上两个文件的 SHA-256。发布后可在 [Releases](https://github.com/rearless/ManiaDownloader/releases) 查看。已公开的版本请保留原标签和附件，修订时使用新版本号。
 
+## Windows 单文件版
+
+[1.9.1 单文件版](https://github.com/rearless/ManiaDownloader/releases/tag/1.9.1) 使用不带 `v` 前缀的标签，避免触发 ZIP 发布流程。该版本由 `./build.ps1` 构建，发布附件只有 `dist/1.9.1/ManiaDownloader.exe`。下载后可用 `Get-FileHash .\ManiaDownloader.exe -Algorithm SHA256` 核对发布页上的校验值。
+
 ## 只验证构建
 
 本地运行 `./package.ps1`。在 GitHub 上进入 [Windows release](https://github.com/rearless/ManiaDownloader/actions/workflows/release.yml)，选择 **Run workflow** 和 `main`。手动运行会生成校验值，跳过发布步骤。推送普通提交也不会发布。
