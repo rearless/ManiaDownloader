@@ -437,6 +437,13 @@ public partial class MainView
         if (c.Path != null)
             items.Children.Add(Para(c.Path));
         var actions = Row(Btn("关闭", d.Close), Btn("加入队列", () => { vm.Enqueue([c]); d.Close(); }).Space(9));
+        if (c.Path is string local && File.Exists(local) && c.ReplayMd5.Length == 32)
+            actions.Children.Add(Btn("回放预览", () =>
+            {
+                d.Close();
+                Navigate(9);
+                ReplayView?.OpenLocal(c);
+            }, Soft, Light, "\uE714").Space(9));
         if (c.Id > 0 && vm.Osu.Connected) AddMyScore(d, actions, items, c);
         if (c.Set > 0) actions.Children.Add(Hot("下载谱面", () => { d.Close(); OpenPackDialog([c]); }, "\uE896").Space(9));
         actions.HorizontalAlignment = HorizontalAlignment.Right;

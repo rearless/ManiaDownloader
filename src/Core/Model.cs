@@ -100,6 +100,7 @@ public record Chart
         get; init;
     }
     public string Hash { get; init; } = "";
+    public string ReplayMd5 { get; init; } = "";
     public string? Path
     {
         get; init;

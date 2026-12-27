@@ -18,6 +18,9 @@
  <ItemGroup>
   <InternalsVisibleTo Include="Tests" />
   <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.4"/>
+  <PackageReference Include="LZMA-SDK" Version="22.1.1"/>
+  <PackageReference Include="SkiaSharp" Version="3.119.4"/>
+  <PackageReference Include="Realm" Version="20.1.0" ExcludeAssets="analyzers;build;buildTransitive"/>
   <Content Include="../config/defaults.json" Link="defaults.json" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true"/>
  </ItemGroup>
 </Project>

@@ -53,7 +53,7 @@ public static class Archive
         return result;
     }
 }
-public record CachedFile(long Stamp, long Size, List<Chart> Maps);
+public record CachedFile(long Stamp, long Size, List<Chart> Maps, ReplayHeader? Replay = null, bool CheckedReplay = false);
 public class LibraryIndex
 {
     public List<Chart> Maps { get; private set; } = [];
@@ -63,6 +63,9 @@ public class LibraryIndex
     public int Skipped;
     public string Warning = "";
     readonly Dictionary<string, Chart> byId = [];
+    // Replays target a specific revision, even if another copy wins deduplication by difficulty ID.
+    internal readonly Dictionary<string, List<Chart>> ReplayMaps = new(StringComparer.OrdinalIgnoreCase);
+    internal (string Path, ReplayHeader Header)[] Replays { get; private set; } = [];
     readonly Dictionary<string, Chart> bySet = new(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string, string> savedPackages = new(StringComparer.OrdinalIgnoreCase);
     readonly HashSet<string> owned = new(StringComparer.OrdinalIgnoreCase);
@@ -140,6 +143,12 @@ public class LibraryIndex
         var index = new LibraryIndex();
         foreach (var c in maps)
         {
+            if (c.Path != null && c.ReplayMd5.Length == 32)
+            {
+                if (!index.ReplayMaps.TryGetValue(c.ReplayMd5, out var copies))
+                    index.ReplayMaps[c.ReplayMd5] = copies = [];
+                copies.Add(c);
+            }
             if (c.Owned)
             {
                 index.owned.Add(c.SetKey);
@@ -213,7 +222,7 @@ public class LibraryIndex
                     // Standalone charts in our download cache are not playable packages.
                     bool textOnly = !lazer && f.EndsWith(".osu", StringComparison.OrdinalIgnoreCase) &&
                         Transfer.Inside(f, SayoCharts.Root(s));
-                    if (lazer ? Path.GetFileName(f).Length == 64 : Path.GetExtension(f).ToLowerInvariant() is ".osu" or ".osz")
+                    if (lazer ? Path.GetFileName(f).Length == 64 : Path.GetExtension(f).ToLowerInvariant() is ".osu" or ".osz" or ".osr")
                         all.Add((f, owned && !textOnly, lazer));
                 }
             }
@@ -234,12 +243,14 @@ public class LibraryIndex
             {
                 var info = new FileInfo(path);
                 long size = info.Length, stamp = info.LastWriteTimeUtc.Ticks;
-                if (cache.TryGetValue(key, out var old) && old.Stamp == stamp && old.Size == size)
+                if (cache.TryGetValue(key, out var old) && old.Stamp == stamp && old.Size == size
+                    && (!item.lazer || old.CheckedReplay) && old.Maps.All(m => m.ReplayMd5.Length == 32))
                 {
                     next[key] = old;
                     return;
                 }
                 List<Chart> charts = [];
+                ReplayHeader? replay = null;
                 if (Path.GetExtension(path).Equals(".osz", StringComparison.OrdinalIgnoreCase))
                     charts = Archive.Read(path, item.owned, false, token);
                 else if (size is > 16 and <= 16777216)
@@ -247,7 +258,13 @@ public class LibraryIndex
                     using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                     Span<byte> head = stackalloc byte[32];
                     int n = stream.Read(head);
-                    if (head[..n].IndexOf("osu file format"u8) >= 0)
+                    if (n >= 7 && head[0] == 3 && head[5] == 11 && head[6] == 32)
+                    {
+                        stream.Position = 0;
+                        using var reader = new BinaryReader(stream);
+                        replay = Osr.HeaderOnly(reader);
+                    }
+                    else if (head[..n].IndexOf("osu file format"u8) >= 0)
                     {
                         stream.Position = 0;
                         var data = new byte[size];
@@ -256,13 +273,16 @@ public class LibraryIndex
                             charts.Add(!item.owned && Transfer.Inside(path, SayoCharts.Root(s)) ? c with { Source = "已下载谱面 · 本地估算" } : c);
                     }
                 }
-                next[key] = new(stamp, size, charts);
+                next[key] = new(stamp, size, charts, replay, true);
             }
             catch (Exception e) when (e is not OperationCanceledException) { Interlocked.Increment(ref invalid); }
         });
         token.ThrowIfCancellationRequested();
         store.Save("scan-v4", next);
         var index = Create(next.Values.SelectMany(v => v.Maps));
+        index.Replays = next.Where(p => p.Value.Replay != null)
+            .Select(p => (Path: p.Key[1..], Header: p.Value.Replay!))
+            .DistinctBy(p => p.Path, StringComparer.OrdinalIgnoreCase).OrderByDescending(p => p.Header.Ticks).ToArray();
         index.Skipped = invalid;
         foreach (var map in all.Where(i => i.lazer).SelectMany(i => next.GetValueOrDefault("o" + i.path)?.Maps ?? []))
         {

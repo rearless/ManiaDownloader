@@ -1,0 +1,519 @@
+using Microsoft.Win32;
+
+namespace Mania;
+
+internal sealed class ReplayPage : Grid, IDisposable
+{
+    readonly MainView owner;
+    readonly Session vm;
+    readonly Image preview = new() { Stretch = Stretch.Uniform };
+    readonly StackPanel entries = Col(), empty;
+    readonly TextBlock message = T("", 12), total = T("", 12, Muted), clock = T("00:00 / 00:00", 12, Muted, true);
+    readonly TextBlock sound = T("", 12, Muted), selected = T("尚未载入谱面", 15, Light, true);
+    readonly TextBox search = Edit();
+    readonly Slider position = new() { Minimum = 0, Maximum = 1, IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center };
+    readonly Button play, export, cancel, track, chart, browse, clear, mute, filter, locate, folder;
+    readonly StackPanel options;
+    readonly DispatcherTimer timer = new(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16) };
+    readonly Stopwatch watch = new();
+    readonly ScrollViewer list;
+    LibraryIndex? displayed;
+    ReplayOptions settings = new();
+    ReplayCanvas? canvas;
+    ReplayTimeline? timeline;
+    WriteableBitmap? frame;
+    MediaPlayer? audio;
+    Osr? pending;
+    string? ffmpeg = ReplayVideo.Locate(), wave, output;
+    CancellationTokenSource? operation;
+    Task? worker;
+    double anchor;
+    bool changing, matchedOnly = true, disposed, newLoad, audioReady;
+    int shown = 30;
+    internal bool Exporting { get; private set; }
+    internal ReplayTimeline? Current => timeline;
+    internal TimeSpan? AudioPosition => audioReady ? audio?.Position : null;
+
+    internal ReplayPage(MainView window, Session session)
+    {
+        owner = window;
+        vm = session;
+        Margin = M(24, 20, 24, 20);
+        RowDefinitions.Add(new() { Height = GridLength.Auto });
+        RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
+        ColumnDefinitions.Add(new() { Width = new GridLength(7, GridUnitType.Star) });
+        ColumnDefinitions.Add(new() { Width = new GridLength(3, GridUnitType.Star), MinWidth = 263 });
+        browse = Hot("打开回放", SelectReplay, "\uE8E5");
+        chart = Btn("打开谱面", SelectChart, Soft, Light, "\uE8B7");
+        clear = Flat("取消配对", () => { pending = null; Notify("已取消配对"); State(); });
+        var header = Dock(Row(T("回放渲染", 23, Light, true), T("osu!mania   /   本地视频", 12, Muted).Space(15, 6)),
+            Row(clear, chart.Space(8), browse.Space(10))).Space(0, 0, 0, 16);
+        SetColumnSpan(header, 2);
+        Children.Add(header);
+
+        var icon = I("\uE714", 36, Pink);
+        icon.HorizontalAlignment = HorizontalAlignment.Center;
+        empty = Col(icon, T("拖入 .osr 回放", 21, Light, true).Space(0, 13), T("也可以选择右侧记录，或打开 .osu / .osz 自动演示", 13, Muted).Space(0, 8),
+            Hot("选择回放", SelectReplay, "\uE8E5").Space(0, 22));
+        foreach (FrameworkElement child in empty.Children) child.HorizontalAlignment = HorizontalAlignment.Center;
+        empty.VerticalAlignment = VerticalAlignment.Center;
+        var screen = new Grid();
+        screen.Children.Add(preview);
+        screen.Children.Add(empty);
+        screen.MouseLeftButtonDown += (_, e) => { if (timeline != null && e.ClickCount == 1) TogglePlay(); };
+        play = Btn("播放", TogglePlay, Soft, Light, "\uE768");
+        mute = Flat("静音", ToggleMute, "\uE767");
+        position.ValueChanged += (_, _) => { if (!changing && timeline != null) Seek(position.Value); };
+        var controls = Dock(position.Space(14, 0, 14), Row(clock, mute.Space(9)), play);
+        track = Flat("选音频", PickAudio, "\uE8D6");
+        locate = Flat("指定 FFmpeg", PickEncoder);
+        var label = Dock(selected, Row(sound, track.Space(4), locate));
+        label.Margin = M(0, 10, 0, 3);
+        options = Row(
+            Pick(["标准下落", "快速下落", "慢速下落"], i => { settings = settings with { Approach = new[] { 650, 450, 950 }[i] }; NewCanvas(); }),
+            Pick(["樱粉", "薄荷"], i => { settings = settings with { Cool = i == 1 }; NewCanvas(); }).Space(6),
+            Pick(["720p", "1080p"], i => settings = settings with { Height = i == 0 ? 720 : 1080 }).Space(6),
+            Pick(["60 fps", "30 fps"], i => settings = settings with { Fps = i == 0 ? 60 : 30 }).Space(6));
+        export = Hot("导出 MP4", Save, "\uE74E");
+        cancel = Btn("取消", () => operation?.Cancel());
+        folder = Flat("打开目录", ShowFolder, "\uE8B7");
+        message.TextWrapping = TextWrapping.Wrap;
+        message.MaxHeight = 58;
+        var actions = Dock(options, Row(cancel, export.Space(5)));
+        var footer = Col(label, controls, Rule().Space(0, 13, 0, 13), actions,
+            Dock(message, folder).Space(0, 8));
+        var left = Frame(Box(screen, "#13121C", 0, 10), null, footer).Space(0, 0, 17);
+        SetRow(left, 1);
+        Children.Add(left);
+
+        filter = Flat("可播放", () => { matchedOnly = !matchedOnly; RefreshList(); });
+        var title = Dock(T("本地回放", 16, Light, true), Flat("扫描", () => { if (!vm.Scanning) _ = vm.Scan(); }, "\uE72C"));
+        search.ToolTip = "搜索曲名、难度或玩家";
+        var prompt = T("曲名、难度或玩家", 12, Muted).Space(9);
+        prompt.IsHitTestVisible = false;
+        search.TextChanged += (_, _) =>
+        {
+            prompt.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+            RefreshList();
+        };
+        var field = new Grid();
+        field.Children.Add(search);
+        field.Children.Add(prompt);
+        var searchBox = Dock(field, null, I("\uE721", 15).Space(0, 0, 9)).Space(0, 8, 0, 2);
+        list = Scroll(entries);
+        var right = Box(Frame(list, Col(title, searchBox, Dock(total, filter).Space(0, 3, 0, 6))), Ui.Panel, 15);
+        SetRow(right, 1);
+        SetColumn(right, 1);
+        Children.Add(right);
+        AllowDrop = true;
+        DragOver += (_, e) => { e.Effects = operation == null && e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
+        Drop += (_, e) =>
+        {
+            if (operation != null || e.Data.GetData(DataFormats.FileDrop) is not string[] paths) return;
+            string? replay = paths.FirstOrDefault(p => p.EndsWith(".osr", StringComparison.OrdinalIgnoreCase));
+            string? map = paths.FirstOrDefault(p => Path.GetExtension(p).ToLowerInvariant() is ".osu" or ".osz");
+            if (map != null || replay != null) _ = Open(replay, map);
+            else Notify("请拖入 .osr、.osu 或 .osz 文件", true);
+        };
+        timer.Tick += (_, _) => Tick();
+        vm.Changed += LibraryChanged;
+        RefreshList();
+        Notify(ffmpeg == null ? "未找到 FFmpeg，可指定 ffmpeg.exe 后导出" : "空格播放或暂停，左右方向键跳转 5 秒");
+        State();
+    }
+
+    static Button Pick(string[] choices, Action<int> change)
+    {
+        Button button = null!;
+        button = Choice(choices[0], choices, item =>
+        {
+            ((TextBlock)((StackPanel)button.Content).Children[1]).Text = item;
+            change(Array.IndexOf(choices, item));
+        });
+        return button;
+    }
+    void LibraryChanged()
+    {
+        if (disposed) return;
+        if (displayed != vm.Index || vm.Scanning != scanning)
+        {
+            RefreshList();
+            if (!vm.Scanning && pending != null && operation == null &&
+                ReplaySource.Find(vm.Index, pending.Header.Md5) is string path)
+                _ = Open(null, path);
+        }
+    }
+
+    bool scanning;
+    void RefreshList(bool more = false)
+    {
+        displayed = vm.Index;
+        scanning = vm.Scanning;
+        if (!more) { shown = 30; list.ScrollToTop(); }
+        entries.Children.Clear();
+        filter.Content = T(matchedOnly ? "仅已配对 ⇄" : "全部记录 ⇄", 12, Pink, true);
+        filter.ToolTip = "切换全部记录与已匹配谱面的记录";
+        string query = search.Text.Trim();
+        int found = 0;
+        foreach (var (path, header) in displayed.Replays)
+        {
+            var map = displayed.ReplayMaps.GetValueOrDefault(header.Md5)?.FirstOrDefault();
+            if (matchedOnly && map == null) continue;
+            string title = map == null ? "缺少谱面 · " + header.Md5[..8] : $"{map.Keys}K   {map.Title}";
+            string info = $"{header.Player}   ·   {header.Score:N0}";
+            if (query.Length > 0 && !$"{title} {map?.Artist} {map?.Diff} {info} {header.Md5}".Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
+            if (++found > shown) continue;
+            var b = Btn("", () => _ = Open(path, null), "Transparent", Light, "", 72);
+            b.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            string date = header.Ticks > 0 && header.Ticks <= DateTime.MaxValue.Ticks
+                ? new DateTime(header.Ticks, DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm") : "";
+            b.Padding = M(6, 2, 6, 2);
+            b.Content = Col(T(title, 13, map == null ? Gold : Light, true), T(map?.Diff ?? "点击选择对应谱面", 11, Muted).Space(0, 2),
+                Dock(T(info, 12, Muted), T(date.Length >= 10 ? date[5..10] : "", 11, Muted).Space(4)).Space(0, 3));
+            b.ToolTip = $"{date}\n{map?.Artist}   {title}\n{map?.Diff}\n{info}";
+            entries.Children.Add(b);
+            entries.Children.Add(Rule());
+        }
+        total.Text = scanning ? "正在扫描…" : $"{found:N0} / {displayed.Replays.Length:N0} 条";
+        if (found > shown) entries.Children.Add(Flat("加载更多", () => { shown += 30; RefreshList(true); }).Space(0, 8));
+        if (found == 0) entries.Children.Add(Para(scanning ? "正在查找本机回放…" : query.Length > 0 ? "没有找到匹配的记录" :
+            displayed.Replays.Length > 0 ? "没有配对成功的回放。切换到全部记录可手动选谱。" :
+            "点击扫描查找本机 lazer 回放，或直接打开 .osr 文件。").Space(4, 10, 4));
+    }
+
+    void Notify(string text, bool warning = false)
+    {
+        message.Text = text;
+        message.ToolTip = text;
+        message.Foreground = B(warning ? Gold : Muted);
+    }
+    void State()
+    {
+        bool idle = operation == null, loaded = timeline != null;
+        chart.IsEnabled = browse.IsEnabled = list.IsEnabled = empty.IsEnabled = idle;
+        chart.Content = T(pending == null ? "打开谱面" : "补选谱面", 13, Light, true);
+        clear.Visibility = pending != null ? Visibility.Visible : Visibility.Collapsed;
+        clear.IsEnabled = idle;
+        locate.Visibility = ffmpeg == null ? Visibility.Visible : Visibility.Collapsed;
+        locate.IsEnabled = idle;
+        track.IsEnabled = loaded && idle && ffmpeg != null;
+        mute.IsEnabled = wave != null && idle;
+        sound.Text = !loaded ? "" : wave == null ? "无音频" : "已配音频";
+        play.IsEnabled = position.IsEnabled = loaded && idle;
+        options.IsEnabled = idle;
+        export.IsEnabled = idle && loaded && ffmpeg != null;
+        export.Visibility = idle ? Visibility.Visible : Visibility.Collapsed;
+        cancel.Visibility = idle ? Visibility.Collapsed : Visibility.Visible;
+        folder.Visibility = idle && output != null ? Visibility.Visible : Visibility.Collapsed;
+        empty.Visibility = loaded ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    string? Choose(string title, string filter)
+    {
+        var dialog = new OpenFileDialog { Title = title, Filter = filter };
+        return dialog.ShowDialog(owner) == true ? dialog.FileName : null;
+    }
+    void SelectReplay()
+    {
+        if (Choose("打开 mania 回放", "osu!mania 回放|*.osr") is string path) _ = Open(path, null);
+    }
+    void SelectChart()
+    {
+        if (Choose("选择谱面或谱包", "osu! 谱面和谱包|*.osu;*.osz") is string path) _ = Open(null, path);
+    }
+    string? ChooseDifficulty(List<Chart> charts)
+    {
+        if (charts.Count == 0) throw new InvalidDataException("谱包内没有 mania 难度");
+        if (charts.Count == 1) return charts[0].ReplayMd5;
+        var dialog = Modal(owner, "选择自动演示难度", 480, 430);
+        var rows = Col();
+        string? selectedMd5 = null;
+        foreach (var candidate in charts.OrderBy(c => c.Keys).ThenBy(c => c.Stars))
+        {
+            var pick = Btn("", () => { selectedMd5 = candidate.ReplayMd5; dialog.Close(); }, Soft, Light, "", 44);
+            pick.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            pick.Content = Dock(T(candidate.Diff, 14, Light, true), T(candidate.Length, 12, Muted),
+                T($"{candidate.Keys}K", 13, Pink, true).Space(0, 0, 14));
+            rows.Children.Add(pick.Tip(candidate.Title + "  /  " + candidate.Diff).Space(0, 0, 6, 6));
+        }
+        dialog.Content = Frame(Scroll(rows), T("选择要演示的难度", 18, Light, true).Space(0, 0, 0, 14)).Space(20, 18, 14, 14);
+        dialog.ShowDialog();
+        return selectedMd5;
+    }
+
+    internal void OpenLocal(Chart map)
+    {
+        if (operation != null) return;
+        string? latest = vm.Index.Replays.FirstOrDefault(row => row.Header.Md5 == map.ReplayMd5 && File.Exists(row.Path)).Path;
+        _ = Open(latest, map.Path, map.ReplayMd5);
+    }
+    void PickEncoder()
+    {
+        if (Choose("指定 FFmpeg", "FFmpeg|ffmpeg.exe") is not string path) return;
+        ffmpeg = path;
+        State();
+        Notify("FFmpeg 已就绪。重新打开回放可自动载入音频。");
+    }
+
+    internal async Task Open(string? replayPath, string? chartPath, string? autoMd5 = null)
+    {
+        if (operation != null || disposed) return;
+        Pause();
+        using var stop = operation = new CancellationTokenSource();
+        output = null;
+        ResetPreview();
+        State();
+        Notify("正在载入回放与谱面…");
+        var root = vm.Config.DataFolder;
+        if (replayPath != null || autoMd5 != null) pending = null;
+        try
+        {
+            if (replayPath != null)
+            {
+                var decode = Task.Run(() => Osr.Load(replayPath, stop.Token));
+                worker = decode;
+                pending = await decode;
+                stop.Token.ThrowIfCancellationRequested();
+            }
+            var replay = pending;
+            if (replay != null && chartPath == null) chartPath = ReplaySource.Find(vm.Index, replay.Header.Md5);
+            if (chartPath == null)
+            {
+                Notify(vm.Scanning ? "等待谱库扫描完成，也可以手动补选谱面" :
+                    $"未找到对应难度，请补选 .osu / .osz　MD5  {replay?.Header.Md5}", true);
+                return;
+            }
+            if (replay == null && autoMd5 == null && chartPath.EndsWith(".osz", StringComparison.OrdinalIgnoreCase))
+            {
+                var inspect = Task.Run(() => Archive.Read(chartPath, true, false, stop.Token));
+                worker = inspect;
+                var choices = await inspect;
+                stop.Token.ThrowIfCancellationRequested();
+                autoMd5 = ChooseDifficulty(choices);
+                if (autoMd5 == null) { Notify("已取消选择"); return; }
+            }
+            var load = Task.Run(async () =>
+            {
+                using var source = ReplaySource.Open(chartPath, replay?.Header.Md5 ?? autoMd5, root, stop.Token);
+                var t = new ReplayTimeline(source, replay);
+                string? prepared = null, problem = null;
+                if (source.Audio != null && ffmpeg != null)
+                {
+                    try { prepared = await ReplayVideo.PrepareAudio(ffmpeg, source.Audio, t, stop.Token); }
+                    catch (Exception ex) when (ex is not OperationCanceledException) { problem = ex.Message; }
+                }
+                return (t, prepared, problem);
+            });
+            worker = load;
+            var (data, path, error) = await load;
+            if (stop.IsCancellationRequested) ReplaySource.RemoveTemp(path);
+            stop.Token.ThrowIfCancellationRequested();
+            timeline = data;
+            pending = null;
+            selected.Text = $"{data.Chart.Keys}K  ·  {data.Chart.Title}  /  {data.Chart.Diff}";
+            selected.ToolTip = selected.Text;
+            position.Maximum = timeline.Duration;
+            newLoad = true;
+            NewCanvas();
+            Seek(1100, true);
+            if (path != null) AttachAudio(path);
+            string notice = wave != null ? "按空格播放，拖动进度条定位。导出包含整张谱面。" :
+                error != null ? $"音频不可用，可重新选择  {error}" :
+                ffmpeg == null ? "未找到 FFmpeg，当前为静音预览" : "没有找到音频，可手选本地音频或导出静音视频";
+            bool rewound = replay?.Rewound == true;
+            Notify((rewound ? "回放中有时间回退，重叠段采用后一次按键。 " : "") + notice, wave == null || rewound);
+        }
+        catch (OperationCanceledException) { Notify("已取消载入"); }
+        catch (Exception e)
+        {
+            Notify(timeline == null ? "无法载入  " + e.Message : "音频不可用，可静音预览或重选音频  " + e.Message, true);
+        }
+        finally { operation = null; worker = null; State(); }
+    }
+
+    void ResetPreview()
+    {
+        ReleaseAudio();
+        timeline = null;
+        selected.Text = "尚未载入谱面";
+        canvas?.Dispose();
+        canvas = null;
+        preview.Source = frame = null;
+        clock.Text = "00:00 / 00:00";
+        position.Value = 0;
+    }
+    void NewCanvas()
+    {
+        if (timeline == null) return;
+        canvas?.Dispose();
+        canvas = new ReplayCanvas(timeline, 960, 540, settings.Approach, settings.Cool);
+        frame = new WriteableBitmap(960, 540, 96, 96, PixelFormats.Bgra32, null);
+        preview.Source = frame;
+        Paint(position.Value);
+    }
+    void Paint(double ms)
+    {
+        if (canvas == null || frame == null || timeline == null) return;
+        canvas.Draw(ms);
+        frame.WritePixels(new Int32Rect(0, 0, 960, 540), canvas.Pixels, canvas.Size, canvas.Stride);
+        clock.Text = ReplayTimeline.Clock(ms) + " / " + ReplayTimeline.Clock(timeline.Duration);
+        changing = true;
+        position.Value = ms;
+        changing = false;
+    }
+    void ReleaseAudio()
+    {
+        audioReady = false;
+        audio?.Close();
+        audio = null;
+        ReplaySource.RemoveTemp(wave);
+        wave = null;
+        mute.Content = T("静音", 13, Muted);
+    }
+    void AttachAudio(string file)
+    {
+        ReleaseAudio();
+        wave = file;
+        var player = audio = new MediaPlayer { Volume = .75 };
+        player.MediaOpened += (_, _) =>
+        {
+            if (player != audio) return;
+            audioReady = true;
+            player.Position = TimeSpan.FromMilliseconds(position.Value);
+            if (watch.IsRunning) player.Play();
+        };
+        player.MediaFailed += (_, _) =>
+        {
+            if (player != audio) return;
+            audioReady = false;
+            Notify("系统无法预览音频，视频仍将包含音频", true);
+        };
+        player.Open(new Uri(file));
+    }
+    async void PickAudio()
+    {
+        if (Choose("为本次回放选择音频", "音频文件|*.mp3;*.ogg;*.wav;*.flac;*.m4a;*.opus") is not string path) return;
+        Pause();
+        using var stop = operation = new CancellationTokenSource();
+        State();
+        Notify("正在载入音频…");
+        try
+        {
+            var prepare = ReplayVideo.PrepareAudio(ffmpeg!, path, timeline!, stop.Token);
+            worker = prepare;
+            string file = await prepare;
+            if (stop.IsCancellationRequested) ReplaySource.RemoveTemp(file);
+            stop.Token.ThrowIfCancellationRequested();
+            AttachAudio(file);
+            Notify("已选择  " + Path.GetFileName(path));
+        }
+        catch (OperationCanceledException) { Notify("已取消"); }
+        catch (Exception e) { Notify("音频载入失败  " + e.Message, true); }
+        finally { operation = null; worker = null; State(); }
+    }
+    void ToggleMute()
+    {
+        if (audio == null) return;
+        audio.IsMuted = !audio.IsMuted;
+        mute.Content = T(audio.IsMuted ? "开声" : "静音", 13, Muted);
+        mute.ToolTip = "只影响预览音量";
+    }
+    internal void Pause()
+    {
+        timer.Stop();
+        watch.Stop();
+        audio?.Pause();
+        play.Content = Row(I("\uE768", 15, Light), T("播放", 13, Light, true).Space(7));
+    }
+    internal void TogglePlay()
+    {
+        if (timeline == null || operation != null) return;
+        if (watch.IsRunning) { Pause(); return; }
+        if (newLoad || position.Value >= timeline.Duration) Seek(0);
+        anchor = position.Value;
+        watch.Restart();
+        timer.Start();
+        if (audioReady) audio?.Play();
+        play.Content = Row(I("\uE769", 15, Light), T("暂停", 13, Light, true).Space(7));
+    }
+    void Tick()
+    {
+        if (timeline == null) return;
+        double ms = anchor + watch.Elapsed.TotalMilliseconds;
+        if (ms >= timeline.Duration) { Pause(); ms = timeline.Duration; }
+        else if (audioReady && audio != null && watch.ElapsedMilliseconds > 250 &&
+                 Math.Abs(audio.Position.TotalMilliseconds - ms) > 100)
+            audio.Position = TimeSpan.FromMilliseconds(ms);
+        Paint(ms);
+    }
+    internal void Seek(double ms, bool initial = false)
+    {
+        if (timeline == null) return;
+        newLoad = initial;
+        anchor = Math.Clamp(ms, 0, timeline.Duration);
+        if (watch.IsRunning) watch.Restart();
+        if (audioReady && audio != null) audio.Position = TimeSpan.FromMilliseconds(anchor);
+        Paint(anchor);
+    }
+    internal void HandleKey(KeyEventArgs e)
+    {
+        if (timeline == null || operation != null || Keyboard.FocusedElement is TextBox) return;
+        if (e.Key == Key.Space) { if (!e.IsRepeat) TogglePlay(); }
+        else if (e.Key is Key.Left or Key.Right) Seek(position.Value + (e.Key == Key.Left ? -5000 : 5000));
+        else if (e.Key == Key.Home) Seek(0);
+        else if (e.Key == Key.End) Seek(timeline.Duration);
+        else return;
+        e.Handled = true;
+    }
+
+    async void Save()
+    {
+        if (timeline == null || ffmpeg == null || operation != null) return;
+        var name = $"{timeline.Chart.Title} - {timeline.Player}";
+        var dialog = new SaveFileDialog
+        {
+            Title = "导出回放视频", Filter = "MP4 视频|*.mp4", DefaultExt = ".mp4", OverwritePrompt = true,
+            FileName = string.Concat(name.Take(100).Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c))
+        };
+        if (dialog.ShowDialog(owner) == true) await ExportTo(dialog.FileName);
+    }
+    internal async Task ExportTo(string path)
+    {
+        if (operation != null || ffmpeg == null || timeline == null) return;
+        Pause();
+        using var stop = operation = new CancellationTokenSource();
+        State();
+        Exporting = true;
+        output = null;
+        Notify("准备导出…");
+        var progress = new Progress<double>(fraction =>
+        {
+            if (operation == stop) Notify($"正在导出   {fraction:P0}    ·    {settings.Height}p   {settings.Fps} fps");
+        });
+        try
+        {
+            worker = Task.Run(() => ReplayVideo.Export(ffmpeg, timeline, settings, wave, path, progress, stop.Token));
+            await worker;
+            output = path;
+            Notify("已保存  " + Path.GetFileName(path));
+        }
+        catch (OperationCanceledException) { Notify("导出已取消"); }
+        catch (Exception e) { Notify("无法导出  " + e.Message, true); }
+        finally { Exporting = false; worker = null; operation = null; State(); }
+    }
+    void ShowFolder()
+    {
+        if (output != null && Path.GetDirectoryName(output) is string dir && Directory.Exists(dir))
+            Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true });
+    }
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        vm.Changed -= LibraryChanged;
+        Pause();
+        operation?.Cancel();
+        try { worker?.Wait(TimeSpan.FromSeconds(4)); } catch (AggregateException) { }
+        ResetPreview();
+    }
+}

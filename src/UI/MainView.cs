@@ -20,7 +20,8 @@ public partial class MainView : Window
     bool cards, wasSearching;
     string order = "综合排序", src;
     Filter draft = new();
-    string[] titles = ["谱面搜索", "下载队列", "本地谱库", "我的收藏", "历史记录", "筛选预设", "软件设置", "我的数据", "osu! 账号"];
+    string[] titles = ["谱面搜索", "下载队列", "本地谱库", "我的收藏", "历史记录", "筛选预设", "软件设置", "我的数据", "osu! 账号", "回放渲染"];
+    internal ReplayPage? ReplayView { get; private set; }
     string Current => tab == 2 ? "本地谱库" : tab == 3 ? "我的收藏" : src;
     bool Browser => tab is 0 or 2 or 3;
     bool Local => Current is "授权文件库" or "本地谱库" or "我的收藏";
@@ -95,6 +96,7 @@ public partial class MainView : Window
                 e.Handled = true;
                 return;
             }
+            if (tab == 9) ReplayView?.HandleKey(e);
             if (!Browser)
                 return;
             if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.F)
@@ -133,6 +135,7 @@ public partial class MainView : Window
             toastTimer.Stop();
             StopPlayer();
             StopOsu();
+            ReplayView?.Dispose();
             bulkStop?.Cancel();
             vm.CancelSearch();
             vm.StopTransfers();
@@ -170,7 +173,8 @@ public partial class MainView : Window
         hide.IsDefault = true;
         var body = Col(
             T("要最小化还是退出软件？", 19, Light, true),
-            Para("最小化到任务栏后，下载会继续。\n退出会保存队列，下次打开时可手动继续下载。").Space(0, 10),
+            Para(ReplayView?.Exporting == true ? "最小化后视频会继续导出。退出会取消本次导出并保存下载队列。" :
+                "最小化到任务栏后，下载会继续。\n退出会保存队列，下次打开时可手动继续下载。").Space(0, 10),
             Dock(cancel, Row(exit, hide.Space(10))).Space(0, 22));
         cancel.HorizontalAlignment = HorizontalAlignment.Left;
         dialog.Content = new Border { Child = body, Padding = new Thickness(24, 22, 24, 21),
@@ -234,8 +238,8 @@ public partial class MainView : Window
         var brand = Row(logo, Col(T("Mania", 20, Light, true), T("DOWNLOADER", 10, Pink, true)).Space(9)).Space(23, 24, 0, 34);
         var links = Col(brand, T("工作区", 11, Muted, true).Space(25, 0, 0, 10));
         var divider = Rule().Space(20, 14, 20, 16);
-        string[] icons = ["\uE721", "\uE896", "\uE8F1", "\uEB51", "\uE81C", "\uE9E9", "\uE713", "\uE9D9", "\uE77B"];
-        foreach (int i in new[] { 0, 1, 2, 3, 7, 8, 4, 5, 6 })
+        string[] icons = ["\uE721", "\uE896", "\uE8F1", "\uEB51", "\uE81C", "\uE9E9", "\uE713", "\uE9D9", "\uE77B", "\uE714"];
+        foreach (int i in new[] { 0, 1, 2, 9, 3, 7, 8, 4, 5, 6 })
         {
             if (i == 4)
             {
@@ -272,7 +276,7 @@ public partial class MainView : Window
         var menu = Scroll(links);
         menu.SizeChanged += (_, e) =>
         {
-            bool compact = e.NewSize.Height < 590;
+            bool compact = e.NewSize.Height < 640;
             brand.Margin = compact ? M(23, 10, 0, 12) : M(23, 24, 0, 34);
             divider.Margin = compact ? M(20, 6, 20, 6) : M(20, 14, 20, 16);
             foreach (var link in links.Children.OfType<Button>()) link.Height = compact ? 32 : 43;
@@ -301,6 +305,7 @@ public partial class MainView : Window
         if (settingsPanel != null) { settingsPanel.RequestClose(() => Navigate(n, refreshSource)); return; }
         if (tab == 7) StopPlayer();
         if (tab == 8) StopOsu();
+        if (tab == 9) ReplayView?.Pause();
         if (n != tab)
         {
             vm.Clear();
@@ -334,6 +339,8 @@ public partial class MainView : Window
                 PlayerPage();
             if (n == 8)
                 OsuPage();
+            if (n == 9)
+                content.Content = ReplayView ??= new ReplayPage(this, vm);
         }
     }
     void Header()

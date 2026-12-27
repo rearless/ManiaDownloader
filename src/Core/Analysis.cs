@@ -11,7 +11,13 @@ public static class Analyzer
     static int Int(string s, int fallback = 0) => int.TryParse(s, out var n) ? n : fallback;
     static double? Num(string s) => double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var n) && double.IsFinite(n) ? n : null;
     public static Chart? Parse(byte[] bytes, string file, bool owned, bool package)
+        => Parse(bytes, file, owned, package, out _, out _);
+
+    internal static Chart? Parse(byte[] bytes, string file, bool owned, bool package, out Note[] objects, out string audio,
+        List<(double Time, double Beat)>? scrollPoints = null)
     {
+        objects = [];
+        audio = "";
         using var input = new StreamReader(new MemoryStream(bytes));
         if (input.ReadLine()?.Trim().StartsWith("osu file format", StringComparison.OrdinalIgnoreCase) != true)
             return null;
@@ -58,6 +64,9 @@ public static class Analyzer
                 var v = line.Split(',');
                 if (v.Length < 2 || Num(v[1]) is not double b)
                     continue;
+                if (scrollPoints != null && (b < 0 || b is >= 1 and <= 60000) &&
+                    Num(v[0]) is double at && Math.Abs(at) <= 86400000)
+                    scrollPoints.Add((at, b));
                 if (b > 0 && b >= 1 && b <= 60000)
                 {
                     timing.Add(((int)(Num(v[0]) ?? 0), b));
@@ -81,6 +90,8 @@ public static class Analyzer
         if (notes.Count == 0)
             return null;
         var a = notes.OrderBy(n => n.Time).ToArray();
+        objects = a;
+        audio = meta.GetValueOrDefault("AudioFilename", "").Trim('"');
         int last = a.Max(n => n.End);
         double seconds = (last - a[0].Time) / 1000d;
         var bpm = timing.Select((p, i) => (p.beat, duration: Math.Max(0, Math.Min(last, i + 1 < timing.Count ? timing[i + 1].time : last) - Math.Max(a[0].Time, p.time))))
@@ -108,6 +119,7 @@ public static class Analyzer
             Source = "本地估算",
             Path = file,
             Hash = Convert.ToHexStringLower(SHA256.HashData(bytes)),
+            ReplayMd5 = Convert.ToHexStringLower(MD5.HashData(bytes)),
             Owned = owned,
             Available = package && !owned
         };

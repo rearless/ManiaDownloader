@@ -14,6 +14,55 @@ void Check(bool test, string label)
     Console.WriteLine($"PASS {++count}  {label}");
 }
 
+if (args.Contains("--replay-ui"))
+{
+    Console.WriteLine(root);
+    await ReplayTests.Window(store, Check).WaitAsync(TimeSpan.FromSeconds(80));
+    return;
+}
+if (args.Contains("--replay-local"))
+{
+    foreach (var path in args.Skip(1))
+    {
+        var parsed = Osr.Load(path);
+        Check(parsed.Frames.Length > 100 && parsed.Frames.Any(k => k.Mask != 0), "stable replay fixture decoded");
+    }
+    var config = new Settings { DataFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "osu") };
+    var library = LibraryIndex.Scan(config, store, _ => { }, default);
+    int countParsed = 0, paired = 0, audio = 0, rendered = 0, rewound = 0;
+    var errors = new Dictionary<string,int>();
+    foreach (var (path, header) in library.Replays)
+    {
+        try
+        {
+            var replay = Osr.Load(path);
+            countParsed++;
+            if (replay.Rewound) rewound++;
+            if (ReplaySource.Find(library, header.Md5) is not string map) continue;
+            paired++;
+            using var source = ReplaySource.Open(map, header.Md5, paired <= 5 ? config.DataFolder : store.Root, default);
+            var timeline = new ReplayTimeline(source, replay);
+            using var surface = new ReplayCanvas(timeline, 640, 360, 650, false);
+            surface.Draw(1400);
+            rendered++;
+            if (source.Audio != null && ReplayVideo.Locate() is string ffmpeg)
+            {
+                var prepared = await ReplayVideo.PrepareAudio(ffmpeg, source.Audio, timeline, default);
+                ReplaySource.RemoveTemp(prepared);
+                audio++;
+            }
+        }
+        catch(Exception e)
+        {
+            var key = e.GetType().Name + " " + e.Message;
+            errors[key] = errors.GetValueOrDefault(key) + 1;
+        }
+    }
+    Console.WriteLine($"library {library.Replays.Length}, parsed {countParsed}, rewound {rewound}, matched {paired}, rendered {rendered}, audio (first 5) {audio}");
+    foreach (var e in errors.Take(8)) Console.WriteLine(e);
+    Check(countParsed > 0 && paired > 0 && audio > 0, "local replay data and lazer resources");
+    return;
+}
 if (args.Contains("--settings-ui"))
 {
     Console.WriteLine("Settings UI | " + root);
@@ -159,6 +208,7 @@ if (args.Contains("--oauth")) return;
 await Suite.Run(store, Check);
 await PaginationTests.Run(store, Check);
 await PlayerTests.Run(store, Check);
+ReplayTests.Core(store, Check);
 if (args.Contains("--live"))
 {
     var settings = new Settings();
