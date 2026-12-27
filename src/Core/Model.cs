@@ -276,6 +276,7 @@ public record Settings
     }
     public bool ImportAfterDownloads { get; set; }
     public bool AutoScan { get; set; } = true;
+    public bool CheckUpdates { get; set; } = true;
     public bool Cleanup { get; set; } = true;
     public bool Covers { get; set; } = true;
     public string Source { get; set; } = "公开目录";

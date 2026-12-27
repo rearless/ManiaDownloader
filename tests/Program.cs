@@ -4,6 +4,12 @@ using System.Text;
 using System.IO.Compression;
 using System.Diagnostics;
 
+if (args is ["--update-probe"] or ["--updated", ..])
+{
+    UpdateTests.Probe(args);
+    return;
+}
+
 var root = Path.Combine(Path.GetTempPath(), "Mania-test-" + Guid.NewGuid().ToString("N"));
 var store = new Store(root);
 int count = 0;
@@ -14,6 +20,12 @@ void Check(bool test, string label)
     Console.WriteLine($"PASS {++count}  {label}");
 }
 
+if (args.Contains("--update-handoff"))
+{
+    await UpdateTests.Handoff(Check);
+    return;
+}
+
 if (args.Contains("--onboarding-ui"))
 {
     Console.WriteLine("Onboarding UI | " + root);
@@ -22,9 +34,14 @@ if (args.Contains("--onboarding-ui"))
     return;
 }
 // Other window fixtures exercise a returning user with automatic tips turned off.
-if (args.Any(a => a is "--pp-ui" or "--replay-ui" or "--preview-ui" or "--settings-ui" or "--oauth-ui" or "--close"))
+if (args.Any(a => a is "--pp-ui" or "--replay-ui" or "--skin-local" or "--preview-ui" or "--music-ui" or "--settings-ui" or "--oauth-ui" or "--close"))
     store.Save("onboarding", new Onboarding { Entered = true, Automatic = false });
 
+if (args.Contains("--music-ui"))
+{
+    await MusicTests.Window(store, Check).WaitAsync(TimeSpan.FromSeconds(30));
+    return;
+}
 if (args.Contains("--preview-ui"))
 {
     Console.WriteLine("Song preview UI | " + root);
@@ -52,10 +69,27 @@ if (args.Contains("--pp-live"))
     await PpTests.Live(Check);
     return;
 }
-if (args.Contains("--replay-ui"))
+if (args.Contains("--replay-ui") || args.Contains("--skin-local"))
 {
     Console.WriteLine(root);
-    await ReplayTests.Window(store, Check).WaitAsync(TimeSpan.FromSeconds(80));
+    await ReplayTests.Window(store, Check, args.Contains("--skin-local")).WaitAsync(TimeSpan.FromSeconds(100));
+    return;
+}
+if (args.Contains("--replay-formats"))
+{
+    Console.WriteLine(root);
+    var (_, path, pack) = ReplayTests.Sample(root);
+    var replay = Osr.Load(path);
+    using var source = ReplaySource.Open(pack, replay.Header.Md5, "", default);
+    var timeline = new ReplayTimeline(source, replay, scenes: true);
+    var exe = ReplayVideo.Locate() ?? throw new IOException("FFmpeg is required");
+    foreach (var (height, fps) in new[] { (720, 240), (1440, 120), (2160, 60) })
+    {
+        var file = Path.Combine(root, $"sample-{height}-{fps}.mp4");
+        var options = new ReplayOptions(height, fps) { Presentation = new() { Layout = ReplayLayout.Modern, Scenes = false } };
+        await ReplayVideo.Export(exe, timeline, options, null, file, null, default);
+        Check(new FileInfo(file).Length > 1000, $"{height}p{fps} export");
+    }
     return;
 }
 if (args.Contains("--replay-local"))
@@ -68,6 +102,8 @@ if (args.Contains("--replay-local"))
     var config = new Settings { DataFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "osu") };
     var library = LibraryIndex.Scan(config, store, _ => { }, default);
     int countParsed = 0, paired = 0, audio = 0, rendered = 0, rewound = 0;
+    var comparisons = new List<(ReplayRules Rules, int Difference, int Combo, int Score, bool SameTotal)>();
+    int inferred = 0;
     var errors = new Dictionary<string,int>();
     foreach (var (path, header) in library.Replays)
     {
@@ -80,7 +116,11 @@ if (args.Contains("--replay-local"))
             paired++;
             using var source = ReplaySource.Open(map, header.Md5, paired <= 5 ? config.DataFolder : store.Root, default);
             var timeline = new ReplayTimeline(source, replay);
-            using var surface = new ReplayCanvas(timeline, 640, 360, 650, false);
+            var final = timeline.Judge.Final;
+            if (timeline.Judge.InferredTails > 0) inferred++;
+            comparisons.Add((timeline.Judge.Rules, final.Counts.Zip(header.Counts, (a,b) => Math.Abs(a-b)).Sum(),
+                Math.Abs(final.Best - header.Combo), Math.Abs(final.Score - header.Score), final.Judged == header.Counts.Sum()));
+            using var surface = new ReplayCanvas(timeline, 640, 360, new ReplayOptions { Presentation = new() });
             surface.Draw(1400);
             rendered++;
             if (source.Audio != null && ReplayVideo.Locate() is string ffmpeg)
@@ -97,6 +137,9 @@ if (args.Contains("--replay-local"))
         }
     }
     Console.WriteLine($"library {library.Replays.Length}, parsed {countParsed}, rewound {rewound}, matched {paired}, rendered {rendered}, audio (first 5) {audio}");
+    Console.WriteLine($"Rounded lazer releases reconciled with recorded totals in {inferred} replays");
+    foreach (var group in comparisons.GroupBy(c => c.Rules))
+        Console.WriteLine($"{group.Key} of {group.Count()} | same total {group.Count(c => c.SameTotal)}, identical counts {group.Count(c => c.Difference == 0)}, within one grade change {group.Count(c => c.Difference <= 2)}, identical combo {group.Count(c => c.Combo == 0)}, identical score {group.Count(c => c.Score == 0)}");
     foreach (var e in errors.Take(8)) Console.WriteLine(e);
     Check(countParsed > 0 && paired > 0 && audio > 0, "local replay data and lazer resources");
     return;
@@ -241,13 +284,20 @@ if (args.Contains("--tracker"))
     Console.WriteLine("live tracker completed " + count);
     return;
 }
+if (args.Contains("--updates"))
+{
+    await UpdateTests.Run(store, Check);
+    return;
+}
 await OsuTests.Run(store, Check);
 if (args.Contains("--oauth")) return;
+await UpdateTests.Run(store, Check);
 await PpTests.Run(Check);
 await LocalPpTests.Run(new Store(Path.Combine(root, "local-pp")), Check);
 await Suite.Run(store, Check);
 await PaginationTests.Run(store, Check);
 await PlayerTests.Run(store, Check);
+MusicTests.Core(store, Check);
 await ReplayTests.Core(store, Check);
 if (args.Contains("--live"))
 {

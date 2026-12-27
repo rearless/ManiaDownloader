@@ -30,9 +30,21 @@ jobs:
           }
           & ./package.ps1
           $files = "ManiaDownloader-$version-win-x64.zip","ManiaDownloader-$version-source.zip"
-          $hashes = Get-FileHash -LiteralPath $files -Algorithm SHA256 | ForEach-Object {
+          $checksums = Get-FileHash -LiteralPath $files -Algorithm SHA256
+          $hashes = $checksums | ForEach-Object {
             "$($_.Hash.ToLowerInvariant())  $(Split-Path $_.Path -Leaf)"
           }
+          @{
+            tag_name = "v$version"
+            draft = $false
+            prerelease = $version.Contains('-')
+            assets = @(@{
+              name = $files[0]
+              state = 'uploaded'
+              size = (Get-Item -LiteralPath $files[0]).Length
+              digest = "sha256:$($checksums[0].Hash.ToLowerInvariant())"
+            })
+          } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath ManiaDownloader-update.json -Encoding utf8
           @(
             "Windows x64 用户请下载 **$($files[0])**，完整解压后运行 **ManiaDownloader.exe**。"
             ""
@@ -51,4 +63,4 @@ jobs:
           $version = & ./version.ps1
           gh release create "v$version" --verify-tag --title "Mania Downloader $version" `
             --notes-file release-notes.md --generate-notes `
-            "ManiaDownloader-$version-win-x64.zip" "ManiaDownloader-$version-source.zip"
+            "ManiaDownloader-$version-win-x64.zip" "ManiaDownloader-$version-source.zip" "ManiaDownloader-update.json"

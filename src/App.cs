@@ -25,6 +25,7 @@ class App : Application
     public static void Main(string[] args)
     {
         var app = new App();
+        if (!PendingUpdate.Handoff(args, out var previousExe)) return;
         app.SessionEnding += (_, _) => EndingSession = true;
         SayoCheck = args.Length == 2 && args[0] is "--ui-test-sayo" or "--ui-test-official" or "--ui-test-auto";
         PackCheck = args.Length == 2 && args[0] == "--ui-test-packs";
@@ -58,6 +59,8 @@ class App : Application
                         "--ui-test-auto" => ChartRoute.OfficialFirst, _ => ChartRoute.SayoOnly },
                     DataFolder = Path.Combine(dir, "empty-game"), Destination = Path.Combine(dir, "isolated-output") };
             var window = new MainView(session, preview);
+            if (previousExe != null)
+                window.ContentRendered += (_, _) => PendingUpdate.Remove(previousExe);
             app.DispatcherUnhandledException += (s, e) =>
             {
                 e.Handled = true;

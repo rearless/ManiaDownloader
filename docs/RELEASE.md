@@ -2,15 +2,15 @@
 
 [下载最新版](https://github.com/rearless/ManiaDownloader/releases/latest) · [历史版本](https://github.com/rearless/ManiaDownloader/releases) · [查看构建记录](https://github.com/rearless/ManiaDownloader/actions/workflows/release.yml)
 
-## 发布下一个版本
+## 发布 Windows 和源码 ZIP
 
-以 `1.10` 为例。在准备好改动后，只需在 [ManiaDownloader.csproj](../src/ManiaDownloader.csproj) 中把 `<Version>` 改为 `<Version>1.10</Version>`。版本号应保留为文本，支持 `1.10`、`1.10.1`、`2.0` 等格式。
+以 `1.11` 为例。在准备好改动后，只需在 [ManiaDownloader.csproj](../src/ManiaDownloader.csproj) 中把 `<Version>` 改为 `<Version>1.11</Version>`。版本号应保留为文本，支持 `1.10`、`1.10.1`、`2.0` 等格式。
 
 把本次功能改动提交到 `main`，然后在项目根目录的 PowerShell 中执行以下命令。如果版本号已和功能改动一起提交，可跳过前两条。
 
 ```powershell
 git add src/ManiaDownloader.csproj
-git commit -m "准备发布 1.10"
+git commit -m "准备发布 1.11"
 $tag = "v$(./version.ps1)"
 git tag -a $tag -m "Mania Downloader $tag"
 git push --atomic origin main "refs/tags/$tag"
@@ -20,11 +20,26 @@ git push --atomic origin main "refs/tags/$tag"
 
 ## Windows 单文件版
 
+[1.10 单文件版](https://github.com/rearless/ManiaDownloader/releases/tag/1.10) 沿用纯数字标签，提供 `ManiaDownloader.exe` 和软件读取的 `ManiaDownloader-update.json`。只需下载 EXE。
+
+1. 递增项目版本，提交源码与文档。在干净的工作区执行 `./build.ps1 -PackTest`，核对 `dist/<版本号>/ManiaDownloader.exe` 的产品版本、大小和 SHA-256。
+2. 用 `$tag = & ./version.ps1` 取得版本号。按上方的标签和推送命令发布到同一提交，**不要加 v 前缀**。这样不会触发 ZIP 构建。
+3. 创建草稿 Release，上传 EXE 和下方说明的更新清单。将 EXE 的 SHA-256 写进发布说明，核对附件大小与校验值后再发布。
+
+
 [1.9.1 单文件版](https://github.com/rearless/ManiaDownloader/releases/tag/1.9.1) 使用不带 `v` 前缀的标签，避免触发 ZIP 发布流程。该版本由 `./build.ps1` 构建，发布附件只有 `dist/1.9.1/ManiaDownloader.exe`。下载后可用 `Get-FileHash .\ManiaDownloader.exe -Algorithm SHA256` 核对发布页上的校验值。
+
+## 软件内更新
+
+带有更新入口的 Windows 单文件版和 ZIP 内的 EXE 都会查询本仓库的最新正式版。发布时请用递增的数字版本号，标签可带 `v` 前缀。正式版请标为 Latest，预览版请标为 Pre-release。已发布的 1.9.1 需要用户先手动升级一次。
+
+- 保持附件名为 `ManiaDownloader.exe` 或 `ManiaDownloader-<版本号>-win-x64.zip`。两者都有时优先选择 EXE。ZIP 根目录应只有一个同名的 `ManiaDownloader.exe`。程序只替换 EXE，新功能需要的依赖请继续包含在单文件程序内。
+- 更新使用 GitHub 附件的 `digest` 校验 SHA-256，并核对 EXE 的产品名和版本。自动发布会额外上传 `ManiaDownloader-update.json`，供 GitHub API 限流或不可用时读取。它记录同一份 Windows 包的标签、文件名、大小和校验值，用户无需手动下载。手动发布单文件版时也可按工作流格式附上对应 EXE 的清单。
+- 新版启动时须保留 `--updated` 启动交接逻辑。旧进程收到新版响应后才会退出并释放单实例锁，未收到响应时会尝试恢复旧程序。
 
 ## 只验证构建
 
-本地运行 `./package.ps1`。在 GitHub 上进入 [Windows release](https://github.com/rearless/ManiaDownloader/actions/workflows/release.yml)，选择 **Run workflow** 和 `main`。手动运行会生成校验值，跳过发布步骤。推送普通提交也不会发布。
+日常验证用 `dotnet run --project tests/Tests.csproj -c Release`。需要验证 ZIP 流程时，在 GitHub 上进入 [Windows release](https://github.com/rearless/ManiaDownloader/actions/workflows/release.yml)，选择 **Run workflow** 和 `main`。手动运行会生成校验值，跳过发布步骤。推送普通提交也不会发布。
 
 ## 历史版本
 

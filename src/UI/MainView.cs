@@ -21,9 +21,13 @@ public partial class MainView : Window
     Filter draft = new();
     string[] titles = ["谱面搜索", "下载队列", "本地谱库", "我的收藏", "历史记录", "筛选预设", "软件设置", "我的数据", "osu! 账号", "回放渲染", "PP 图推荐"];
     PpView? ppView;
+    MusicPage? musicPage;
+    readonly ContentControl miniMusic = new();
+    bool heartView;
+    bool Music => tab == 3 && !heartView;
     internal ReplayPage? ReplayView { get; private set; }
     string Current => tab == 2 ? "本地谱库" : tab == 3 ? "我的收藏" : src;
-    bool Browser => tab is 0 or 2 or 3;
+    bool Browser => tab is 0 or 2 || tab == 3 && heartView;
     bool Local => Current is "授权文件库" or "本地谱库" or "我的收藏";
 
     public MainView(Session model, string? previewPath)
@@ -109,6 +113,7 @@ public partial class MainView : Window
                 return;
             }
             if (tab == 9) ReplayView?.HandleKey(e);
+            if (Music) musicPage?.HandleKey(e);
             if (!Browser)
                 return;
             if (e.Key == Key.Escape && songPreview != null)
@@ -149,12 +154,15 @@ public partial class MainView : Window
         StateChanged += (_, _) => { if (WindowState == WindowState.Minimized) StopSongPreview(); };
         Closed += (_, _) =>
         {
+            updateStop?.Cancel();
+            pendingUpdate?.Dispose();
             StopSongPreview();
             timer.Stop();
             toastTimer.Stop();
             StopPlayer();
             StopOsu();
             ppView?.Cancel();
+            musicPage?.Dispose();
             ReplayView?.Dispose();
             bulkStop?.Cancel();
             vm.CancelSearch();
@@ -174,6 +182,7 @@ public partial class MainView : Window
             }
             timer.Start();
             Navigate(0);
+            if (preview == null && PendingUpdate.CanInstall && vm.Config.CheckUpdates) _ = CheckUpdates();
             ShowGuide(automatic: true);
             if(preview==null) vm.WatchGame();
             if (vm.Config.AutoScan)
@@ -186,6 +195,7 @@ public partial class MainView : Window
     void AskBeforeClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         if (Content != shell || App.EndingSession || e.Cancel) return;
+        if (installingUpdate) { e.Cancel = true; return; }
         e.Cancel = true;
         var dialog = Modal(this, "关闭 Mania Downloader", 450);
         dialog.WindowStyle = WindowStyle.None;
@@ -202,7 +212,7 @@ public partial class MainView : Window
         hide.IsDefault = true;
         var body = Col(
             T("要最小化还是退出软件？", 19, Light, true),
-            Para(ReplayView?.Exporting == true ? "最小化后视频会继续导出。退出会取消本次导出并保存下载队列。" :
+            Para(ReplayView?.Exporting == true ? "最小化后视频会继续导出。退出会取消正在导出和等待中的视频，并保存下载队列。" :
                 "最小化到任务栏后，下载会继续。\n退出会保存队列，下次打开时可手动继续下载。").Space(0, 10),
             Dock(cancel, Row(exit, hide.Space(10))).Space(0, 22));
         cancel.HorizontalAlignment = HorizontalAlignment.Left;
@@ -318,8 +328,10 @@ public partial class MainView : Window
         launch.Visibility = hidden.Contains("launch") ? Visibility.Collapsed : Visibility.Visible;
         System.Windows.Automation.AutomationProperties.SetName(launch, "启动游戏");
         var status = Row(T("●", 10, game ? Green : Gold), T(game ? "osu! lazer 已检测" : "未检测到 lazer", 12, Light, true).Space(7));
-        var bottom = Col(launch.Space(12, 8, 12, 12), status.Space(21), scanLabel.Space(21, 7, 14),
-            Rule().Space(21, 16, 14, 12), T($"Mania Downloader    {App.ProductVersion}", 11, Muted).Space(21, 0, 14, 20));
+        Detach(miniMusic);
+        UpdateMiniMusic();
+        var bottom = Col(miniMusic, launch.Space(12, 8, 12, 12), status.Space(21), scanLabel.Space(21, 7, 14),
+            Rule().Space(21, 16, 14, 5), UpdateShortcut().Space(12, 0, 12, 12));
         var menu = Scroll(links);
         menu.SizeChanged += (_, e) =>
         {
@@ -327,7 +339,8 @@ public partial class MainView : Window
             brand.Margin = compact ? M(23, 10, 0, 5) : M(23, 24, 0, 26);
             divider.Margin = compact ? M(20, 6, 20, 6) : M(20, 14, 20, 16);
             var buttons = links.Children.OfType<Button>().ToArray();
-            double height = compact ? 32 : Math.Clamp(Math.Floor((e.NewSize.Height - 185) / buttons.Length) - 2, 32, 43);
+            double height = compact ? (miniMusic.Content == null ? 32 : 30)
+                : Math.Clamp(Math.Floor((e.NewSize.Height - 185) / buttons.Length) - 2, 32, 43);
             foreach (var link in buttons) link.Height = height;
         };
         nav.Content = Frame(menu, null, bottom);
@@ -348,15 +361,34 @@ public partial class MainView : Window
         }
         catch (Exception ex) { Say("无法启动 osu! lazer：" + ex.Message); }
     }
-    void Navigate(int n, bool refreshSource = true)
+    internal void PauseMusic() => musicPage?.Player.Pause();
+
+    void UpdateMiniMusic()
+    {
+        miniMusic.Content = null;
+        if (Music || musicPage?.Player.Current is not { } song) return;
+        var player = musicPage.Player;
+        var open = Flat("", () => Navigate(3)).Tip($"返回播放器 · {song.Title} / {song.Artist}");
+        open.Content = T(song.Title, 12, Pink, true);
+        open.HorizontalContentAlignment = HorizontalAlignment.Left;
+        var toggle = Flat("", () =>
+        {
+            StopSongPreview();
+            ReplayView?.Pause();
+            player.Toggle();
+        }, player.Playing ? "\uE769" : "\uE768").Tip(player.Playing ? "暂停音乐" : "继续播放音乐");
+        miniMusic.Content = Box(Dock(open, toggle), Soft).Space(12, 5, 12, 3);
+    }
+
+    void Navigate(int n, bool refreshSource = true, bool hearts = false)
     {
         if (n == 6) { SettingsPage(); return; }
-        if (settingsPanel != null) { settingsPanel.RequestClose(() => Navigate(n, refreshSource)); return; }
+        if (settingsPanel != null) { settingsPanel.RequestClose(() => Navigate(n, refreshSource, hearts)); return; }
         if (tab == 7) StopPlayer();
         if (tab == 8) StopOsu();
         if (tab == 9) ReplayView?.Pause();
         if (tab == 10) ppView?.Cancel();
-        if (n != tab)
+        if (n != tab || hearts != heartView)
         {
             StopSongPreview();
             FadeIn(content);
@@ -368,6 +400,7 @@ public partial class MainView : Window
         foreach (var item in new FrameworkElement[] { heading, filters, scroll, resultTop, bar })
             Detach(item);
         tab = n;
+        heartView = hearts;
         Navigation();
         Header();
         content.Content = null;
@@ -383,6 +416,13 @@ public partial class MainView : Window
         }
         else
         {
+            if (Music)
+            {
+                musicPage ??= new MusicPage(vm, Say, UpdateMiniMusic);
+                Detach(musicPage);
+                content.Content = Frame(musicPage, heading).Space(24, 19, 24, 16);
+                musicPage.RefreshLibrary();
+            }
             if (n is 1 or 4)
                 Tasks();
             if (n == 5)
@@ -407,7 +447,7 @@ public partial class MainView : Window
         {
             1 => "谱面下载 · 接收 .osz · 联网文件库",
             2 => vm.ScanStatus,
-            3 => "保存在这台电脑",
+            3 => "",
             4 => "获取与导入记录",
             5 => "保存并复用练习条件",
             7 => "Mania Tracker  /  个人实力",
@@ -423,6 +463,11 @@ public partial class MainView : Window
         };
         var buttons = Row();
         buttons.Name = "PageActions";
+        if (Music)
+        {
+            buttons.Children.Add(Flat("游戏目录", () => SettingsPage(PreferenceTab.Game), "\uE8B7"));
+            buttons.Children.Add(Btn("刷新收藏夹", () => musicPage?.RefreshLibrary(true), Soft, Light, "\uE72C").Space(8));
+        }
         if (tab == 0)
         {
             buttons.Children.Add(T("数据源", 12, Muted).Space(0, 0, 9));
@@ -449,7 +494,11 @@ public partial class MainView : Window
         }
         if (tab == 5)
             buttons.Children.Add(Hot("新建预设", () => SavePreset(-1), "\uE710"));
-        heading.Content = Dock(Dock(T(subtitle, 12, Muted).Space(15, 6), null, T(titles[tab], 23, Light, true)), buttons).Space(0, 0, 0, 16);
+        FrameworkElement sub = tab == 3
+            ? Row(Toggle("音乐播放器", Music, () => Navigate(3), "\uE8D6"),
+                  Toggle("爱心谱面", heartView, () => Navigate(3, hearts: true), "\uEB51").Space(6)).Space(20)
+            : T(subtitle, 12, Muted).Space(15, 6);
+        heading.Content = Dock(Dock(sub, null, T(titles[tab], 23, Light, true)), buttons).Space(0, 0, 0, 16);
     }
     Button? fourKeyButton, sevenKeyButton;
     int keyRequest;

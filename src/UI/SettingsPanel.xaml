@@ -217,6 +217,7 @@
                             <ListBoxItem Tag="&#xE896;" Content="在线谱面" Margin="0,4,0,0"/>
                             <ListBoxItem Tag="&#xE838;" Content="游戏目录" Margin="0,4,0,0"/>
                             <ListBoxItem Tag="&#xE8F1;" Content="文件库" Margin="0,4,0,0"/>
+                            <ListBoxItem Tag="&#xE895;" Content="软件更新" Margin="0,4,0,0"/>
                         </ListBox>
                     </DockPanel>
                 </Border>

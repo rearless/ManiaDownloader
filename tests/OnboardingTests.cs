@@ -128,6 +128,7 @@ static class OnboardingTests
                         Click(window, "谱面搜索");
                         await Layout();
                         check(Guide() == null, "completed module stays quiet");
+                        await Capture("search");
                         Press(window, Key.F1);
                         await Layout();
                         Press(window, Key.Right);

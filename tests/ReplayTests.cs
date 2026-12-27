@@ -125,6 +125,25 @@ static class ReplayTests
             Math.Abs(mirrored.Duration - 4320) < .01, "stable DT, lazer custom rate, mirrored lanes and real-time duration");
         var auto = new ReplayTimeline(source, null);
         check(auto.Strikes.All(s => s.Error == 0) && auto.KeysAt(1240) == 6 && auto.KeysAt(2000) == 1, "auto preview plays notes and releases holds");
+        CheckJudgement(source, replay, check);
+        var skinPaths = SkinTests.External(dir);
+        using (var imported = LazerSkin.FromFiles(skinPaths, 4, default))
+        {
+            var tap = imported.Columns[0].Note!;
+            check(imported.Columns[0].Width == 60 && imported.Columns[0].Key != null &&
+                imported.Frame(tap, 0) != imported.Frame(tap, 100) && imported.Frame(tap, 200) == tap,
+                "animated .osk and fallback directory load with deterministic frame timing");
+        }
+        string illustrated = Path.Combine(dir, "illustrated.osu");
+        File.WriteAllText(illustrated, Chart.Replace("[TimingPoints]", "[Events]\n0,0,\"cover.png\",0,0\n[TimingPoints]"));
+        using var visual = ReplaySource.Open(illustrated, null, "", default, visuals: true);
+        check(visual.Background?.Length > 0, "beatmap image selected from local events");
+        using var scene = new ReplayCanvas(new ReplayTimeline(visual, null, scenes: true), 640, 360,
+            new ReplayOptions { Presentation = new() });
+        scene.Draw(3900);
+        File.WriteAllText(illustrated, File.ReadAllText(illustrated).Replace("cover.png", "../cover.png"));
+        using var unsafePath = ReplaySource.Open(illustrated, null, "", default, visuals: true);
+        check(unsafePath.Background == null, "external paths in beatmap background events are ignored");
         var variable = new ReplayTimeline(source with { Timing = [(0, 500), (1000, -50), (1500, 500)] }, null);
         check(variable.Distance(1000) == 1000 && variable.Distance(1250) == 1500 && variable.Distance(1600) == 2100,
             "scroll distance is continuous across SV and resets at a red line");
@@ -148,6 +167,44 @@ static class ReplayTests
         check(!File.Exists(source.Audio), "archive audio cleaned up");
     }
 
+    static void CheckJudgement(ReplaySource source, Osr replay, Action<bool,string> check)
+    {
+        foreach (var rules in Enum.GetValues<ReplayRules>())
+        {
+            var perfect = new ReplayTimeline(source, null, rules, true);
+            var score = perfect.Judge;
+            check(score.Final.Score == 1000000 && score.Final.Accuracy == 1 &&
+                score.Final.Max == (rules == ReplayRules.Stable ? 10 : 11), $"{rules} perfect score and hold counting");
+            check(score.At(999) == LiveScore.Empty && score.At(1010).Combo == 1 && score.At(1700).Score > score.At(1010).Score &&
+                score.At(2500) == score.Final && score.At(999) == LiveScore.Empty, $"{rules} scores are repeatable when seeking backwards");
+            var rolling = score.At(1050, animate: true);
+            check(rolling.Score > 0 && rolling.Score < score.At(1050).Score && score.At(4000, true) == score.Final &&
+                score.At(1050, true) == rolling, $"{rules} rolling counters are independent of frame rate and seek order");
+            check(new ReplayPresentation().Length(perfect) == perfect.Duration &&
+                Math.Abs(new ReplayPresentation { Scenes = false }.Length(perfect) - 4600) < .01, "disabling scenes preserves gameplay duration");
+        }
+        var hold = source with { Notes = [new(1000, 0, 2000)], Chart = source.Chart with { Od = 5 } };
+        var early = replay with { Frames = [new(1000, 1), new(1200, 0)] };
+        var dropped = new ReplayTimeline(hold, early, ReplayRules.Stable).Judge;
+        check(dropped.At(1110).Combo == 2 && dropped.At(1200).Combo == 0 && dropped.Final.Miss == 1 &&
+            dropped.Final.Judged == 1, "early release breaks combo and misses the combined tail");
+        var regrab = early with { Frames = [new(1000, 1), new(1200, 0), new(1550, 1), new(2000, 0)] };
+        check(new ReplayTimeline(hold, regrab, ReplayRules.Stable).Judge.Final.Good == 1 &&
+            new ReplayTimeline(hold, regrab, ReplayRules.ScoreV2).Judge.Final.Meh == 1,
+            "regrab caps the stable and ScoreV2 release grades separately");
+        var rounded = early with { Lazer = true, Header = replay.Header with { Counts = [1,1,0,0,0,0] },
+            Frames = [new(1000, 1), new(2029, 0)] };
+        var reconciled = new ReplayTimeline(hold, rounded).Judge;
+        check(reconciled.InferredTails == 1 && reconciled.Final.Great == 1 && reconciled.Events[^1].Time == 2029,
+            "only ambiguous half-ms lazer releases may use recorded totals");
+        var exact = rounded with { Frames = [new(1000, 1), new(2000, 0)] };
+        check(new ReplayTimeline(hold, exact).Judge.Final.Max == 2, "recorded totals cannot override an unambiguous release");
+        var tap = hold with { Notes = [new(1000, 0, 1000)] };
+        var good = early with { Frames = [new(1020, 1), new(1070, 0)] };
+        check(new ReplayTimeline(tap, good).Judge.Final.Score == 968750, "stable all-300 score anchor");
+        check(new ReplayTimeline(tap, good with { Mods = ["V2"] }).Judge.Rules == ReplayRules.ScoreV2, "ScoreV2 mod switches rules automatically");
+    }
+
     static IEnumerable<DependencyObject> Tree(DependencyObject root)
     {
         yield return root;
@@ -155,7 +212,7 @@ static class ReplayTests
             foreach (var item in Tree(child)) yield return item;
     }
 
-    public static Task Window(Store store, Action<bool,string> check)
+    public static Task Window(Store store, Action<bool,string> check, bool localSkins = false)
     {
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
@@ -167,6 +224,8 @@ static class ReplayTests
                 store.Save("settings", new Settings { Source = "本地谱库", AutoScan = false, OwnedFolder = dir, DataFolder = Path.Combine(dir, "empty"), Destination = Path.Combine(dir, "save") });
                 var vm = new Session(store, _ => throw new Exception("Unexpected launch"));
                 vm.Index = LibraryIndex.Scan(vm.Config, store, _ => { }, default);
+                vm.Config.DataFolder = localSkins ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "osu")
+                    : SkinTests.Library(store.Root);
                 var window = new MainView(vm, null) { ShowActivated = false, ShowInTaskbar = false, Opacity = 0, Width = 1340, Height = 872 };
                 var shell = (Grid)window.Content;
                 void Click(string name) => Tree(shell).OfType<Button>().First(b => Tree(b).OfType<TextBlock>().Any(t => t.Text == name)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -182,6 +241,14 @@ static class ReplayTests
                     png.Frames.Add(BitmapFrame.Create(bitmap));
                     using var stream = File.Create(Path.Combine(store.Root, name + ".png"));
                     png.Save(stream);
+                    if (name is "skin-a" or "skin-b" or "skin-seven" or "seven-analysis")
+                    {
+                        var frame = Tree(window.ReplayView!).OfType<Image>().Select(i => i.Source).OfType<WriteableBitmap>().Single();
+                        var raw = new PngBitmapEncoder();
+                        raw.Frames.Add(BitmapFrame.Create(frame));
+                        using var preview = File.Create(Path.Combine(store.Root, name + "-preview.png"));
+                        raw.Save(preview);
+                    }
                 }
                 window.ContentRendered += async (_, _) =>
                 {
@@ -193,21 +260,151 @@ static class ReplayTests
                         await view.Open(path, null);
                         if (view.Current == null) throw new Exception(string.Join(" ", Tree(view).OfType<TextBlock>().Select(t => t.Text)));
                         check(view.Current.Chart.Id == 1234, "UI auto-loads matched difficulty");
+                        if (!localSkins) check(view.ActiveSkin == "Studio A" &&
+                            Tree(view).OfType<TextBlock>().Any(t => t.Text == "沉浸回放"),
+                            "new preferences default to immersive playback with the configured skin");
                         for (int i = 0; i < 30 && !view.AudioPosition.HasValue; i++) await Task.Delay(100);
                         check(view.AudioPosition.HasValue, "WPF media pipeline opens prepared PCM track");
                         view.TogglePlay();
                         await Task.Delay(650);
                         view.Pause();
                         check(Tree(view).OfType<Slider>().Single().Value > 100, "preview clock advances");
+                        double paused = Tree(view).OfType<Slider>().Single().Value;
+                        await Task.Delay(90);
+                        check(Tree(view).OfType<Slider>().Single().Value == paused, "paused playback stops on composition frames");
                         check(view.AudioPosition?.TotalMilliseconds > 150, "preview audio playback advances");
-                        view.Seek(1620);
+                        int sampleTime = SkinTests.FrameTime + (int)view.Current.Intro;
+                        view.Seek(720);
+                        await Capture("intro");
+                        view.Seek(view.Current.Results + 950);
+                        await Capture("results");
+                        view.Seek(sampleTime);
                         await Capture("replay");
+                        view.ChangePresentation(new() { Layout = ReplayLayout.Classic });
+                        await Capture("classic");
+                        await view.ChangeRules(ReplayRules.Lazer);
+                        check(view.Current.Judge.Rules == ReplayRules.Lazer && view.Current.Judge.Final.Judged == 11, "change rules without changing the replay");
+                        view.ChangePresentation(new() { Layout = ReplayLayout.Modern, Standings = true });
+                        await Capture("modern");
+                        view.ChangePresentation(new() { Layout = ReplayLayout.Analysis });
+                        check(Math.Abs(Tree(view).OfType<Slider>().Single().Value - SkinTests.FrameTime) < 1, "analysis skips the extra intro while keeping chart time");
+                        await Capture("analysis");
+                        await view.ChangeRules(ReplayRules.Stable);
+                        view.ChangePresentation(new());
+                        var names = await Task.Run(() => SkinTests.Verify(vm.Config.DataFolder, store.Root, view.Current, localSkins, check));
+                        async Task WaitFor(Func<bool> ready)
+                        {
+                            for (int i = 0; i < 250; i++)
+                            {
+                                if (ready()) return;
+                                await Task.Delay(40);
+                            }
+                            throw new Exception("Skin UI timed out");
+                        }
+                        void Select(string name) => Tree(view).OfType<Button>().First(b => b.IsEnabled && b.IsVisible &&
+                            Tree(b).OfType<TextBlock>().Any(t => t.Text == name) && (name == "皮肤" || b.Name != "ReplaySkin"))
+                            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        Task WaitForSkin(string name) => WaitFor(() => view.ActiveSkin == name &&
+                            Tree(view).OfType<Button>().Any(b => b.IsEnabled && b.IsVisible &&
+                                Tree(b).OfType<TextBlock>().Any(t => t.Text == "导出 MP4")));
+                        var skinPanel = Tree(view).OfType<Border>().Single(b => b.Name == "ReplaySkins");
+                        Task WaitForRows() => WaitFor(() => Tree(skinPanel).OfType<TextBlock>()
+                            .Any(t => t.Text == names[0] && t.IsVisible));
+                        bool fullResolution = false, dialogOpened = false;
+                        _ = window.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, new Action(() =>
+                        {
+                            var dialog = window.OwnedWindows.Cast<Window>().Single();
+                            fullResolution = dialog.Content is Image { Source: WriteableBitmap { PixelWidth: 1920, PixelHeight: 1080 } };
+                            dialog.Close();
+                        }));
+                        Select("全屏");
+                        check(fullResolution && Tree(view).OfType<Image>().Any(i => i.Source is WriteableBitmap { PixelWidth: 960 }),
+                            "fullscreen uses a 1080p surface and restores preview");
+                        Select("宽屏");
+                        check(Tree(view).OfType<Image>().Any(i => i.Source is WriteableBitmap { PixelWidth: 1280 }) &&
+                            Math.Abs(Tree(view).OfType<Slider>().Single().Value - sampleTime) < 1, "wide preview preserves the chart position");
+                        Select("列表");
+                        _ = window.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, new Action(() =>
+                        {
+                            var dialog = window.OwnedWindows.Cast<Window>().Single();
+                            dialogOpened = Tree(dialog).OfType<TextBlock>().Any(t => t.Text == "H.264 编码器");
+                            dialog.Close();
+                        }));
+                        Select("渲染设置");
+                        check(dialogOpened, "render settings expose video encoding options");
+                        Select("皮肤");
+                        await WaitForRows();
+                        var search = Tree(view).OfType<TextBox>().Single(t => t.IsVisible);
+                        search.Text = names[0].ToLowerInvariant();
+                        Select("刷新");
+                        await WaitForRows();
+                        check(Tree(skinPanel).OfType<TextBlock>().All(t => t.Text != names[1] || !t.IsVisible || names[1].Contains(names[0],
+                            StringComparison.OrdinalIgnoreCase)), "skin search survives refresh");
+                        search.Clear();
+                        window.UpdateLayout();
+                        Select(names[0]);
+                        await WaitForSkin(names[0]);
+                        await Capture("skin-a");
+                        var videoA = view.ExportTo(Path.Combine(store.Root, "skin-a.mp4"));
+                        Select(names[1]);
+                        await WaitForSkin(names[1]);
+                        await Capture("skin-b");
+                        check(Math.Abs(Tree(view).OfType<Slider>().Single().Value - sampleTime) < 1, "skin selection preserves the paused frame");
+                        var videoB = view.ExportTo(Path.Combine(store.Root, "skin-b.mp4"));
+                        check(view.Exporting, "skin exports can queue without disabling replay selection");
+                        Select("完成");
+                        string storedId = store.Read("replay-skin-v1", "");
+                        if (!localSkins)
+                        {
+                            string five = Path.Combine(dir, "five.osu");
+                            File.WriteAllText(five, Chart.Replace("CircleSize:4", "CircleSize:5"));
+                            await view.Open(null, five);
+                            check(view.Current?.Chart.Keys == 5 && view.ActiveSkin == "樱粉" && store.Read("replay-skin-v1", "") == storedId,
+                                "unsupported key count falls back without erasing the skin preference");
+                        }
+                        string seven = Path.Combine(dir, "seven.osu");
+                        File.WriteAllText(seven, Chart.Replace("CircleSize:4", "CircleSize:7").Replace("4K · Practice", "7K · Practice")
+                            .Replace("448,192", "510,192"));
+                        await view.Open(null, seven);
+                        await Task.WhenAll(videoA, videoB);
+                        check(!view.Exporting, "queued videos finish after opening another map");
+                        await Task.Run(() => SkinTests.CheckExports(store.Root, check, sampleTime));
+                        bool hasSeven = !localSkins || await Task.Run(() => LazerSkin.Read(vm.Config.DataFolder).Any(s => s.Id == storedId && s.Supports(7)));
+                        check(view.Current?.Chart.Keys == 7 && view.ActiveSkin == (hasSeven ? names[1] : "樱粉"),
+                            "switching from a 4K replay to 7K resolves the correct skin");
+                        var playback = store.Read("replay-presentation-v1", new ReplayPresentation());
+                        view.ChangePresentation(playback with { Layout = ReplayLayout.Track, Encoder = VideoEncoder.CPU });
+                        view.Seek(SkinTests.FrameTime);
+                        await Capture("skin-seven");
+                        await view.ExportTo(Path.Combine(store.Root, "skin-seven.mp4"));
+                        view.ChangePresentation(playback with { Layout = ReplayLayout.Analysis, Encoder = VideoEncoder.CPU });
+                        check(Math.Abs(Tree(view).OfType<Slider>().Single().Value - SkinTests.FrameTime) < 1 &&
+                            store.Read("replay-presentation-v1", new ReplayPresentation()).Layout == ReplayLayout.Analysis,
+                            "7K layout switch keeps the playhead and stores the selection");
+                        await Capture("seven-analysis");
+                        await view.ExportTo(Path.Combine(store.Root, "seven-analysis.mp4"));
+                        await Task.Run(() => SkinTests.CheckExports(store.Root, check, SkinTests.FrameTime, "skin-seven", "seven-analysis"));
+                        view.ChangePresentation(playback);
+                        await view.Open(path, null);
+                        check(view.ActiveSkin == names[1] && Guid.TryParse(store.Read("replay-skin-v1", ""), out _), "selected skin is restored on next replay");
+                        view.Seek(1620);
                         Click("本地谱库");
                         Click("回放渲染");
                         check(view.Current != null, "navigating away keeps replay loaded");
+                        window.WindowState = WindowState.Normal;
                         window.Width = 780;
                         window.Height = 510;
                         window.UpdateLayout();
+                        await WaitFor(() => window.ActualWidth < 800);
+                        Select("皮肤");
+                        await WaitForRows();
+                        await Capture("skin-small");
+                        Select("薄荷");
+                        await WaitFor(() => view.ActiveSkin == "薄荷");
+                        Select("樱粉");
+                        await WaitFor(() => view.ActiveSkin == "樱粉");
+                        Select("完成");
+                        check(store.Read("replay-skin-v1", "missing") == "", "both built-in palettes remain selectable");
                         await Capture("small");
                         check(window.ActualWidth < 800 && Tree(view).OfType<Button>().Any(b => b.IsVisible &&
                             Tree(b).OfType<TextBlock>().Any(t => t.Text == "导出 MP4")), "compact window retains export action");
@@ -237,6 +434,23 @@ static class ReplayTests
                         string hd = Path.Combine(store.Root, "silent1080.mp4");
                         await Task.Run(() => ReplayVideo.Export(exe, view.Current!, new(1080,30,450,true), null, hd, null, default));
                         check(new FileInfo(hd).Length > 1000, "1080p30 silent rendering");
+                        var stack = SkinTests.External(dir);
+                        await view.OpenSkinStack(stack);
+                        check(view.ActiveSkin.StartsWith("Animated + ") && Tree(view).OfType<TextBlock>().Any(t => t.Text == "音乐和键音"),
+                            "local skin stack loads a sample alongside the music track");
+                        await view.Open(path, pack);
+                        check(view.ActiveSkin.StartsWith("Animated + "), "file stack is restored with the next replay");
+                        view.ChangePresentation(new() { Scenes = false, AudioDelay = 320 });
+                        string mixed = Path.Combine(store.Root, "keys-music.mp4");
+                        await view.ExportTo(mixed);
+                        check(File.Exists(mixed) && new FileInfo(mixed).Length > 1000, "skin audio and delayed music export with intro disabled");
+                        string noMusic = Path.Combine(dir, "no-music.osu");
+                        File.WriteAllText(noMusic, Chart.Replace("test.wav", "absent.wav"));
+                        await view.Open(null, noMusic);
+                        string keys = Path.Combine(store.Root, "keys-only.mp4");
+                        await view.ExportTo(keys);
+                        check(Tree(view).OfType<TextBlock>().Any(t => t.Text == "仅键音") &&
+                            File.Exists(keys) && new FileInfo(keys).Length > 1000, "key-only export works without a music file");
                         done.TrySetResult();
                     }
                     catch (Exception e) { done.TrySetException(e); }

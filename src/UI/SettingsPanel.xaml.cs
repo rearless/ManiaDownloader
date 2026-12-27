@@ -3,7 +3,7 @@ using System.Windows.Media.Animation;
 
 namespace Mania;
 
-enum PreferenceTab { General, Appearance, Sidebar, Account, Online, Game, Library }
+enum PreferenceTab { General, Appearance, Sidebar, Account, Online, Game, Library, Updates }
 
 public partial class SettingsPanel : UserControl
 {
@@ -11,6 +11,7 @@ public partial class SettingsPanel : UserControl
     readonly Dictionary<PreferenceTab, (string Description, StackPanel Content)> pages = [];
     Action? afterClose;
     bool dirty;
+    internal bool HasChanges => dirty;
     internal event Action? Closed;
 
     public SettingsPanel()

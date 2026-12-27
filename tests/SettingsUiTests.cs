@@ -1,6 +1,7 @@
 using Mania;
 using System.Diagnostics;
 using System.IO;
+using System.Net.Http;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -47,8 +48,13 @@ static class SettingsUiTests
                     if (failLaunch) throw new IOException("模拟启动失败");
                     launches.Add(info);
                 });
+                int updateChecks = 0;
+                using var updates = new HttpClient(new UpdateTests.Handler(_ => new()
+                {
+                    Content = new StringContent(UpdateTests.Release(++updateChecks == 1 ? "v0.0" : "v9999.0"))
+                }));
                 var window = new MainView(session, null) { ShowActivated = false, ShowInTaskbar = false,
-                    Opacity = 0, Width = 1340, Height = 872 };
+                    Opacity = 0, Width = 1340, Height = 872, Updates = new AppUpdates(updates) };
                 var shell = (Grid)window.Content;
                 var workspace = shell.Children[0];
                 Button Sidebar(string label) => Tree(workspace).OfType<Button>()
@@ -190,6 +196,22 @@ static class SettingsUiTests
                         Button Action(string label) => Tree(panel.Body).OfType<Button>().Single(b => AutomationProperties.GetName(b) == label);
                         bool Shown(string label) => Tree(workspace).OfType<Button>()
                             .Any(b => b.Visibility == Visibility.Visible && Tree(b).OfType<TextBlock>().Any(t => t.Text == label));
+                        Click(Sidebar("检查更新"));
+                        panel = shell.Children.OfType<SettingsPanel>().Single();
+                        await Capture("update-current");
+                        check(panel.Heading.Text == "软件更新" && Tree(panel.Body).OfType<TextBlock>().Any(t => t.Text == "已是最新版本")
+                            && updateChecks == 1, "sidebar opens the updater and checks once without downloading");
+                        Click(Action("检查更新"));
+                        await Capture("update-available");
+                        check(Shown("发现新版") && Action("下载更新").IsEnabled && updateChecks == 2 && !panel.HasChanges,
+                            "manual recheck shows the update and waits for download confirmation");
+                        Click(Action("下载更新"));
+                        check(updateChecks == 2 && Tree(panel.Body).OfType<TextBlock>().Any(t => t.Text.Contains("开发或测试环境")),
+                            "development or test apphosts cannot replace themselves");
+                        Toggle("启动时检查更新").IsChecked = false;
+                        Click(panel.Save);
+                        check(!session.Config.CheckUpdates && !store.LoadSettings().CheckUpdates && !session.Scanning,
+                            "disabling startup checks persists without rescanning");
                         panel = Open();
                         panel.Select(PreferenceTab.Appearance);
                         var shellBrush = (SolidColorBrush)shell.Background;

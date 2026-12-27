@@ -3,7 +3,7 @@ using SkiaSharp;
 namespace Mania;
 
 // A single deterministic frame renderer for interactive seeking and offline encoding.
-internal sealed class ReplayCanvas : IDisposable
+internal sealed partial class ReplayCanvas : IDisposable
 {
     readonly ReplayTimeline timeline;
     readonly SKBitmap bitmap;
@@ -15,14 +15,27 @@ internal sealed class ReplayCanvas : IDisposable
     static readonly SKColor Light = new(244, 244, 253), Dim = new(160, 158, 185),
         Blue = new(122, 195, 255), Mint = new(111, 230, 201), Pink = new(255, 117, 171),
         Gold = new(255, 204, 125), Line = new(51, 50, 67);
-    readonly int approach;
+    readonly double approach;
+    readonly ReplaySkin? skin;
+    readonly bool showStats;
+    readonly float stageUnit, extraWidth;
     public IntPtr Pixels => bitmap.GetPixels();
     public int Size => bitmap.ByteCount;
     public int Stride => bitmap.RowBytes;
+    public void WriteFrame(Stream output) => output.Write(bitmap.GetPixelSpan());
 
-    internal ReplayCanvas(ReplayTimeline timeline, int width, int height, int approach, bool cool)
+    internal ReplayCanvas(ReplayTimeline timeline, int width, int height, double approach, bool cool,
+        ReplaySkin? skin = null, bool? showStats = null)
     {
         this.timeline = timeline;
+        this.skin = skin;
+        this.showStats = showStats ?? skin == null;
+        if (skin != null)
+        {
+            // A wide skin gets more space before scaling. Both dimensions use the same unit.
+            stageUnit = this.showStats ? Math.Min(632f / 480, 760f / skin.TotalWidth) : Math.Min(720f / 480, 1280f / skin.TotalWidth);
+            extraWidth = this.showStats ? Math.Max(0, skin.TotalWidth * stageUnit - 554) : 0;
+        }
         this.approach = approach;
         accent = cool ? Mint : Pink;
         bitmap = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Opaque);
@@ -50,18 +63,15 @@ internal sealed class ReplayCanvas : IDisposable
         g.DrawText(text, x, baseline, align, font, paint);
     }
 
-    internal void Draw(double elapsed)
+    void BuiltInStage(double now, int mask, int count)
     {
         var t = timeline;
-        double now = t.Start + elapsed * t.Rate;
-        int keys = t.Chart.Keys, mask = t.KeysAt(now);
+        int keys = t.Chart.Keys;
         const int top = 44, line = 592, bottom = 676;
         float width = Math.Min(554f / keys, 124), x0 = 330 - width * keys / 2;
         SKColor Lane(int i) => i == keys / 2 && keys % 2 == 1 ? Gold : Math.Min(i, keys - i - 1) % 2 == 0 ? accent : Blue;
         double distance = t.Distance(now);
         float Y(int time) => line - (float)((t.Distance(time) - distance) / (approach * t.Rate) * (line - top));
-        g.Clear(new SKColor(19, 18, 28));
-        Rect(34, 24, 592, 672, new(29, 28, 41), 18);
         for (int i = 0; i < keys; i++)
         {
             bool down = (mask & (1 << i)) != 0;
@@ -97,7 +107,6 @@ internal sealed class ReplayCanvas : IDisposable
             Rect(x + 4, head - 17, width - 8, 19, held ? Light : color, 6);
         }
         g.Restore();
-        int count = t.HitCount(now);
         for (int i = count - 1; i >= 0 && i > count - 20; i--)
         {
             var hit = t.Strikes[i];
@@ -107,6 +116,43 @@ internal sealed class ReplayCanvas : IDisposable
                 (hit.Error == null ? new SKColor(255, 80, 90) : Light).WithAlpha((byte)(255 * (1 - age / 140))), 7);
         }
 
+    }
+
+    internal void Draw(double elapsed)
+    {
+        var t = timeline;
+        double now = t.Start + elapsed * t.Rate;
+        int count = t.HitCount(now), mask = t.KeysAt(now);
+        if (film?.Game == true)
+        {
+            DrawGame(elapsed, now, mask, count);
+            g.Flush();
+            return;
+        }
+        g.Clear(showStats ? new SKColor(19, 18, 28) : SKColors.Black);
+        if (showStats) Rect(34, 24, 592 + extraWidth, 672, new(29, 28, 41), 18);
+        if (skin != null) SkinStage(skin, now, mask, count);
+        else if (showStats) BuiltInStage(now, mask, count);
+        else
+        {
+            g.Save();
+            g.Translate(640, 360);
+            g.Scale(720f / 632);
+            g.Translate(-330, -360);
+            BuiltInStage(now, mask, count);
+            g.Restore();
+        }
+        if (!showStats) { g.Flush(); return; }
+
+        // Shrink the statistics as a unit when a wide playfield needs some of their space.
+        // Anchoring to the right keeps the gap between the columns and the text constant.
+        g.Save();
+        if (extraWidth > 0)
+        {
+            g.Translate(1222, 360);
+            g.Scale((548 - extraWidth) / 548);
+            g.Translate(-1222, -360);
+        }
         var chart = t.Chart;
         var replay = t.Recording;
         string mods = replay?.Mods.Length > 0 ? string.Join(" ", replay.Mods) : "NM";
@@ -147,18 +193,21 @@ internal sealed class ReplayCanvas : IDisposable
         }
         Text("早", 674, 549, 17, Dim);
         Text("晚", 1205, 549, 17, Dim);
-        Text(ReplayTimeline.Clock(elapsed), 674, 610, 23, Light);
-        Text(ReplayTimeline.Clock(t.Duration), 1222, 610, 23, Dim, 0, SKTextAlign.Right);
+        double played = Math.Clamp(elapsed - t.Intro, 0, t.GameplayLength);
+        Text(ReplayTimeline.Clock(played), 674, 610, 23, Light);
+        Text(ReplayTimeline.Clock(t.GameplayLength), 1222, 610, 23, Dim, 0, SKTextAlign.Right);
         float peak = Math.Max(1, t.Density.Max());
         for (int i = 0; i < t.Density.Length; i++)
         {
             float h = 4 + t.Density[i] * 42 / peak;
-            Rect(674 + i * 4.57f, 671 - h, 3, h, i < t.Density.Length * elapsed / t.Duration ? accent : Line);
+            Rect(674 + i * 4.57f, 671 - h, 3, h, i < t.Density.Length * played / t.GameplayLength ? accent : Line);
         }
+        g.Restore();
         g.Flush();
     }
     public void Dispose()
     {
+        backdrop?.Dispose();
         g.Dispose();
         bitmap.Dispose();
         paint.Dispose();

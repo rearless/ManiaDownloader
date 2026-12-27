@@ -4,12 +4,19 @@ internal readonly record struct Strike(int Time, int Lane, int? Error);
 internal readonly record struct EventNote(Note Note, int? Press, int? Release);
 internal sealed class ReplayTimeline
 {
+    internal ReplayJudge Judge { get; }
+    internal ReplaySource Source { get; }
     internal Chart Chart { get; }
     internal Osr? Recording { get; }
     internal string Player => Recording?.Header.Player ?? "Auto";
     internal double Rate => Recording?.Rate ?? 1;
     internal double Start { get; }
     internal double Duration { get; }
+    internal double Intro { get; }
+    internal double Results { get; }
+    internal double Outro => Intro > 0 ? 2800 : 0;
+    internal double GameplayLength => Duration - Intro - Outro;
+    internal ReplayHeader[] Rivals { get; init; } = [];
     internal EventNote[] Notes { get; }
     internal KeyState[] Frames { get; }
     internal Strike[] Strikes { get; }
@@ -17,8 +24,9 @@ internal sealed class ReplayTimeline
     readonly List<(double Time, double Distance, double Speed)> scroll = [];
     internal int[] Density { get; } = new int[120];
 
-    internal ReplayTimeline(ReplaySource source, Osr? recording)
+    internal ReplayTimeline(ReplaySource source, Osr? recording, ReplayRules? rules = null, bool scenes = false)
     {
+        Source = source with { Audio = null, Temporary = false };
         Chart = source.Chart;
         Recording = recording;
         // Integrate BPM and inherited velocity over the chart clock. A red line resets the multiplier.
@@ -35,55 +43,27 @@ internal sealed class ReplayTimeline
             throw new InvalidDataException("谱面与回放不匹配");
         var order = recording?.Columns(Chart.Keys);
         var notes = order == null ? source.Notes : source.Notes.Select(n => n with { Col = order[n.Col] }).ToArray();
-        Start = notes[0].Time - 1400 * Rate;
-        Duration = (notes.Max(n => n.End) - Start) / Rate + 1800;
+        Intro = scenes ? 1800 : 0;
+        Start = notes[0].Time - (1400 + Intro) * Rate;
+        Results = (notes.Max(n => n.End) - Start) / Rate + 800;
+        Duration = Results + 1000 + Outro;
         Frames = recording?.Frames ?? Auto(notes, Chart.Keys);
         if (Frames.Any(f => f.Mask >= 1 << Chart.Keys))
             throw new InvalidDataException("回放按键超出谱面列数，暂不支持这种改键模式");
 
-        // Pair key down/up transitions once. Seeking and exporting need no mutable playback state.
-        var lanes = Enumerable.Range(0, Chart.Keys).Select(_ => new Queue<(int Down, int? Up)>()).ToArray();
-        int[] down = new int[Chart.Keys];
-        int last = 0;
-        foreach (var f in Frames)
-        {
-            int changes = last ^ f.Mask;
-            for (int lane = 0; lane < lanes.Length; lane++)
-            {
-                int bit = 1 << lane;
-                if ((changes & bit) == 0) continue;
-                if ((f.Mask & bit) != 0) down[lane] = f.Time;
-                else lanes[lane].Enqueue((down[lane], f.Time));
-            }
-            last = f.Mask;
-        }
-        for (int lane = 0; lane < lanes.Length; lane++)
-            if ((last & (1 << lane)) != 0) lanes[lane].Enqueue((down[lane], null));
-
-        // Estimate key-down timing only. All reported scores and judgement counts come from the replay.
-        double scale = recording?.Mods.Contains("HR") == true ? 1 / 1.4 : recording?.Mods.Contains("EZ") == true ? 1.4 : 1;
-        double window = (151 - 3 * Math.Clamp(Chart.Od ?? 5, 0, 10)) * scale * Rate;
-        List<Strike> hits = [];
         Notes = new EventNote[notes.Length];
+        Judge = new ReplayJudge(this, notes, rules ?? (recording?.Lazer == true ? ReplayRules.Lazer :
+            recording?.Mods.Contains("V2") == true ? ReplayRules.ScoreV2 : ReplayRules.Stable));
         lastEnd = new int[notes.Length];
+        List<Strike> hits = new(notes.Length);
         for (int i = 0; i < notes.Length; i++)
         {
             var n = notes[i];
             lastEnd[i] = Math.Max(i > 0 ? lastEnd[i - 1] : 0, n.End);
-            var lane = lanes[n.Col];
-            while (lane.TryPeek(out var early) && early.Down < n.Time - window) lane.Dequeue();
-            if (lane.TryPeek(out var key) && key.Down <= n.Time + window)
-            {
-                lane.Dequeue();
-                Notes[i] = new(n, key.Down, key.Up);
-                hits.Add(new(key.Down, n.Col, (int)Math.Round((key.Down - n.Time) / Rate)));
-            }
-            else
-            {
-                Notes[i] = new(n, null, null);
-                hits.Add(new((int)(n.Time + window), n.Col, null));
-            }
-            Density[Math.Clamp((int)((n.Time - Start) / Rate / Duration * Density.Length), 0, Density.Length - 1)]++;
+            if (Notes[i].Press is int press)
+                hits.Add(new(press, n.Col, (int)Math.Round((press - n.Time) / Rate)));
+            else hits.Add(new(n.Time, n.Col, null));
+            Density[Math.Clamp((int)(((n.Time - Start) / Rate - Intro) / GameplayLength * Density.Length), 0, Density.Length - 1)]++;
         }
         Strikes = hits.OrderBy(s => s.Time).ToArray();
     }

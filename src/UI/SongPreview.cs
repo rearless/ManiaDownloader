@@ -27,34 +27,21 @@ internal sealed class SongPreview(Chart chart) : IDisposable
     {
         if (source.Audio is not string path) return source;
         string extension = source.AudioExtension.ToLowerInvariant();
-        string? decoder = extension is ".ogg" or ".opus" or ".flac" or ".m4a" ? ReplayVideo.Locate() : null;
+        string? decoder = LocalAudio.Decoder(extension);
         if (decoder == null && Path.HasExtension(path)) return source;
 
-        // WPF needs a suffix for lazer's hash-named files. Only convert formats that may lack a system codec.
         using (source)
         {
-            string file = ReplaySource.TempPath(decoder == null ? extension : ".wav");
-            try
+            var map = source.Chart;
+            TimeSpan start = default;
+            if (decoder != null)
             {
-                var map = source.Chart;
-                if (decoder != null)
-                {
-                    var end = TimeSpan.FromMilliseconds(source.Notes.Max(n => n.End));
-                    var start = StartPosition(map.PreviewTime, end);
-                    await ReplayVideo.DecodePreview(decoder, path, start, limit, file, token).ConfigureAwait(false);
-                    map = map with { PreviewTime = 0 };
-                }
-                else
-                {
-                    using var input = File.OpenRead(path);
-                    if (input.Length is <= 0 or > 256 * 1024 * 1024) throw new InvalidDataException("音频大小无效");
-                    using var output = new FileStream(file, FileMode.CreateNew, FileAccess.Write);
-                    await input.CopyToAsync(output, token).ConfigureAwait(false);
-                }
-                token.ThrowIfCancellationRequested();
-                return source with { Audio = file, AudioExtension = Path.GetExtension(file), Temporary = true, Chart = map };
+                var end = TimeSpan.FromMilliseconds(source.Notes.Max(n => n.End));
+                start = StartPosition(map.PreviewTime, end);
+                map = map with { PreviewTime = 0 };
             }
-            catch { ReplaySource.RemoveTemp(file); throw; }
+            var file = await LocalAudio.Prepare(path, extension, decoder, token, start, limit).ConfigureAwait(false);
+            return source with { Audio = file, AudioExtension = Path.GetExtension(file), Temporary = true, Chart = map };
         }
     }
 
@@ -158,6 +145,7 @@ public partial class MainView
         bool same = songPreview?.Key == c.Key;
         StopSongPreview();
         if (same) return;
+        PauseMusic();
         songPreview = new(c);
         RefreshListenButtons(c.Key);
         songPreview.Start(vm.Config.DataFolder, () => RefreshListenButtons(c.Key), error =>

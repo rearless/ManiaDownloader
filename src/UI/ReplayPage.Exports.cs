@@ -1,0 +1,114 @@
+namespace Mania;
+
+internal sealed partial class ReplayPage
+{
+    // Snapshot the decoded timeline and immutable artwork. The UI can load a different
+    // replay immediately. Preview and queued exports share the PCM file until last use.
+    sealed record VideoJob(string Path, string Exe, ReplayTimeline Timeline, ReplayOptions Options, string? Audio, string? Hits)
+    {
+        internal TaskCompletionSource Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    readonly List<VideoJob> exports = [];
+    readonly TextBlock writing = T("", 12, Pink, true);
+    DockPanel exportStatus = null!;
+    CancellationTokenSource? encoding;
+    Task? encoderTask;
+
+    DockPanel ExportStatus()
+    {
+        exportStatus = Dock(writing, Row(Flat("取消当前", () => encoding?.Cancel()),
+            Flat("清空等待", ClearWaiting))).Space(0, 4);
+        exportStatus.Visibility = Visibility.Collapsed;
+        return exportStatus;
+    }
+
+    internal Task ExportTo(string path)
+    {
+        if (disposed || operation != null || ffmpeg == null || timeline == null) return Task.CompletedTask;
+        if (exports.Any(q => string.Equals(q.Path, path, StringComparison.OrdinalIgnoreCase)))
+        {
+            Notify("该文件已在导出队列中，请换一个文件名。", true);
+            return Task.CompletedTask;
+        }
+        var job = new VideoJob(path, ffmpeg, timeline, settings, wave, effects);
+        exports.Add(job);
+        if (exports.Count == 1) _ = ProcessExports();
+        else Notify($"已加入队列，前面还有 {exports.Count - 1} 段视频。");
+        return job.Done.Task;
+    }
+
+    void RemoveJob(VideoJob job)
+    {
+        exports.Remove(job);
+        var skin = job.Options.Skin;
+        if (skin != null && skin != settings.Skin && !exports.Any(q => q.Options.Skin == skin)) skin.Dispose();
+        if (job.Audio != wave && !exports.Any(q => q.Audio == job.Audio)) ReplaySource.RemoveTemp(job.Audio);
+        if (job.Hits != effects && !exports.Any(q => q.Hits == job.Hits)) ReplaySource.RemoveTemp(job.Hits);
+        job.Done.TrySetResult();
+    }
+
+    void ClearWaiting()
+    {
+        foreach (var job in exports.Skip(1).ToArray()) RemoveJob(job);
+    }
+
+    async Task ProcessExports()
+    {
+        exportStatus.Visibility = Visibility.Visible;
+        List<string> failures = [];
+        while (!disposed && exports.Count > 0)
+        {
+            var job = exports[0];
+            using var stop = encoding = new CancellationTokenSource();
+            string name = Path.GetFileName(job.Path);
+            writing.Text = "准备导出  " + name;
+            writing.ToolTip = job.Path;
+            var o = job.Options;
+            var codec = o.Presentation.Encoder;
+            var selected = new Progress<VideoEncoder>(c => codec = c);
+            var progress = new Progress<double>(fraction =>
+            {
+                if (encoding != stop || disposed) return;
+                writing.Text = $"{fraction:P0}   ·   {codec}   ·   {o.Height}p{o.Fps}   ·   等待 {exports.Count - 1}   ·   {name}";
+            });
+            try
+            {
+                encoderTask = Task.Run(() => ReplayVideo.Export(job.Exe, job.Timeline, o, job.Audio, job.Path, progress, stop.Token, selected, job.Hits));
+                await encoderTask;
+                output = job.Path;
+                Notify($"已保存  {name}   ·   {codec}");
+            }
+            catch (OperationCanceledException) { Notify("已取消  " + name); }
+            catch (Exception e) { failures.Add(name + "  " + e.Message); }
+            finally
+            {
+                encoding = null;
+                encoderTask = null;
+                if (!disposed) RemoveJob(job);
+            }
+        }
+        if (disposed) return;
+        exportStatus.Visibility = Visibility.Collapsed;
+        if (failures.Count > 0) Notify($"导出失败 {failures.Count} 项   " + string.Join("\n", failures), true);
+        State();
+    }
+
+    void StopExports()
+    {
+        ClearWaiting();
+        encoding?.Cancel();
+        if (encoderTask == null || exports.Count == 0) return;
+        var job = exports[0];
+        // The window may close before the UI dispatcher can run the await continuation.
+        try { encoderTask.Wait(TimeSpan.FromSeconds(4)); } catch (AggregateException) { }
+        if (encoderTask.IsCompleted) RemoveJob(job);
+        else _ = encoderTask.ContinueWith(_ =>
+        {
+            job.Options.Skin?.Dispose();
+            ReplaySource.RemoveTemp(job.Audio);
+            ReplaySource.RemoveTemp(job.Hits);
+            job.Done.TrySetResult();
+        }, TaskScheduler.Default);
+    }
+}

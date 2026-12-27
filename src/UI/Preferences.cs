@@ -72,7 +72,7 @@ public partial class MainView
                 ActionButton("配置单谱下载", () => { OpenSayo(); ShowRoute(); }, "\uE896")));
 
         var gamePath = PathField("游戏程序", "选择 osu! lazer 的 osu!.exe。留空时自动检测。", config.Game, out var game, true);
-        var dataPath = PathField("游戏数据目录", "选择包含 files 子目录的文件夹。软件只读识别谱面，导入由游戏处理。", config.DataFolder, out var data);
+        var dataPath = PathField("游戏数据目录", "选择包含 client.realm 和 files 的文件夹。软件只读识别谱面和收藏夹，导入由游戏处理。", config.DataFolder, out var data);
         panel.AddPage(PreferenceTab.Game, "设置启动游戏、识别和导入谱面时使用的客户端。",
             Section("osu! lazer"), gamePath, dataPath);
 
@@ -86,6 +86,10 @@ public partial class MainView
             panel.Card("联网文件库", "连接有权访问的 WebDAV 目录，自动下载与队列匹配的 .osz。",
                 ActionButton("配置 WebDAV", () => { ConnectLibrary(); ShowRemote(); }, "\uE774")));
 
+        var checkUpdates = Switch("启动时检查更新", "发现新版会在左下角提示。下载和重启都需要你确认。", config.CheckUpdates);
+        panel.AddPage(PreferenceTab.Updates, "从 Mania Downloader 的 GitHub 发布页获取 Windows x64 正式版。",
+            Section("Mania Downloader"), UpdateCard(panel), Section("检查偏好", 26), checkUpdates);
+
         bool SettingsChanged() =>
             tokenChanged || source.SelectedIndex != Array.IndexOf(sources, config.Source) ||
                 autoScan.IsChecked != config.AutoScan || covers.IsChecked != config.Covers ||
@@ -93,7 +97,7 @@ public partial class MainView
                 cleanup.IsChecked != config.Cleanup ||
                 library.Text != config.Library || owned.Text != config.OwnedFolder ||
                 destination.Text != config.Destination || game.Text != config.Game || data.Text != config.DataFolder;
-        void UpdateDraft() => panel.Modified(SettingsChanged() || !panel.ValidColor ||
+        void UpdateDraft() => panel.Modified(SettingsChanged() || checkUpdates.IsChecked != config.CheckUpdates || !panel.ValidColor ||
             panel.DraftAppearance != config.Appearance || !panel.DraftHidden.SequenceEqual(config.HiddenSidebar));
 
         panel.AddAppearance(config.Appearance, () =>
@@ -112,7 +116,7 @@ public partial class MainView
         token.PasswordChanged += (_, _) => { tokenChanged = true; UpdateDraft(); };
         foreach (var field in new[] { library, owned, destination, game, data })
             field.TextChanged += (_, _) => UpdateDraft();
-        foreach (var flag in new[] { autoScan, covers, autoImport, waitForAll, cleanup })
+        foreach (var flag in new[] { autoScan, covers, autoImport, waitForAll, cleanup, checkUpdates })
         {
             flag.Checked += (_, _) => UpdateDraft();
             flag.Unchecked += (_, _) => UpdateDraft();
@@ -134,7 +138,8 @@ public partial class MainView
                 FieldError(PreferenceTab.Appearance, panel.CustomColor, "请检查自定义主题色。");
                 return;
             }
-            var personalized = vm.Config with { Appearance = panel.DraftAppearance, HiddenSidebar = panel.DraftHidden };
+            var personalized = vm.Config with { Appearance = panel.DraftAppearance, HiddenSidebar = panel.DraftHidden,
+                CheckUpdates = checkUpdates.IsChecked == true };
             if (!SettingsChanged())
             {
                 // Personalization is independent of the library, transfers and game installation.
@@ -194,6 +199,7 @@ public partial class MainView
             catch (Exception ex) { panel.Error(ex.Message); return; }
 
             vm.Config = next;
+            if (config.DataFolder != next.DataFolder) musicPage?.ChangeRoot(Music);
             if (preview == null) vm.WatchGame();
             if (searchChanged) src = next.Source;
             panel.Finish();
