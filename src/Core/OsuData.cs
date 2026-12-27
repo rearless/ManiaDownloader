@@ -1,0 +1,122 @@
+using System.Net;
+using System.Net.Http;
+
+namespace Mania;
+
+internal record OsuProfile(int Id, string Name, string Country, double? Pp, double? Accuracy,
+    int GlobalRank, int CountryRank, int PlayCount, int PlaySeconds);
+internal record OsuScore(Chart Map, string Rank, string Mods, double? Accuracy, double? Pp,
+    int Combo, DateTime? Played, int Position = 0)
+{
+    public bool Passed => Rank != "F";
+    public string Percent => Accuracy is double n ? $"{100*n:0.00}%" : "—";
+    public string Summary => $"{Rank}   ·   {Percent}   ·   {Chart.Val(Pp, " pp")}   ·   {Combo}×   ·   {Mods}"
+        + (Position > 0 ? $"   ·   #{Position:N0}" : "");
+}
+
+internal sealed partial class OsuAccount
+{
+    static OsuProfile ParseProfile(JsonElement data)
+    {
+        var stats = data.Field("statistics");
+        if (data.Id("id") <= 0 || data.Text("username") is not { Length: > 0 } name)
+            throw new InvalidDataException("官网没有返回有效的玩家资料。");
+        return new(data.Id("id"), name, data.Text("country_code") ?? "", stats.Num("pp"),
+            stats.Num("hit_accuracy"), stats.Id("global_rank"), stats.Id("country_rank"),
+            stats.Id("play_count"), stats.Id("play_time"));
+    }
+
+    public async Task<OsuProfile> Profile(string input, CancellationToken ct)
+    {
+        input = input.Trim();
+        if (input == "") return ParseProfile(await Get("me/mania", ct));
+        bool byId = int.TryParse(input, NumberStyles.None, CultureInfo.InvariantCulture, out int id) && id > 0;
+        string name = input.TrimStart('@');
+        if (name.Length is 0 or > 32 || name is "." or ".." || name.Contains('/') || name.Contains('\\'))
+            throw new InvalidOperationException("请输入有效的玩家名或数字 ID。");
+        string key = byId ? "id" : "username";
+        return ParseProfile(await Get($"users/{Uri.EscapeDataString(name)}/mania?key={key}", ct));
+    }
+
+    static OsuScore ParseScore(JsonElement row, Chart? fallback = null, int position = 0)
+    {
+        var m = row.Field("beatmap");
+        var s = row.Field("beatmapset");
+        var map = fallback ?? DirectCatalog.ParseMap(s, m, Source);
+        if (map.Id == 0) map = map with { Id = row.Id("beatmap_id") };
+        var mods = row.Field("mods").Items().Select(x => x.ValueKind == JsonValueKind.String
+            ? x.GetString() : x.Text("acronym")).Where(x => !string.IsNullOrEmpty(x));
+        string mod = string.Join(" ", mods);
+        string rank = row.Field("passed").ValueKind == JsonValueKind.False ? "F" : row.Text("rank") ?? "—";
+        var time = row.Text("ended_at") ?? row.Text("created_at");
+        DateTime? played = DateTimeOffset.TryParse(time, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal,
+            out var date) ? date.LocalDateTime : null;
+        return new(map, rank, mod == "" ? "NM" : mod, row.Num("accuracy"), row.Num("pp"), row.Id("max_combo"), played, position);
+    }
+
+    public async Task<OsuScore[]> Scores(int id, bool recent, CancellationToken ct)
+    {
+        var path = $"users/{id}/scores/{(recent ? "recent" : "best")}?mode=mania&limit=100&legacy_only=0";
+        var data = await Get(path + (recent ? "&include_fails=1" : ""), ct);
+        if (data.ValueKind != JsonValueKind.Array) throw new InvalidDataException("官网成绩格式异常。");
+        return data.Items().Select(x => ParseScore(x)).ToArray();
+    }
+
+    public async Task<OsuScore?> MyScore(Chart chart, CancellationToken ct)
+    {
+        try
+        {
+            var data = await Get($"beatmaps/{chart.Id}/scores/users/{UserId}?mode=mania&legacy_only=0", ct);
+            if (data.Field("score").ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException("官网没有返回有效的个人成绩。");
+            return ParseScore(data.Field("score"), chart, data.Id("position"));
+        }
+        catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.NotFound) { return null; }
+    }
+
+    public async Task<bool> HasScores(int mapId, CancellationToken ct)
+    {
+        var data = await Get($"beatmaps/{mapId}/scores/users/{UserId}/all?ruleset=mania&legacy_only=0", ct);
+        if (data.Field("scores").ValueKind != JsonValueKind.Array)
+            throw new InvalidDataException("官网没有返回有效的成绩列表。");
+        return data.Field("scores").GetArrayLength() > 0;
+    }
+
+    public Task<JsonElement> SearchSets(Filter f, string cursor, CancellationToken ct)
+    {
+        var q = new List<string> { f.Query.Trim() };
+        if (f.Keys > 0) q.Add("cs=" + f.Keys);
+        void Add(string name, RangePair pair)
+        {
+            if (pair.Min is double lo) q.Add(name + ">=" + lo.ToString(CultureInfo.InvariantCulture));
+            if (pair.Max is double hi) q.Add(name + "<=" + hi.ToString(CultureInfo.InvariantCulture));
+        }
+        Add("stars", f.Stars);
+        Add("bpm", f.Bpm);
+        Add("length", f.Seconds);
+        Add("od", f.Od);
+        var route = Fields.Url("beatmapsets/search", new()
+        {
+            ["m"] = "3", ["s"] = "any", ["q"] = string.Join(" ", q).Trim(), ["cursor_string"] = cursor
+        });
+        return Get(route, ct);
+    }
+}
+
+internal sealed class OsuCatalog(OsuAccount account) : ICatalog
+{
+    readonly List<string> cursors = [""];
+    public async Task<Batch> Page(Filter f, int page, CancellationToken token)
+    {
+        if (page < 0 || page >= cursors.Count) throw new InvalidOperationException("分页已过期，请重新搜索。");
+        var data = await account.SearchSets(f, cursors[page], token);
+        var sets = data.Field("beatmapsets");
+        if (sets.ValueKind != JsonValueKind.Array) throw new InvalidDataException("官网谱面格式异常。");
+        var maps = DirectCatalog.ParseSets(sets, OsuAccount.Source);
+        var next = data.Text("cursor_string");
+        if (cursors.Count > page + 1) cursors.RemoveRange(page + 1, cursors.Count - page - 1);
+        bool more = sets.GetArrayLength() > 0 && !string.IsNullOrEmpty(next) && !cursors.Contains(next);
+        if (more) cursors.Add(next!);
+        return new(maps, more);
+    }
+}

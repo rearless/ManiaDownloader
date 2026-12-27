@@ -14,13 +14,13 @@ public partial class MainView : Window
     readonly ScrollViewer scroll = Scroll(new Border());
     readonly TextBox keyword = Edit(), quantity = Edit("10", 54);
     readonly List<(Border row, TextBlock mark, Chart c)> visible = [];
-    readonly string[] sources = ["公开目录", "Mania Tracker", "授权文件库", "本地谱库"];
+    readonly string[] sources = ["公开目录", OsuAccount.Source, "Mania Tracker", "授权文件库", "本地谱库"];
     const int Size = 24;
     int tab, selectedPreset = -1, autoPick;
     bool cards, wasSearching;
     string order = "综合排序", src;
     Filter draft = new();
-    string[] titles = ["谱面搜索", "下载队列", "本地谱库", "我的收藏", "历史记录", "筛选预设", "软件设置", "我的数据"];
+    string[] titles = ["谱面搜索", "下载队列", "本地谱库", "我的收藏", "历史记录", "筛选预设", "软件设置", "我的数据", "osu! 账号"];
     string Current => tab == 2 ? "本地谱库" : tab == 3 ? "我的收藏" : src;
     bool Browser => tab is 0 or 2 or 3;
     bool Local => Current is "授权文件库" or "本地谱库" or "我的收藏";
@@ -121,6 +121,7 @@ public partial class MainView : Window
             timer.Stop();
             toastTimer.Stop();
             StopPlayer();
+            StopOsu();
             bulkStop?.Cancel();
             vm.CancelSearch();
             vm.StopTransfers();
@@ -221,8 +222,8 @@ public partial class MainView : Window
         }
         var brand = Row(logo, Col(T("Mania", 20, Light, true), T("DOWNLOADER", 10, Pink, true)).Space(9)).Space(23, 24, 0, 34);
         var links = Col(brand, T("工作区", 11, Muted, true).Space(25, 0, 0, 10));
-        string[] icons = ["\uE721", "\uE896", "\uE8F1", "\uEB51", "\uE81C", "\uE9E9", "\uE713", "\uE9D9"];
-        foreach (int i in new[] { 0, 1, 2, 3, 7, 4, 5, 6 })
+        string[] icons = ["\uE721", "\uE896", "\uE8F1", "\uEB51", "\uE81C", "\uE9E9", "\uE713", "\uE9D9", "\uE77B"];
+        foreach (int i in new[] { 0, 1, 2, 3, 7, 8, 4, 5, 6 })
         {
             if (i == 4)
             {
@@ -250,12 +251,13 @@ public partial class MainView : Window
         scanLabel.TextWrapping = TextWrapping.Wrap;
         scanLabel.MaxHeight = 49;
         bool game = File.Exists(vm.Config.Game);
-        var bottom = Col(Row(T("●", 10, game ? Green : Gold), T(game ? "osu! lazer 已检测" : "未检测到 lazer", 12, Light, true).Space(7)), scanLabel.Space(0, 7), Rule().Space(0, 16, 0, 12), T("Mania Downloader    1.7", 11, Muted)).Space(21, 0, 14, 20);
+        var bottom = Col(Row(T("●", 10, game ? Green : Gold), T(game ? "osu! lazer 已检测" : "未检测到 lazer", 12, Light, true).Space(7)), scanLabel.Space(0, 7), Rule().Space(0, 16, 0, 12), T("Mania Downloader    1.8", 11, Muted)).Space(21, 0, 14, 20);
         nav.Content = Frame(Scroll(links), null, bottom);
     }
     void Navigate(int n, bool refreshSource = true)
     {
         if (tab == 7) StopPlayer();
+        if (tab == 8) StopOsu();
         if (n != tab)
         {
             vm.Clear();
@@ -289,6 +291,8 @@ public partial class MainView : Window
                 SettingsPage();
             if (n == 7)
                 PlayerPage();
+            if (n == 8)
+                OsuPage();
         }
     }
     void Header()
@@ -302,10 +306,12 @@ public partial class MainView : Window
             5 => "保存并复用练习条件",
             6 => "文件库、游戏和数据来源",
             7 => "Mania Tracker  /  个人实力",
+            8 => "osu!mania  /  官方数据",
             _ => Current switch
             {
                 "公开目录" => "osu.direct  /  社区标签",
-                "Mania Tracker" => "官方公开 API",
+                "Mania Tracker" => "Tracker  /  个人密钥",
+                OsuAccount.Source => "osu! API v2  /  谱面目录",
                 "授权文件库" => "仅显示已授权的本地谱包",
                 _ => vm.ScanStatus
             }
@@ -321,6 +327,7 @@ public partial class MainView : Window
                     Say("请先停止正在进行的搜索");
                     return;
                 }
+                if (s == OsuAccount.Source && !vm.Osu.Connected && !ShowOsuLogin()) return;
                 src = s;
                 vm.Config.Source = s;
                 vm.Store.Save("settings", vm.Config);

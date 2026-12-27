@@ -27,10 +27,13 @@ public sealed partial class Session
     bool processing;
     readonly Action<ProcessStartInfo>? launcher;
     internal PackClient PackDownloads { get; init; } = PackClient.Shared;
+    internal OsuAccount Osu { get; init; }
+    OsuCatalog? osuCatalog;
     public Session(Store store, Action<ProcessStartInfo>? testLauncher = null)
     {
         launcher = testLauncher;
         Store = store;
+        Osu = new(store);
         Config = store.LoadSettings();
         Presets = store.Read("presets", Preset.Defaults());
         Favorites = store.Read("favorites", new List<Chart>());
@@ -102,6 +105,7 @@ public sealed partial class Session
             More = false;
             ActiveSource = source;
             Tracker = null;
+            osuCatalog = null;
             RetryPage = null;
             Clear();
         }
@@ -152,7 +156,8 @@ public sealed partial class Session
                 }
                 return;
             }
-            ICatalog catalog = catalogOverride ?? new DirectCatalog();
+            ICatalog catalog = catalogOverride ?? (ActiveSource == OsuAccount.Source
+                ? osuCatalog ??= new OsuCatalog(Osu) : new DirectCatalog());
             do
             {
                 Notice = $"正在查询第 {RemotePage + 1} 批";

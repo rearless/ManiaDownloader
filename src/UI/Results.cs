@@ -71,6 +71,8 @@ public partial class MainView
         pageRows = indexes;
         int count = tracker == null ? vm.Results.Count : pageRows.Length;
         var tools = Row();
+        if (vm.Osu.Connected && !vm.Searching && indexes.Any(i => vm.Results[i].Id > 0))
+            tools.Children.Add(Flat("筛选无成绩谱面", () => CheckUnplayed(indexes.Select(i => vm.Results[i]))).Tip("逐张核对本页谱面，每批最多 24 张"));
         if (tracker != null && vm.RetryPage is int retry && !vm.Searching)
             tools.Children.Add(Flat("重试", () => GoToPage(retry), "\uE72C"));
         if (tracker == null && CanLoad && !vm.Searching)
@@ -180,7 +182,10 @@ public partial class MainView
                 msg = "本页没有符合筛选的难度";
                 tip = "服务器按谱面组分页，排除已有、键型组合等条件会在本机进一步筛选。";
             }
+            bool connect = Current == OsuAccount.Source && !vm.Osu.Connected && !vm.Searching;
+            if (connect) { msg = "连接 osu! 账号"; tip = "授权后即可使用官网谱面搜索，也可以切换到公开目录。"; }
             var empty = Col(T(msg, 18, Light, true), Para(tip).Space(0, 9));
+            if (connect) empty.Children.Add(Hot("前往授权", () => { if (ShowOsuLogin()) Run(); }).Space(0,12));
             empty.HorizontalAlignment = HorizontalAlignment.Center;
             if (tracker != null && !vm.Searching && tracker.Current + 1 < tracker.PageCount)
                 empty.Children.Add(Btn("查看下一页", () => GoToPage(tracker.Current + 1)).Space(0,12));
@@ -392,6 +397,7 @@ public partial class MainView
         if (c.Path != null)
             items.Children.Add(Para(c.Path));
         var actions = Row(Btn("关闭", d.Close), Btn("加入队列", () => { vm.Enqueue([c]); d.Close(); }).Space(9));
+        if (c.Id > 0 && vm.Osu.Connected) AddMyScore(d, actions, items, c);
         if (c.Set > 0) actions.Children.Add(Hot("下载谱面", () => { d.Close(); OpenPackDialog([c]); }, "\uE896").Space(9));
         actions.HorizontalAlignment = HorizontalAlignment.Right;
         d.Content = Frame(Scroll(items.Space(0, 0, 10)), null, actions.Space(0, 15)).Space(24, 20, 24, 18);

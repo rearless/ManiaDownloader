@@ -57,6 +57,9 @@ public partial class MainView
         Flag("识别到导入谱面后清理导入临时副本", s.Cleanup, v => s.Cleanup = v);
         rows.Children.Add(Rule().Space(0, 19));
         Section("数据来源");
+        rows.Children.Add(Row(T("osu! 官网账号", 13, Muted).Space(0, 0, 80),
+            Btn(vm.Osu.Connected ? vm.Osu.Username + "  ·  管理授权" : "连接 osu! 账号", () => Navigate(8)),
+            T("账号资料、成绩和官网谱面搜索", 12, Muted).Space(12)).Space(0, 9, 0, 8));
         var token = new PasswordBox { Background = B(Input), Foreground = B(Light), CaretBrush = B(Pink), Padding = new Thickness(7), BorderBrush = B(Line) };
         try
         {

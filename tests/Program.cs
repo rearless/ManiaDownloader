@@ -14,6 +14,13 @@ void Check(bool test, string label)
     Console.WriteLine($"PASS {++count}  {label}");
 }
 
+if (args.Contains("--oauth-ui"))
+{
+    Console.WriteLine("OAuth UI | " + root);
+    await OsuUiTests.Run(store, Check).WaitAsync(TimeSpan.FromSeconds(30));
+    Console.WriteLine($"OAuth UI | completed {count}");
+    return;
+}
 if (args.Contains("--close"))
 {
     Console.WriteLine("Close UI | " + root);
@@ -95,6 +102,8 @@ if (args.Contains("--tracker"))
     Console.WriteLine("live tracker completed " + count);
     return;
 }
+await OsuTests.Run(store, Check);
+if (args.Contains("--oauth")) return;
 await Suite.Run(store, Check);
 await PaginationTests.Run(store, Check);
 await PlayerTests.Run(store, Check);

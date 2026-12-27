@@ -24,7 +24,7 @@ public sealed partial class Session
         ICatalog? catalogOverride = null)
     {
         if (PreparingImport || Searching) throw new InvalidOperationException("请等待当前查询完成");
-        bool remote = section is "Mania Tracker" or "公开目录";
+        bool remote = section is "Mania Tracker" or "公开目录" or OsuAccount.Source;
         if (remote && (section != ActiveSource || RemotePage == 0))
             throw new InvalidOperationException("请先成功搜索一次");
         PreparingImport = true;

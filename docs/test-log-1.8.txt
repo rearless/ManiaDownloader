@@ -1,0 +1,201 @@
+    0 个警告
+    0 个错误
+PASS 1  OAuth cancel releases loopback
+PASS 2  OAuth denial never exchanges a code
+PASS 3  OAuth real loopback validates state, duplicate fields, missing code and identity
+PASS 4  OAuth DPAPI protects client and session in SQLite
+PASS 5  restored account refreshes once across concurrent profile requests
+PASS 6  401 rotates token once and supports numeric username
+PASS 7  modern and older score fields, mods and fails
+PASS 8  personal score lookup and missing record
+PASS 9  only a confirmed empty score array is counted as no online scores
+PASS 10  unknown maps stay separate
+PASS 11  official search uses mode and numeric filters, excludes non-mania
+PASS 12  opaque cursor retained when loading next page
+PASS 13  practice recommendation by key count, distinct charts, passed scores and known patterns
+PASS 14  online recommendations exclude seen and mismatched maps and prioritize weak tags
+PASS 15  review excludes failed plays and exact 95 percent, no rating for missing keys
+PASS 16  logout revokes and removes saved credentials
+PASS 17  invalid refresh asks for new authorization
+PASS 18  rate limited logout still clears local credential
+PASS 19  Windows protected settings
+PASS 20  stream / rolling NPS / rice
+PASS 21  same column jack
+PASS 22  rotating chords
+PASS 23  overlapping holds
+PASS 24  fast repeat
+PASS 25  4K columns
+PASS 26  ignore malformed input
+PASS 27  7K primary + range + exclusion
+PASS 28  secondary separation
+PASS 29  AND / OR
+PASS 30  unknown fields stay unknown
+PASS 31  date inclusive / keyword / status / percentage
+PASS 32  strict LN presets
+PASS 33  tracker response contract (fixture)
+PASS 34  authorized package indexing independent of ownership
+PASS 35  no file source
+PASS 36  match by set
+PASS 37  cancel preserves resumable prefix
+PASS 38  resume and checksum / original preserved
+PASS 39  never overwrite
+PASS 40  owned set excludes sibling difficulties
+PASS 41  changed prefix recovered
+PASS 42  CRC failure
+PASS 43  game storage write guard
+PASS 44  shift select
+PASS 45  ctrl toggle
+PASS 46  random distinct sets
+PASS 47  coalesce difficulties
+PASS 48  queue persistence
+PASS 49  lazer arguments with injectable launch (no game writes)
+PASS 50  no early clean
+PASS 51  only confirmed staging copy removed in simulated game directory
+PASS 52  skip existing in actual queue
+PASS 53  installed separate from saved
+PASS 54  already installed skips manual import
+PASS 55  automatic queue through staged dispatch
+PASS 56  immediate dedup and preservation
+PASS 57  outstanding imports persist
+PASS 58  coverage bounded
+PASS 59  2 timed retries
+PASS 60  bulk starts with no checkboxes after a jump
+PASS 61  failed middle page never commits partial results
+PASS 62  cancel leaves queue unchanged and pages resumable
+PASS 63  filters reapplied across all pages and installed set skipped
+PASS 64  one job per matching set, including last page
+PASS 65  pause stops remaining import batches including missing packages
+PASS 66  staged dispatch in batches of 30 with global auto import off
+PASS 67  damaged and wrong-version packages isolated from good saved and authorized packages
+PASS 68  missing source preserves intent, original files and global preferences unchanged
+PASS 69  waiting import intent survives restart
+PASS 70  one folder scan automatically sends newly matched packages
+PASS 71  already sent and installed sets never resubmitted
+PASS 72  public catalog loads all pages regardless of partial selection
+PASS 73  209-page simulated search retains all 5000 missing sets once without fake submissions
+PASS 74  WebDAV password is protected before persistence
+PASS 75  reject cleartext remote URLs, embedded credentials and query strings
+PASS 76  directory listing isolates the authorized origin and direct .osz children
+PASS 77  real loopback PROPFIND with dedicated credentials, no browser cookies
+PASS 78  interrupted GET automatically retries using Range and If-Range
+PASS 79  existing pending queue downloads, verifies and separates save-only from automatic import
+PASS 80  unmatched items retained and remote availability exposed to filters
+PASS 81  library settings restored and tracker token isolated
+PASS 82  malformed partial content rejected
+PASS 83  server ignoring range restarts safely
+PASS 84  wrong difficulty blocks save and import
+PASS 85  missing online file distinguished from authorization failure
+PASS 86  library stops without redirect or repeated authorization on 401
+PASS 87  library stops without redirect or repeated authorization on redirect
+PASS 88  browser inbox stages only the matching queue item, preserves original
+PASS 89  inbox does not duplicate and official sequence skips submitted jobs
+PASS 90  official website and lazer detail arguments generated from IDs
+PASS 91  simulated lazer file arrival confirms group without resubmission
+PASS 92  chart cache excluded from ownership and old queue opt-in
+PASS 93  two cached charts, pending audio, no submission
+PASS 94  SayoBot opt-in and waiting status persisted
+PASS 95  reject unsafe audio reference
+PASS 96  reject mismatched cached set
+PASS 97  cancel before reading chart cache
+PASS 98  no ambiguous audio lookup in library root
+PASS 99  re-match local audio and send just one verified set through injected launcher
+PASS 100  two difficulties and one unmodified supplied file in .osz
+PASS 101  existing .osz protected
+PASS 102  keep all virtual track charts pending a complete package
+PASS 103  standalone chart has local analysis but no ownership or package
+PASS 104  Songs folder notification resolves and auto-submits only the matching set
+PASS 105  two matching Songs directories never bind an arbitrary audio file
+PASS 106  disable without deleting staged output
+PASS 107  SayoBot redirects restricted to expected HTTPS chart name
+PASS 108  1.5 profiles keep SayoBot-only network consent
+PASS 109  wrong keys or ID trigger fallback, share set metadata and validate each difficulty
+PASS 110  only validated responses enter the shared cache
+PASS 111  switching chart sources reuses verified cache offline
+PASS 112  missing SayoBot metadata falls back to official IDs once per chart
+PASS 113  single source never redirects or contacts a fallback
+PASS 114  failed sources reported together without caching invalid bytes
+PASS 115  cancel stops fallback immediately
+PASS 116  Retry-After is isolated to one source and does not block the next difficulty
+PASS 117  timeout switches provider and avoids a second stall
+PASS 118  single-source cooldown remains cancellable
+PASS 119  one unavailable source and one missing chart do not pause unrelated jobs
+PASS 120  OPP temporary files, stale sets and wrong key modes ignored
+PASS 121  valid OPP archive takes priority before chart requests, preserving the original
+PASS 122  chart source choice persists
+PASS 123  automatic inbox matching leaves paused jobs untouched
+PASS 124  synthetic archive, video parameters and progress for sayobot
+PASS 125  synthetic archive, video parameters and progress for osudirect
+PASS 126  synthetic archive, video parameters and progress for nekoha
+PASS 127  synthetic archive, video parameters and progress for catboy
+PASS 128  synthetic archive, video parameters and progress for nerinyan
+PASS 129  synthetic archive, video parameters and progress for hinai
+PASS 130  all seven choices, Hinai and browser only when selected
+PASS 131  valid existing file reused without a network call
+PASS 132  invalid existing file never overwritten
+PASS 133  fallback rejects missing difficulty, external redirect, 404 and decodes valid JSON
+PASS 134  approved HTTPS node followed without credentials
+PASS 135  strict source does not fall back on wrong set
+PASS 136  cancellation removes partial and prevents other mirrors
+PASS 137  mirror Retry-After affects only the limited provider during fallback
+PASS 138  waiting for a strict mirror respects pause without consuming retries
+PASS 139  update existing task, save-only overrides global auto import, source and directory persist
+PASS 140  explicit import overrides global save-only with an injected launcher
+PASS 141  paused browser save-only task does not consume a new archive
+PASS 142  browser option accepts verified local archive only and respects save-only
+PASS 143  changing a paused job switches the source, video setting and destination without duplicating the job
+PASS 144  capped set count determines 209 display pages
+PASS 145  pair of 24-set pages in one request
+PASS 146  direct jump to final eight sets
+PASS 147  cached back navigation
+PASS 148  expired navigation cache is refreshed
+PASS 149  range check before network
+PASS 150  cancel keeps prior page
+PASS 151  set count boundary 0
+PASS 152  set count boundary 1
+PASS 153  set count boundary 24
+PASS 154  set count boundary 25
+PASS 155  set count boundary 48
+PASS 156  set count boundary 49
+PASS 157  set count boundary 5000
+PASS 158  failed jump keeps page and selection
+PASS 159  retry recovers with intermediate gap
+PASS 160  reject mismatched response
+PASS 161  load all after random jump covers all intervening batches
+PASS 162  pick across batches
+PASS 163  shift selects displayed indexes only
+PASS 164  fresh query resets stale totals and selection
+PASS 165  interrupted bulk read is resumable
+PASS 166  resume only fills gaps
+PASS 167  empty client-side page retains server navigation
+PASS 168  lazer account read-only, numeric names preserved
+PASS 169  missing game configuration allows manual entry
+PASS 170  lookup by username and numeric ID
+PASS 171  invalid account paths rejected
+PASS 172  profile headline kept separate from MSD Overall
+PASS 173  independent dan ratings and clear-window samples
+PASS 174  provisional and missing ratings kept distinct, new patterns retained
+PASS 175  unrated player does not get fictional scores
+PASS 176  history ordered by true timestamp with unmodified values
+PASS 177  wrong mode history rejected
+PASS 178  plays isolate modes, rates, accuracy and feed-specific timestamps
+PASS 179  other player's scores rejected
+PASS 180  missing API key handled locally
+completed 180
+PASS 1  login setup displays callback and guards empty secret
+PASS 2  official profile and best plays rendered
+PASS 3  official score links to existing seven-source dialog
+PASS 4  review applies strict accuracy cutoff
+PASS 5  map detail personal score displayed
+PASS 6  official practice results use key-specific range and stop without a cursor
+PASS 7  practice view separates key counts
+PASS 8  official search and confirmed empty scores
+PASS 9  disconnect during load cancels requests and clears profile
+OAuth UI | completed 9
+PASS 1  cancel keeps window and transfer active
+PASS 2  Escape dismisses only the prompt
+PASS 3  close then minimize leaves main window open
+PASS 4  download finishes while minimized
+PASS 5  cancel while minimized preserves the taskbar state
+PASS 6  exit after restore closes and persists pending jobs for restart
+Close UI | completed 6
+Pack UI | 7 sources | verified dropdown, cancel and confirm with cached fixture | no external download or launch

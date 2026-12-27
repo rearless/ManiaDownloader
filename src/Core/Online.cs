@@ -31,7 +31,7 @@ public static class Net
                 if (delay > TimeSpan.Zero)
                     await Task.Delay(delay, ct);
                 var req = new HttpRequestMessage(HttpMethod.Get, url);
-                req.Headers.UserAgent.ParseAdd("ManiaDownloader/1.7");
+                req.Headers.UserAgent.ParseAdd("ManiaDownloader/1.8");
                 if (key != "")
                     req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
                 if (image)
@@ -88,7 +88,12 @@ public static class Fields
     public static int Id(this JsonElement e, string key) => (int)(e.Num(key) ?? 0);
     public static string? Text(this JsonElement e, string key) => e.Field(key).ValueKind == JsonValueKind.String ? e.Field(key).GetString() : null;
     public static IEnumerable<JsonElement> Items(this JsonElement e) => e.ValueKind == JsonValueKind.Array ? e.EnumerateArray() : [];
-    public static string? Status(this JsonElement e) => e.Text("status") is string s ? CultureInfo.InvariantCulture.TextInfo.ToTitleCase(s) : null;
+    public static string? Status(this JsonElement e) => e.Text("status") switch
+    {
+        "wip" => "WIP",
+        string s => CultureInfo.InvariantCulture.TextInfo.ToTitleCase(s),
+        _ => null
+    };
     public static string Url(string baseUrl, Dictionary<string, string> values) => baseUrl + "?" + string.Join("&", values.Where(p => p.Value != "").Select(p => p.Key + "=" + Uri.EscapeDataString(p.Value)));
 }
 public class DirectCatalog : ICatalog
@@ -127,37 +132,45 @@ public class DirectCatalog : ICatalog
         var root = doc.RootElement;
         if (root.ValueKind != JsonValueKind.Array)
             throw new InvalidDataException("公开目录返回格式已变化");
+        return new(ParseSets(root, "公开目录"), root.GetArrayLength() == 100);
+    }
+    internal static List<Chart> ParseSets(JsonElement root, string source)
+    {
         List<Chart> maps = [];
         foreach (var s in root.EnumerateArray())
         foreach (var m in s.Field("beatmaps").Items())
         {
             if (m.Id("mode_int") != 3 && m.Text("mode") != "mania" || m.Id("id") <= 0 || s.Id("id") <= 0)
                 continue;
-            double? total = m.Num("count_circles") + m.Num("count_sliders") + m.Num("count_spinners");
-            maps.Add(new()
-            {
-                Id = m.Id("id"),
-                Set = s.Id("id"),
-                Keys = m.Id("cs"),
-                Title = s.Text("title") ?? "—",
-                Artist = s.Text("artist") ?? "—",
-                Mapper = s.Text("creator") ?? "—",
-                Diff = m.Text("version") ?? "—",
-                Stars = m.Num("difficulty_rating"),
-                Bpm = m.Num("bpm") ?? s.Num("bpm"),
-                Ln = total > 0 ? 100 * m.Num("count_sliders") / total : null,
-                Od = m.Num("accuracy"),
-                Seconds = m.Num("total_length"),
-                Status = m.Status() ?? s.Status(),
-                Rating = s.Num("rating") is > 0 ? s.Num("rating") : null,
-                Plays = (long?)m.Num("playcount"),
-                Favs = (long?)s.Num("favourite_count"),
-                Date = LibraryIndex.Day(s.Text("submitted_date")),
-                RankedDate = LibraryIndex.Day(s.Text("ranked_date")),
-                Source = "公开目录"
-            });
+            maps.Add(ParseMap(s, m, source));
         }
-        return new(maps, root.GetArrayLength() == 100);
+        return maps;
+    }
+    internal static Chart ParseMap(JsonElement s, JsonElement m, string source)
+    {
+        double? total = m.Num("count_circles") + m.Num("count_sliders") + m.Num("count_spinners");
+        return new()
+        {
+            Id = m.Id("id"),
+            Set = s.Id("id") > 0 ? s.Id("id") : m.Id("beatmapset_id"),
+            Keys = m.Id("cs"),
+            Title = s.Text("title") ?? "—",
+            Artist = s.Text("artist") ?? "—",
+            Mapper = s.Text("creator") ?? "—",
+            Diff = m.Text("version") ?? "—",
+            Stars = m.Num("difficulty_rating"),
+            Bpm = m.Num("bpm") ?? s.Num("bpm"),
+            Ln = total > 0 ? 100 * m.Num("count_sliders") / total : null,
+            Od = m.Num("accuracy"),
+            Seconds = m.Num("total_length"),
+            Status = m.Status() ?? s.Status(),
+            Rating = s.Num("rating") is > 0 ? s.Num("rating") : null,
+            Plays = (long?)m.Num("playcount"),
+            Favs = (long?)s.Num("favourite_count"),
+            Date = LibraryIndex.Day(s.Text("submitted_date")),
+            RankedDate = LibraryIndex.Day(s.Text("ranked_date")),
+            Source = source
+        };
     }
 }
 public class TrackerCatalog(string key) : ICatalog

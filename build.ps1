@@ -1,4 +1,4 @@
-param([switch]$Live,[switch]$SayoTest,[switch]$SkipTests,[switch]$UiTest,[switch]$TrackerTest,[switch]$PlayerTest,[switch]$OfficialTest,[switch]$PackTest,[switch]$CloseTest)
+param([switch]$Live,[switch]$SayoTest,[switch]$SkipTests,[switch]$UiTest,[switch]$TrackerTest,[switch]$PlayerTest,[switch]$OfficialTest,[switch]$PackTest,[switch]$CloseTest,[switch]$AccountTest)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $env:DOTNET_CLI_TELEMETRY_OPTOUT='1'
@@ -15,34 +15,35 @@ if (!$SkipTests) {
 }
 if ($SayoTest) { Invoke-CheckedDotnet run -c Release --project tests --no-restore -- --sayo }
 if ($OfficialTest) { Invoke-CheckedDotnet run -c Release --project tests --no-restore -- --official }
+if ($AccountTest) { Invoke-CheckedDotnet run -c Release --project tests --no-restore -- --oauth-ui }
 if ($CloseTest) { Invoke-CheckedDotnet run -c Release --project tests --no-restore -- --close }
-Invoke-CheckedDotnet publish src/ManiaDownloader.csproj -c Release --no-restore -o dist/1.7 '-p:DebugType=None' '-p:DebugSymbols=false'
+Invoke-CheckedDotnet publish src/ManiaDownloader.csproj -c Release --no-restore -o dist/1.8 '-p:DebugType=None' '-p:DebugSymbols=false'
 $checks = @()
 if ($PackTest) { $checks += 'packs' }
 if ($OfficialTest) { $checks += 'official' }
 if ($SayoTest) { $checks += 'sayo' }
 foreach ($provider in $checks) {
     $tmp = ".work/$provider-ui-" + [guid]::NewGuid().ToString('N')
-    $p = Start-Process -FilePath (Resolve-Path 'dist/1.7/ManiaDownloader.exe') -ArgumentList "--ui-test-$provider $tmp" -WindowStyle Hidden -PassThru -Wait
+    $p = Start-Process -FilePath (Resolve-Path 'dist/1.8/ManiaDownloader.exe') -ArgumentList "--ui-test-$provider $tmp" -WindowStyle Hidden -PassThru -Wait
     if ($p.ExitCode -ne 0 -or !(Test-Path "$tmp/done.txt")) { throw "$provider UI test failed. See $tmp" }
     Get-Content "$tmp/done.txt"
 }
 if ($UiTest) {
     $tmp = '.work/ui-' + [guid]::NewGuid().ToString('N')
-    $p = Start-Process -FilePath (Resolve-Path 'dist/1.7/ManiaDownloader.exe') -ArgumentList "--ui-test $tmp" -WindowStyle Hidden -PassThru -Wait
+    $p = Start-Process -FilePath (Resolve-Path 'dist/1.8/ManiaDownloader.exe') -ArgumentList "--ui-test $tmp" -WindowStyle Hidden -PassThru -Wait
     if ($p.ExitCode -ne 0 -or !(Test-Path "$tmp/done.txt")) { throw "UI test failed. See $tmp" }
     Get-Content "$tmp/done.txt"
 }
 if ($TrackerTest) {
     $tmp = '.work/tracker-' + [guid]::NewGuid().ToString('N')
-    $p = Start-Process -FilePath (Resolve-Path 'dist/1.7/ManiaDownloader.exe') -ArgumentList "--ui-test-tracker $tmp" -WindowStyle Hidden -PassThru -Wait
+    $p = Start-Process -FilePath (Resolve-Path 'dist/1.8/ManiaDownloader.exe') -ArgumentList "--ui-test-tracker $tmp" -WindowStyle Hidden -PassThru -Wait
     if ($p.ExitCode -ne 0 -or !(Test-Path "$tmp/done.txt")) { throw "Tracker UI test failed. See $tmp" }
     Get-Content "$tmp/done.txt"
 }
 if ($PlayerTest) {
     $tmp = '.work/player-' + [guid]::NewGuid().ToString('N')
-    $p = Start-Process -FilePath (Resolve-Path 'dist/1.7/ManiaDownloader.exe') -ArgumentList "--ui-test-player $tmp" -WindowStyle Hidden -PassThru -Wait
+    $p = Start-Process -FilePath (Resolve-Path 'dist/1.8/ManiaDownloader.exe') -ArgumentList "--ui-test-player $tmp" -WindowStyle Hidden -PassThru -Wait
     if ($p.ExitCode -ne 0 -or !(Test-Path "$tmp/done.txt")) { throw "Player UI test failed. See $tmp" }
     Get-Content "$tmp/done.txt"
 }
-Get-FileHash dist/1.7/ManiaDownloader.exe -Algorithm SHA256
+Get-FileHash dist/1.8/ManiaDownloader.exe -Algorithm SHA256

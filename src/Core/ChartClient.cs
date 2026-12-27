@@ -73,7 +73,7 @@ internal sealed class ChartClient(HttpClient http, TimeSpan interval)
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 timeout.CancelAfter(TimeSpan.FromSeconds(32));
                 using var req = new HttpRequestMessage(HttpMethod.Get, url);
-                req.Headers.UserAgent.ParseAdd("ManiaDownloader/1.7");
+                req.Headers.UserAgent.ParseAdd("ManiaDownloader/1.8");
                 source.Next = DateTimeOffset.UtcNow + interval;
                 using var response = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
                 int status = (int)response.StatusCode;

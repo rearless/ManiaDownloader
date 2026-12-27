@@ -99,7 +99,7 @@ internal sealed class PackClient(HttpClient http, TimeSpan interval)
         {
             if (!Allowed(id, url)) throw new InvalidDataException("拒绝跨站跳转");
             using var req = new HttpRequestMessage(HttpMethod.Get, url);
-            req.Headers.UserAgent.ParseAdd("ManiaDownloader/1.7");
+            req.Headers.UserAgent.ParseAdd("ManiaDownloader/1.8");
             idle.CancelAfter(TimeSpan.FromSeconds(20));
             using var response = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, idle.Token);
             int status = (int)response.StatusCode;

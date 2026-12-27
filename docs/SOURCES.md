@@ -1,5 +1,15 @@
 # 数据来源、授权和限制
 
+## osu! 账号和官网搜索
+
+登录参考 [OPP 的本机回调设计](https://github.com/osuplusplus/OPP/blob/eef646046fbadef67ea36d9846134b989d7add0c/src-tauri/src/features/account/oauth.rs) 和 [官方授权码流程](https://osu.ppy.sh/docs/index.html#authorization-code-grant)。使用用户自行注册的应用，仅请求 `public identify`。登录期间临时监听 `127.0.0.1:42831`，校验回调路径、Host 和随机 state。取消、超时或收到有效回调后关闭监听。凭据和刷新令牌存入当前 Windows 用户的 DPAPI 加密记录。访问令牌临近过期时自动刷新，遇到 401 最多刷新后重试一次。撤销使用 `DELETE /api/v2/oauth/tokens/current`。官方认证客户端不跟随重定向，账号令牌不会传给镜像、头像服务或 Tracker。
+
+- [osu! API v2](https://osu.ppy.sh/docs/index.html) 的 `me/mania` 和 `users/{user}/mania` 提供资料，头像从 a.ppy.sh 读取。BP 和近期记录来自 `users/{id}/scores/best` 和 `recent`，各读最多 100 条，近期记录含未通过成绩。查询其他玩家时建议也会切换到该玩家。谱面详情的「我的成绩」和列表的无成绩筛选始终查询登录账号。
+- 单谱成绩读取 `beatmaps/{id}/scores/users/{user}`。无成绩筛选查询同一资源的 `/all`，仅把返回空 scores 数组的难度列入结果。404 单独计为未知，网络错误、限流和格式错误会中止本批，可重试。不能由此判定玩家从未玩过。
+- 官网搜索使用 `beatmapsets/search` 的 mania 模式和 cursor_string 分页，[官网搜索参数实现](https://github.com/ppy/osu-web/blob/master/app/Libraries/Search/BeatmapsetSearchRequestParams.php) 中的键数、星数、BPM、时长和 OD 会参与预筛。之后按难度再次执行本地筛选。获取谱包仍走原有选源窗口。
+- 「低于 95%」在两组记录中取通过且准确率严格小于 95% 的成绩，按难度去重，保留最低一次。「练习建议」按键数取 BP 的原始星数中位数，推荐下浮 0.4 星到上浮 0.2 星的区间，没有 BP 时参考近期通过成绩。没有把倍速、模组和个人偏好折算进星数。
+- 对每张难度优先取最近一次通过记录，其次参考 BP。按本机已有的主键型或首个社区标签分组，至少 3 张且平均准确率低于 95% 才提示，最多 3 组。推荐结果排除 BP 和近期出现过的难度，优先匹配薄弱键型，再按接近中位数排序，按谱面组去重，最多 12 张。官网推荐每批另行排除本机已有。该算法属于软件内的练习建议，样本较少时仅供参考。
+
 ## 公开搜索
 
 默认使用 [osu.direct 文档](https://osu.direct/api/docs) 描述的 [公开搜索接口定义](https://osu.direct/api/docs/json)。仅请求 GET /api/v2/search。每次请求最多读取 100 个谱面组，按 offset 翻页。先传 mania、键数、关键词、状态和可用的数值条件，再逐难度复核，过滤不同模式或同组不匹配的难度。服务端有索引、分页和全文检索限制，整批搜索以服务实际返回的数据为准。
