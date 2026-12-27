@@ -43,6 +43,17 @@ public class Job
     public int[] Requested { get; set; } = [];
     public Dictionary<int, int> RequestedKeys { get; set; } = [];
     public int KeysFor(int id) => id == Map.Id && Map.Keys > 0 ? Map.Keys : RequestedKeys.GetValueOrDefault(id);
+    public IEnumerable<Chart> Modes()
+    {
+        yield return Map;
+        var seen = new HashSet<int> { Map.Keys };
+        foreach (int id in Requested)
+            if (KeysFor(id) is > 0 and var k && seen.Add(k))
+                yield return Map with { Id = id, Keys = k };
+    }
+    public bool Covers(Chart c) => c.Keys == 0 || Map.Id == c.Id && c.Id > 0 ||
+        Requested.Contains(c.Id) || Modes().Any(m => m.Keys == c.Keys);
+    [JsonIgnore] public string ModeLabel => string.Join(" + ", Modes().Select(m => m.Keys).Where(k => k>0).Order().Select(k => k+"K"));
     public void Include(IEnumerable<Chart> charts)
     {
         // Import plans are shallow copies. Replace both collections so a cancelled
@@ -52,6 +63,7 @@ public class Job
         foreach (var c in charts.Where(c => c.Id > 0))
         {
             ids.Add(c.Id);
+            if (Map.Id == c.Id && Map.Keys <= 0 && c.Keys > 0) Map = Map with { Keys = c.Keys };
             if (c.Keys > 0) keys[c.Id] = c.Keys;
         }
         Requested = ids.ToArray();
@@ -120,7 +132,7 @@ public static class Transfer
     }
     static void ResolveLocal(Job j, LibraryIndex index, Settings s)
     {
-        if (index.Has(j.Map))
+        if (j.Modes().All(index.Has))
         {
             j.State = "已跳过";
             j.Message = "已在本地谱库";
@@ -148,7 +160,7 @@ public static class Transfer
     static void ResolveImport(Job j, LibraryIndex index, Settings s)
     {
         j.ImportFile = "";
-        if (index.InLazer(j.Map))
+        if (j.Modes().All(index.InLazer))
         {
             j.State = "已跳过";
             j.Message = "游戏中已有该谱面组";

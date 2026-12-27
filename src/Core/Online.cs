@@ -18,11 +18,36 @@ public static class Net
     };
     static readonly SemaphoreSlim search = new(1), covers = new(1);
     static DateTime next, coverTime;
-    public static async Task<byte[]> Fetch(string url, string key, CancellationToken ct, bool image = false)
+    // Tracker charges one request per difficulty in a detail batch. Gate this
+    // separately so an unrelated public search never waits on Tracker's quota.
+    static readonly SemaphoreSlim trackerBudget = new(1);
+    static readonly Queue<long> trackerTimes = new();
+    static async Task ReserveTracker(int cost, CancellationToken ct)
+    {
+        if (cost is < 1 or > 50) throw new ArgumentOutOfRangeException(nameof(cost));
+        await trackerBudget.WaitAsync(ct);
+        try
+        {
+            while (true)
+            {
+                long now = Environment.TickCount64;
+                while (trackerTimes.TryPeek(out var oldest) && now - oldest >= 61000) trackerTimes.Dequeue();
+                if (trackerTimes.Count + cost <= 58)
+                {
+                    for (int i = 0; i < cost; i++) trackerTimes.Enqueue(now);
+                    return;
+                }
+                await Task.Delay((int)(61000 - (now - trackerTimes.Peek())), ct);
+            }
+        }
+        finally { trackerBudget.Release(); }
+    }
+    public static async Task<byte[]> Fetch(string url, string key, CancellationToken ct, bool image = false, int cost = 1)
     {
         var gate = image ? covers : search;
         for (int i = 0; ; i++)
         {
+            if (key.Length > 0) await ReserveTracker(cost, ct);
             await gate.WaitAsync(ct);
             Task<HttpResponseMessage> task;
             try
@@ -31,7 +56,7 @@ public static class Net
                 if (delay > TimeSpan.Zero)
                     await Task.Delay(delay, ct);
                 var req = new HttpRequestMessage(HttpMethod.Get, url);
-                req.Headers.UserAgent.ParseAdd("ManiaDownloader/1.8");
+                req.Headers.UserAgent.ParseAdd("ManiaDownloader/1.9");
                 if (key != "")
                     req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
                 if (image)
@@ -51,7 +76,7 @@ public static class Net
                     coverTime = DateTime.UtcNow + wait;
                 else
                     next = DateTime.UtcNow + wait;
-                if (i >= 1 || wait.TotalSeconds > 30)
+                if (i >= 1 || wait.TotalSeconds > (key.Length > 0 ? 65 : 30))
                     throw new IOException($"服务限流，请在 {Math.Ceiling(wait.TotalSeconds)} 秒后再试");
                 await Task.Delay(wait, ct);
                 continue;
@@ -202,9 +227,104 @@ public class TrackerCatalog(string key) : ICatalog
         if (f.Keys is 4 or 6 or 7)
             Range("dan", f.Dan);
         args["status"] = string.Join(",", f.Status.Select(s => s is "Pending" or "WIP" or "Approved" ? "other" : s.ToLowerInvariant()).Distinct());
-        if (f.Role == "主键型" && f.Include.Length > 0 && f.Include.All(t => new[] { "Jack", "Stream", "Jumpstream", "Handstream", "Stamina", "Chordjack", "Technical", "LN" }.Contains(t)))
+        string? main = FourMainQuery(f);
+        if (main != null || f.Role == "主键型" && f.Include.Length > 0 && f.Include.All(PrimaryNames.Contains))
             args["patterns"] = string.Join(",", f.Include.Select(t => t == "Technical" ? "tech" : t.ToLowerInvariant()));
-        return Parse(await Net.Fetch(Fields.Url("https://api.mania-tracker.com/api/public/v1/beatmaps/search", args), key, token));
+        var pageData = Parse(await Net.Fetch(Fields.Url("https://api.mania-tracker.com/api/public/v1/beatmaps/search", args), key, token));
+        if (main != null)
+            for (int i = 0; i < pageData.Maps.Count; i++)
+                pageData.Maps[i] = FromSinglePattern(pageData.Maps[i], main);
+        if (f.Keys is 4 or 0 && NeedsFourDetails(f))
+            await LoadFourDetails(pageData.Maps, key, token);
+        return pageData;
+    }
+
+    static readonly string[] PrimaryNames = ["Jack","Stream","Jumpstream","Handstream","Stamina","Chordjack","Technical","LN"];
+    internal static string? FourMainQuery(Filter f) =>
+        f.Keys == 4 && f.Include.Length == 1 && f.Role != "次要键型" && PrimaryNames.Contains(f.Include[0])
+            ? f.Include[0] : null;
+    internal static Chart FromSinglePattern(Chart c, string name)
+    {
+        // The single primary-pattern search is itself the provenance. Never
+        // turn a multi-pattern match or an MSD maximum into a primary label.
+        if (c.Keys != 4 || c.Main != null || !PrimaryNames.Contains(name)) return c;
+        return c with { Main = name, MainFromSearch = true, Tags = new[] { name }.Union(c.Tags).ToArray() };
+    }
+    internal static bool NeedsFourDetails(Filter f) =>
+        f.Strength.Active || f.Role == "次要键型" || f.Exclude.Any(PrimaryNames.Contains) ||
+        FourMainQuery(f) == null && (f.Role == "主键型" || f.Include.Any(PrimaryNames.Contains));
+
+    static readonly Dictionary<(int set,int id), (long stamp,JsonElement data)> chartCache = [];
+    internal static async Task LoadFourDetails(List<Chart> maps, string key, CancellationToken token)
+    {
+        if (key == "") throw new InvalidOperationException("请在设置中填写 Mania Tracker 个人密钥");
+        var targets = maps.Where(c => c.Keys == 4 && c.Id > 0 && c.Set > 0)
+            .Select(c => (c.Set,c.Id)).Distinct().ToArray();
+        var rows = new Dictionary<int, JsonElement>();
+        lock (chartCache)
+            foreach (var target in targets)
+                if (chartCache.TryGetValue(target, out var hit) && Environment.TickCount64 - hit.stamp < 540000)
+                    rows[target.Id] = hit.data;
+        var missing = targets.Where(t => !rows.ContainsKey(t.Id)).ToArray();
+        foreach (var chunk in missing.Chunk(25))
+        {
+            token.ThrowIfCancellationRequested();
+            string url = "https://api.mania-tracker.com/api/public/v1/beatmaps?ids=" + string.Join(",", chunk.Select(t => t.Id));
+            var bytes = await Net.Fetch(url, key, token, cost: chunk.Length);
+            using var doc = JsonDocument.Parse(bytes);
+            var details = doc.RootElement.Field("beatmaps");
+            if (details.ValueKind != JsonValueKind.Array) throw new InvalidDataException("Tracker 4K 详情格式异常");
+            foreach (var m in details.Items())
+            {
+                var id = (m.Id("beatmapsetId"), m.Id("beatmapId"));
+                if (m.Id("keyCount") != 4 || !chunk.Contains(id)) continue;
+                var detail = m.Clone();
+                rows[id.Item2] = detail;
+                lock (chartCache)
+                {
+                    if (chartCache.Count >= 600) chartCache.Remove(chartCache.Keys.First());
+                    chartCache[id] = (Environment.TickCount64,detail);
+                }
+            }
+        }
+        ApplyFourDetails(maps,rows);
+    }
+
+    static Dictionary<string, double> Strengths(JsonElement m)
+    {
+        Dictionary<string,double> values = [];
+        if (m.Field("patternStrengths").ValueKind == JsonValueKind.Object)
+            foreach (var p in m.Field("patternStrengths").EnumerateObject())
+                if (p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetDouble(out double v) && v is >= 0 and <= 1)
+                    values[Chart.Canon(p.Name)] = v * 100;
+        return values;
+    }
+
+    internal static void ApplyFourDetails(List<Chart> maps, Dictionary<int, JsonElement> rows)
+    {
+        for (int i = 0; i < maps.Count; ++i)
+        {
+            var c = maps[i];
+            if (c.Keys != 4 || !rows.TryGetValue(c.Id, out var m) || m.Id("beatmapsetId") != c.Set ||
+                m.Id("keyCount") != 4 || m.Field("analyzed").ValueKind == JsonValueKind.False) continue;
+            string? primary = m.Text("primaryPattern");
+            string? main = string.IsNullOrWhiteSpace(primary) ? c.Main : Chart.Canon(primary);
+            var raw = m.Field("patterns").Items().Concat(m.Field("skillsets").Items())
+                .Select(t => t.ToString()).Concat(c.Raw).ToList();
+            if (!string.IsNullOrWhiteSpace(primary)) raw.Insert(0, primary);
+            if (m.Field("vibro").ValueKind == JsonValueKind.True) raw.Add("vibro");
+            var tags = raw.Select(Chart.Canon).ToList();
+            if (main != null) tags.Insert(0,main);
+            if (m.Field("lnChart").ValueKind == JsonValueKind.True) tags.Add("LN");
+            var strengths = Strengths(m);
+            maps[i] = c with
+            {
+                Main = main, MainFromSearch = c.MainFromSearch && string.IsNullOrWhiteSpace(primary), Tags = tags.Distinct().ToArray(), Raw = raw.Distinct().ToArray(),
+                Strength = strengths.Count == 0 ? c.Strength : strengths,
+                Dan = c.Dan ?? m.Field("dan").Num("value"), DanName = c.DanName ?? m.Field("dan").Text("label"),
+                Ln = c.Ln ?? m.Num("lnShare") * 100
+            };
+        }
     }
     public static Batch Parse(byte[] bytes)
     {
@@ -219,14 +339,10 @@ public class TrackerCatalog(string key) : ICatalog
             var raw = m.Field("patterns").Items().Concat(m.Field("skillsets").Items()).Select(t => t.ToString()).ToList();
             if (m.Field("vibro").ValueKind == JsonValueKind.True)
                 raw.Add("vibro");
-            var primary = m.Text("primaryPattern") ?? m.Field("patterns").Items().FirstOrDefault().ToString();
+            var primary = m.Text("primaryPattern") ?? (m.Id("keyCount") == 4 ? "" : m.Field("patterns").Items().FirstOrDefault().ToString());
             if (primary != "")
                 raw.Insert(0, primary);
-            Dictionary<string, double> strengths = [];
-            if (m.Field("patternStrengths").ValueKind == JsonValueKind.Object)
-                foreach (var prop in m.Field("patternStrengths").EnumerateObject())
-                if (prop.Value.ValueKind == JsonValueKind.Number)
-                    strengths[Chart.Canon(prop.Name)] = 100 * prop.Value.GetDouble();
+            var strengths = Strengths(m);
             var dan = m.Field("dan");
             maps.Add(new()
             {

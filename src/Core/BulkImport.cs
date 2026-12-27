@@ -73,13 +73,18 @@ public sealed partial class Session
             {
                 var first = group[0];
                 var prior = existing.GetValueOrDefault(first.SetKey);
-                if (group.Any(index.InLazer) || prior?.State is "已发送" or "已确认")
+                var remaining = group.Where(c => !index.InLazer(c) &&
+                    !(prior?.State is "已发送" or "已确认" && prior.Covers(c))).ToArray();
+                if (remaining.Length == 0)
                 {
                     skipped++;
                     continue;
                 }
-                var job = prior?.CopyForImport() ?? new Job { Map = first };
-                job.Include(group);
+                if (prior != null && prior.Finished && remaining.Any(c => !prior.Covers(c)) &&
+                    !(prior.State == "已保存" && prior.Map.Keys == 0 && remaining.Any(c => c.Id == prior.Map.Id)))
+                    prior = null;
+                var job = prior?.CopyForImport() ?? new Job { Map = remaining[0] };
+                job.Include(remaining);
                 // A previous batch choice must not silently opt a new "import all" into mirror downloads.
                 job.Pack = null;
                 job.ImportWhenReady = true;

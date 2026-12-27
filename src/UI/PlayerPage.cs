@@ -24,6 +24,7 @@ public partial class MainView
     }
     void PlayerPage()
     {
+        playerKeys = draft.Keys is 4 or 7 ? draft.Keys : vm.Config.PreferredKeys;
         playerOverride = vm.Store.Read("player-account","");
         playerField = Edit(playerOverride, 190).Tip("输入玩家名、@玩家名或 osu! 用户 ID，按回车查询并记住");
         playerField.KeyDown += (_,e) => { if (e.Key == Key.Enter) { e.Handled = true; _ = LoadPlayer(playerField.Text); } };
@@ -78,8 +79,7 @@ public partial class MainView
                 if (vm.Store.Read("player-account","") != playerOverride)
                     vm.Store.Save("player-account", playerOverride);
                 playerField.Text = name;
-                if (!result.Modes.ContainsKey(playerKeys))
-                    playerKeys = result.Modes.ContainsKey(7) ? 7 : result.Modes.Keys.Order().FirstOrDefault(7);
+                // Keep the selected mode visible even when this account has no rating for it.
             }
             if (player == null || !player.Modes.ContainsKey(playerKeys)) return;
             int id = player.Id, keys = playerKeys;
@@ -142,7 +142,7 @@ public partial class MainView
                 Centered(loading ? "Mania Tracker" : playerError,13,Muted).Space(0,10));
             if (!loading)
             {
-                var buttons = Row(Btn("软件设置",()=>Navigate(6)),Hot("重试",()=>_ = LoadPlayer(playerField.Text)).Space(8));
+                var buttons = Row(Btn("软件设置",()=>SettingsPage(PreferenceTab.Account)),Hot("重试",()=>_ = LoadPlayer(playerField.Text)).Space(8));
                 buttons.HorizontalAlignment = HorizontalAlignment.Center;
                 panel.Children.Add(buttons.Space(0,20));
             }
@@ -158,7 +158,7 @@ public partial class MainView
         if (profile.Status != "ready")
             identifiers.Children.Add(Pill(profile.Status switch { "pending"=>"等待评分","failed"=>"最近计算失败",_=>"状态未知" },Gold).Space(8));
         var modes = Row();
-        foreach (int k in profile.Modes.Keys.Order())
+        foreach (int k in profile.Modes.Keys.Append(4).Append(7).Distinct().Order())
             modes.Children.Add(Toggle(k+"K",k==playerKeys,()=>{ if (k!=playerKeys) _=LoadPlayer(playerOverride,k); }).Space(6));
         var header = Dock(Col(identifiers, T(info,12,Muted).Space(0,5)),
             modes,Box(Centered("\uE77B",22,Pink),"#43263A",0,26).Space(0,0,14));
@@ -171,7 +171,7 @@ public partial class MainView
         playerBody.Content=body;
         if (!profile.Modes.TryGetValue(playerKeys,out var rating))
         {
-            body.Children.Add(Box(Para("Tracker 尚未提供该玩家的键数评分。可稍后点刷新重新读取。"),Ui.Panel,20));
+            body.Children.Add(Box(Para($"Tracker 尚未提供该玩家的 {playerKeys}K 评分。可稍后点刷新重新读取。"),Ui.Panel,20));
             return;
         }
         var metrics = new System.Windows.Controls.Primitives.UniformGrid { Rows=1, Columns=4 };

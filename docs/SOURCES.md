@@ -27,12 +27,13 @@
 
 ## Mania Tracker
 
-参考 [7K 搜索页面](https://mania-tracker.com/maps?country=US&sKeys=7k) 和 [公开 API 文档](https://mania-tracker.com/developers)。谱面搜索访问 api.mania-tracker.com 的 GET /api/public/v1/beatmaps/search，使用用户自己的 Bearer 密钥。每批最多读取 48 组，界面每页最多显示 24 组。每次查询最多可浏览 5,000 组。切换到此来源前请先在网站用 osu! 登录并创建密钥。密钥只进入发往该主机的请求头，禁用自动重定向。程序不读取浏览器登录凭据。
+参考 [4K 搜索页面](https://mania-tracker.com/maps?sKeys=4k)、[7K 搜索页面](https://mania-tracker.com/maps?country=US&sKeys=7k) 和 [公开 API 文档](https://mania-tracker.com/developers)。谱面搜索访问 api.mania-tracker.com 的 GET /api/public/v1/beatmaps/search，使用用户自己的 Bearer 密钥。每批最多读取 48 组，界面每页最多显示 24 组。每次查询最多可浏览 5,000 组。切换到此来源前请先在网站用 osu! 登录并创建密钥。密钥只进入发往该主机的请求头，禁用自动重定向。程序不读取浏览器登录凭据。
 
 - beatmapId、beatmapsetId、keyCount、stars、bpm、length、od、lnShare、status、playCount、dan.value、dan.label 等按接口映射。lnShare 转为百分数。段位范围使用数值阶梯，在单一 4K、6K 或 7K 时同时发送服务端段位条件，按返回的主段位再次检查。未单独提供 LN 副段位筛选。
-- primaryPattern 优先。缺省时用文档所述按强度排列的 patterns 第一项作为主键型。合并 patterns、skillsets 和 vibro 供多选。原标签保留在详情中。tech 显示为 Technical，lnrelease 显示为 Release。原始分类未指定的词不强行合并，例如 quadstream 不自动等同 Chordstream。
-- 仅在接口实际给出 patternStrengths 时显示其百分数，表示各模式的强度。没有主次顺序的社区标签不会凭空产生主键型。Tracker 无标签且本地有相应难度时，改用明确标注的本地估算。
-- 只把接口明确支持的主键型传到服务端，复杂组合在客户端逐难度计算。允许逐批加载，避免请求每一张谱面的详情。Tracker 未提供的评分、日期、收藏等会显示未知，能关联本机公开元数据缓存的日期除外。
+- 优先使用 primaryPattern。7K 缺省时取 patterns 第一项。4K 搜索列表经常缺少主键型，程序会保留原始 patterns、skillsets 和 vibro，不用第一项或最高评分猜测。tech 对应 Technical，lnrelease 对应 Release，lnHybrid 对应 Hybrid。4K 支持单独识别 Quadstream、Dumpstream、Handjack、LN Speed、LN Technical 和 LN Walls 等来源标签。
+- 4K 单独包含 Jack、Stream、Jumpstream、Handstream、Stamina、Chordjack、Technical 或 LN 时，除「次要键型」外均使用服务端主键型查询。列表缺少主键型时，显示「按查询匹配」，原始标签不变。此快速查询只覆盖该主键型，需要查次要键型时请在高级筛选中指定。多个标签不会从查询条件反推主键型。
+- 查看 4K 详情、筛选强度、次要键型以及涉及主键型的复杂组合时，按需访问 GET /api/public/v1/beatmaps?ids=，每批最多 25 张。只合并难度 ID、组 ID、键数匹配且未标记为未分析的详情。仅将 patternStrengths 中 0 到 1 之间的有效数值换算成百分数。强度与本地窗口覆盖率的含义不同。Tracker 没有标签时，允许使用同一难度的本地估算并标明来源。
+- [Tracker API 额度](https://mania-tracker.com/developers)按密钥限制，批量详情按难度数扣减额度。客户端在 61 秒内最多消耗 58 个额度，短期内最多缓存 600 条详情，9 分钟后过期。普通翻页不逐张补查。精细筛选可点「停止」取消。评分、日期和收藏等无数据时保留未知，日期可以关联本机公开元数据缓存。
 - 1.1 读取 total 和 totalCapped 计算可访问的总页数。全选时按顺序补齐缺失的批次。翻页时复用一分钟内已读取的批次，跨页勾选保留在当前搜索中。联网测试覆盖首页、相邻页、跳页和末页，见[测试记录](TESTS.md)。
 
 ## 个人实力

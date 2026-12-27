@@ -170,12 +170,14 @@ public static class Analyzer
             var intervals = new List<int>();
             var lanes = new int[keys];
             var held = new int[keys];
-            int streak = 0, maxStreak = 0;
+            int streak = 0, maxStreak = 0, quads = 0, handJacks = 0;
+            int[] laneStreak = new int[keys];
             for (int j = lo; j < hi; j++)
             {
                 var row = rows[j];
                 int time = row[0].Time;
                 notes += row.Length;
+                if (keys == 4 && row.Length == 4) quads++;
                 if (row.Length >= 2)
                     chords++;
                 if (row.Length >= 3)
@@ -186,7 +188,26 @@ public static class Analyzer
                 {
                     int dt = time - rows[j - 1][0].Time;
                     intervals.Add(dt);
-                    bool jack = dt <= 250 && row.Any(n => rows[j - 1].Any(m => m.Col == n.Col));
+                    var prevRow = rows[j - 1];
+                    bool jack = dt <= 250 && row.Any(n => prevRow.Any(m => m.Col == n.Col));
+                    if (keys == 4)
+                    {
+                        // Adjacent dense chords can be forced to share columns on
+                        // four lanes. Count repeated chords and persistent fingers,
+                        // not unavoidable overlap alone, as evidence of a jack.
+                        int shared = 0, longest = 0;
+                        for (int col = 0; col < 4; col++)
+                        {
+                            bool same = dt <= 250 && row.Any(n => n.Col == col) && prevRow.Any(n => n.Col == col);
+                            laneStreak[col] = same ? laneStreak[col] + 1 : 0;
+                            if (same) shared++;
+                            longest = Math.Max(longest, laneStreak[col]);
+                        }
+                        bool repeated = shared >= 2 && row.Length == prevRow.Length && shared == row.Length;
+                        if (repeated && row.Length == 3) handJacks++;
+                        int forced = Math.Max(0, row.Length + prevRow.Length - 4);
+                        jack = repeated || shared > forced || longest >= 3;
+                    }
                     if (jack)
                     {
                         repeat++;
@@ -241,6 +262,7 @@ public static class Analyzer
                 Add("Shield");
             if (anchor >= 2 && notes - holds >= 5)
                 Add("Anchor");
+            if (keys == 4 && handJacks / (r - 1) >= .46) Add("Handjack");
             if (rep >= .46 && ch >= .45)
                 Add("Chordjack");
             if (rep >= .46 || maxStreak >= 4)
@@ -249,11 +271,15 @@ public static class Analyzer
                 Add("Speedjack");
             if (veryFast / (r - 1) >= .55 && maxStreak >= 4)
                 Add("Vibro");
-            if (rep >= .10 && rep < .46 && maxStreak <= 2)
-                Add("Minijack");
+            bool mini = rep >= .10 && rep < .46 && maxStreak <= 2;
+            if (mini && keys != 4) Add("Minijack");
             if (ln < .5 && rep < .46 && rate >= 3)
             {
-                if (ch >= .63)
+                if (keys == 4 && quads / r >= .16)
+                    Add("Quadstream");
+                else if (keys == 4 && triples / r >= .16)
+                    Add("Handstream");
+                else if (ch >= .63)
                     Add("Chordstream");
                 else if (triples / r >= .16)
                     Add("Handstream");
@@ -262,6 +288,8 @@ public static class Analyzer
                 else
                     Add("Stream");
             }
+            // On 4K the underlying stream takes precedence over isolated short repeats in a tie.
+            if (mini && keys == 4) Add("Minijack");
             if (brackets / r >= .35 && keys >= 6)
                 Add("Bracket");
             if (rate >= 10 && rep < .45)

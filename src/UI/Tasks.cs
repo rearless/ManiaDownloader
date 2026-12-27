@@ -109,7 +109,7 @@ public partial class MainView
                 actions.Children.Add(Btn("导入", () => _ = vm.Import([(j.Output, j.Id)])));
             }
             var text = Col(T($"{j.Map.Title}    ·    {j.Map.Artist}", 15, Light, true).Tip(j.Output),
-                T($"{j.When}    /    谱面组 {(j.Map.Set > 0 ? j.Map.Set : "本地")}    {j.Message}", 12, Muted).Space(0, 6).Tip(j.Message));
+                T($"{j.ModeLabel}    {j.When}    /    谱面组 {(j.Map.Set > 0 ? j.Map.Set : "本地")}    {j.Message}", 12, Muted).Space(0, 6).Tip(j.Message));
             if (j.State == "获取中")
             {
                 var p = new ProgressBar { Maximum = 100, Height = 4, Foreground = B(Pink), Background = B(Input), BorderThickness = new Thickness(0) };
@@ -211,6 +211,11 @@ public partial class MainView
             png.Frames.Add(BitmapFrame.Create(bmp));
             using var stream = File.Create(Path.Combine(preview!, name + ".png"));
             png.Save(stream);
+        }
+        if (App.FourCheck)
+        {
+            await FourWindowTest(Save);
+            return;
         }
         if (App.PackCheck)
         {

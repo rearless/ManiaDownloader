@@ -143,7 +143,7 @@ public sealed partial class Session
     FileSystemWatcher? gameWatcher;
     string gameRoot="";
     public bool WatchingGame=>gameWatcher!=null;
-    public Job? NextOfficialJob()=>Jobs.LastOrDefault(x=>x.State=="待获取" && x.Map.Set>0 && !Index.InLazer(x.Map));
+    public Job? NextOfficialJob()=>Jobs.LastOrDefault(x=>x.State=="待获取" && x.Map.Set>0 && !x.Modes().All(Index.InLazer));
     readonly ConcurrentDictionary<string,long> gameCandidates=new(StringComparer.OrdinalIgnoreCase);
     Dictionary<string,(long size,long stamp)> inboxSeen=new(StringComparer.OrdinalIgnoreCase);
     bool readingInbox;
@@ -189,7 +189,7 @@ public sealed partial class Session
     }
     public void ReviewInbox() => inboxSeen = new(StringComparer.OrdinalIgnoreCase);
 
-    static (int set,int id)? ReadNewMap(string file)
+    static (int set,int id,int keys)? ReadNewMap(string file)
     {
         var info=new FileInfo(file);
         if(!info.Exists || info.Length is <20 or >16777216 || info.Attributes.HasFlag(FileAttributes.ReparsePoint))return null;
@@ -201,7 +201,7 @@ public sealed partial class Session
         byte[] data=new byte[info.Length];
         input.ReadExactly(data);
         var map=Analyzer.Parse(data,file,true,false);
-        return map!=null ? (map.Set,map.Id) : null;
+        return map!=null ? (map.Set,map.Id,map.Keys) : null;
     }
 
     static bool CanReceivePack(Job job) => job.Map.Set > 0 &&
@@ -229,7 +229,7 @@ public sealed partial class Session
         try
         {
             var files=new Dictionary<string,string>();
-            var installed=new List<(int set,int id)>();
+            var installed=new List<(int set,int id,int keys)>();
             var seen=new Dictionary<string,(long size,long stamp)>(StringComparer.OrdinalIgnoreCase);
             await Task.Run(()=>
             {
@@ -297,24 +297,24 @@ public sealed partial class Session
                 foreach(var entry in seen)inboxSeen[entry.Key]=entry.Value;
             }
             if(files.Count==0 && installed.Count==0 && arrivals.Count==0)return;
+            foreach (var hit in installed) Index.MarkInstalled(hit.set, hit.id, hit.keys);
             bool changed=false;
             foreach(var j in Jobs.Where(CanReceivePack))
             {
-                if(j.State=="待获取" && installed.FirstOrDefault(m=>m.set==j.Map.Set) is {set:>0} hit)
+                if(j.State=="待获取" && installed.Any(m=>m.set==j.Map.Set) && j.Modes().All(Index.InLazer))
                 {
-                    Index.MarkInstalled(hit.set,hit.id);
                     j.State="已确认";j.Message="已在 lazer 识别到该谱面组";
                     j.ImportWhenReady=false;
                 }
                 else if(files.TryGetValue(j.Id,out var path))
                 {
-                    if(Index.InLazer(j.Map)) {j.State="已跳过";j.Message="游戏中已有";}
+                    if(j.Modes().All(Index.InLazer)) {j.State="已跳过";j.Message="游戏中已有";}
                     else if(j.ImportWhenReady || j.Pack is { Browser: true } || Transfer.Inside(path,Config.Destination))
                     {
                         j.ImportFile=path;
                         if (j.Pack is { Browser: true }) j.Output = path;
                         if(j.ImportWhenReady || j.Pack == null && Config.AutoImport)j.State="待导入";
-                        else {j.Output=path;j.State="已保存";Index.MarkSaved(j.Map);}
+                        else {j.Output=path;j.State="已保存";Index.MarkSaved(j);}
                         j.Message="已接收并校验 .osz";
                     }
                     else

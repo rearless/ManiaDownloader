@@ -91,6 +91,7 @@ public record Chart
     {
         get; init;
     }
+    public bool MainFromSearch { get; init; }
     public string[] Tags { get; init; } = [];
     public string[] Raw { get; init; } = [];
     public Dictionary<string, double> Strength { get; init; } = [];
@@ -113,16 +114,34 @@ public record Chart
     }
     [JsonIgnore] public string Key => Id > 0 ? "b" + Id : "h" + Hash;
     [JsonIgnore] public string SetKey => Set > 0 ? "s" + Set : Path is not null ? "p" + Path : Key;
+    // A set may contain charts for several key counts. A partial library entry
+    // covers sibling difficulties of its mode only, while transfers group by set.
+    [JsonIgnore] public string ModeKey => Keys > 0 ? $"{SetKey}@{Keys}" : SetKey;
     [JsonIgnore] public string Length => Seconds is double t ? $"{(int)t / 60}:{(int)t % 60:00}" : "—";
     [JsonIgnore] public string StarText => Stars is double s ? (Estimated ? "≈" : "") + s.ToString("0.00") : "—";
     public static string Val(double? n, string suffix = "") => n?.ToString("0.##") + (n == null ? "—" : suffix);
     public static string[] Patterns => "Stream Jumpstream Handstream Chordstream Jack Chordjack Speedjack Minijack Bracket Delay Technical Stamina Speed Vibro LN Hybrid Release Inverse Shield Anchor SV Reading Mixed".Split();
+    public static readonly string[] FourPatterns =
+        ["Jumpstream", "Handstream", "Stream", "Chordjack", "Jack", "Technical", "Stamina", "LN",
+         "Quadstream", "Dumpstream", "Handjack", "LN Speed", "LN Technical", "LN Walls"];
+    public static IEnumerable<string> Options(int keys) => keys == 4
+        ? FourPatterns.Union(Patterns) : keys == 0 ? Patterns.Union(FourPatterns) : Patterns;
+    public static string[] Quick(int keys) => keys == 4
+        ? ["Stream", "Jumpstream", "Handstream", "Chordjack", "Jack", "Stamina", "LN"]
+        : ["Stream", "Chordstream", "Jack", "Technical", "Stamina", "LN", "SV"];
     public static string Canon(string tag)
     {
         string t = tag.Trim().Split('/').Last().ToLowerInvariant().Replace(" ", "").Replace("-", "").Replace("_", "");
         return t switch
         {
             "tech" => "Technical",
+            "quadstream" => "Quadstream",
+            "dumpstream" => "Dumpstream",
+            "handjack" => "Handjack",
+            "lnspeed" => "LN Speed",
+            "lntechnical" => "LN Technical",
+            "lnwalls" => "LN Walls",
+            "lnhybrid" => "Hybrid",
             "lnrelease" => "Release",
             "lninverse" => "Inverse",
             "lnshield" => "Shield",
@@ -203,13 +222,33 @@ public record Preset(string Name, Filter Filter, int Random = 0)
         new("7K 耐力练习",new(){Include=["Stamina"],Seconds=new(180)}),
         new("7K 纯米练习",new(){Ln=new(null,Math.BitDecrement(5d))}),
         new("7K 长条练习",new(){Ln=new(Math.BitIncrement(50d))}),
-        new("7K 综合练习",new(),100)];
+        new("7K 综合练习",new(),100), ..FourDefaults()];
+    public static Preset[] FourDefaults() => [
+        new("4K 单押练习", new(){ Keys=4, Include=["Stream"] }),
+        new("4K 双押练习", new(){ Keys=4, Include=["Jumpstream"] }),
+        new("4K 三押练习", new(){ Keys=4, Include=["Handstream"] }),
+        new("4K 纵连练习", new(){ Keys=4, Include=["Jack"], Stars=new(4,5.5) }),
+        new("4K 多押纵连", new(){ Keys=4, Include=["Chordjack"] }),
+        new("4K 技术练习", new(){ Keys=4, Include=["Technical"] }),
+        new("4K 耐力练习", new(){ Keys=4, Include=["Stamina"], Seconds=new(180) }),
+        new("4K 纯米练习", new(){ Keys=4, Ln=new(null,Math.BitDecrement(5d)) }),
+        new("4K 长条练习", new(){ Keys=4, Ln=new(Math.BitIncrement(50d)) }),
+        new("4K 综合练习", new(){ Keys=4 }, 100)];
+    public static List<Preset> Load(Store store)
+    {
+        var saved = store.Read<List<Preset>?>("presets", null);
+        if (saved == null) return Defaults();
+        if (!store.Read("four-presets-v1", false))
+            saved.AddRange(FourDefaults().Where(p => !saved.Any(old => old.Name == p.Name)));
+        return saved;
+    }
 }
 [JsonConverter(typeof(JsonStringEnumConverter<ChartRoute>))]
 public enum ChartRoute { SayoOnly, OfficialOnly, OfficialFirst, SayoFirst }
 
 public record Settings
 {
+    public int PreferredKeys { get; set; } = 7;
     public string Game { get; set; } = "";
     public string DataFolder { get; set; } = "";
     public string Library { get; set; } = "";
@@ -295,6 +334,7 @@ public class Store
     {
         var path = Path.Combine(AppContext.BaseDirectory, "defaults.json");
         var s = Read("settings", File.Exists(path) ? JsonSerializer.Deserialize<Settings>(File.ReadAllText(path)) ?? new() : new Settings());
+        s.PreferredKeys = Read("preferred-keys", s.PreferredKeys) == 4 ? 4 : 7;
         s.Detect();
         return s;
     }

@@ -1,0 +1,264 @@
+PASS 1  OAuth cancel releases loopback
+PASS 2  OAuth denial never exchanges a code
+PASS 3  OAuth real loopback validates state, duplicate fields, missing code and identity
+PASS 4  OAuth DPAPI protects client and session in SQLite
+PASS 5  restored account refreshes once across concurrent profile requests
+PASS 6  401 rotates token once and supports numeric username
+PASS 7  modern and older score fields, mods and fails
+PASS 8  personal score lookup and missing record
+PASS 9  only a confirmed empty score array is counted as no online scores
+PASS 10  unknown maps stay separate
+PASS 11  official search uses mode and numeric filters, excludes non-mania
+PASS 12  opaque cursor retained when loading next page
+PASS 13  practice recommendation by key count, distinct charts, passed scores and known patterns
+PASS 14  online recommendations exclude seen and mismatched maps and prioritize weak tags
+PASS 15  review excludes failed plays and exact 95 percent, no rating for missing keys
+PASS 16  logout revokes and removes saved credentials
+PASS 17  invalid refresh asks for new authorization
+PASS 18  rate limited logout still clears local credential
+PASS 19  Windows protected settings
+PASS 20  stream / rolling NPS / rice
+PASS 21  same column jack
+PASS 22  rotating chords
+PASS 23  overlapping holds
+PASS 24  fast repeat
+PASS 25  4K columns
+PASS 26  ignore malformed input
+PASS 27  7K primary + range + exclusion
+PASS 28  secondary separation
+PASS 29  AND / OR
+PASS 30  unknown fields stay unknown
+PASS 31  date inclusive / keyword / status / percentage
+PASS 32  strict LN presets
+PASS 33  tracker response contract (fixture)
+PASS 34  authorized package indexing independent of ownership
+PASS 35  no file source
+PASS 36  match by set
+PASS 37  cancel preserves resumable prefix
+PASS 38  resume and checksum / original preserved
+PASS 39  never overwrite
+PASS 40  owned set excludes sibling difficulties
+PASS 41  changed prefix recovered
+PASS 42  CRC failure
+PASS 43  game storage write guard
+PASS 44  shift select
+PASS 45  ctrl toggle
+PASS 46  random distinct sets
+PASS 47  coalesce difficulties
+PASS 48  queue persistence
+PASS 49  lazer arguments with injectable launch (no game writes)
+PASS 50  no early clean
+PASS 51  only confirmed staging copy removed in simulated game directory
+PASS 52  skip existing in actual queue
+PASS 53  installed separate from saved
+PASS 54  already installed skips manual import
+PASS 55  automatic queue through staged dispatch
+PASS 56  immediate dedup and preservation
+PASS 57  outstanding imports persist
+PASS 58  coverage bounded
+PASS 59  2 timed retries
+PASS 60  7K default; preserve user presets and merge missing 4K entries
+PASS 61  remember 4K on restart and respect deleted practice presets
+PASS 62  all ten practice presets target 4K only
+PASS 63  four columns and equal hand load
+PASS 64  4K jumpstream preset matches double/single alternation
+PASS 65  forced overlap in 4K chords is not automatically a jack
+PASS 66  4K repeated chords and repeated hands
+PASS 67  4K quadstream with alternating single rows
+PASS 68  4K fast single-column repeats
+PASS 69  strict LN boundaries and no 7K leakage
+PASS 70  4K primary and ordinary searches avoid expensive detail batches
+PASS 71  4K detected tags kept separate from absent primary field
+PASS 72  4K query provenance; no fabricated raw tag or wrong mode
+PASS 73  detail batch ignores wrong set, mode and invalid strengths
+PASS 74  4K primary, secondary, strength and exclusion
+PASS 75  7K installation does not hide the 4K member of a mixed set
+PASS 76  4K exclude-owned keeps uninstalled key modes
+PASS 77  4K-only bulk import after 7K history preserves older job and dispatches once
+PASS 78  mixed set keeps both requested modes in one job
+PASS 79  wrong key count rejected for secondary difficulty
+PASS 80  both modes installed after 4K arrives
+PASS 81  bulk starts with no checkboxes after a jump
+PASS 82  failed middle page never commits partial results
+PASS 83  cancel leaves queue unchanged and pages resumable
+PASS 84  filters reapplied across all pages and installed set skipped
+PASS 85  one job per matching set, including last page
+PASS 86  pause stops remaining import batches including missing packages
+PASS 87  staged dispatch in batches of 30 with global auto import off
+PASS 88  damaged and wrong-version packages isolated from good saved and authorized packages
+PASS 89  missing source preserves intent, original files and global preferences unchanged
+PASS 90  waiting import intent survives restart
+PASS 91  one folder scan automatically sends newly matched packages
+PASS 92  already sent and installed sets never resubmitted
+PASS 93  public catalog loads all pages regardless of partial selection
+PASS 94  209-page simulated search retains all 5000 missing sets once without fake submissions
+PASS 95  WebDAV password is protected before persistence
+PASS 96  reject cleartext remote URLs, embedded credentials and query strings
+PASS 97  directory listing isolates the authorized origin and direct .osz children
+PASS 98  real loopback PROPFIND with dedicated credentials, no browser cookies
+PASS 99  interrupted GET automatically retries using Range and If-Range
+PASS 100  existing pending queue downloads, verifies and separates save-only from automatic import
+PASS 101  unmatched items retained and remote availability exposed to filters
+PASS 102  library settings restored and tracker token isolated
+PASS 103  malformed partial content rejected
+PASS 104  server ignoring range restarts safely
+PASS 105  wrong difficulty blocks save and import
+PASS 106  missing online file distinguished from authorization failure
+PASS 107  library stops without redirect or repeated authorization on 401
+PASS 108  library stops without redirect or repeated authorization on redirect
+PASS 109  browser inbox stages only the matching queue item, preserves original
+PASS 110  inbox does not duplicate and official sequence skips submitted jobs
+PASS 111  official website and lazer detail arguments generated from IDs
+PASS 112  simulated lazer file arrival confirms group without resubmission
+PASS 113  chart cache excluded from ownership and old queue opt-in
+PASS 114  two cached charts, pending audio, no submission
+PASS 115  SayoBot opt-in and waiting status persisted
+PASS 116  reject unsafe audio reference
+PASS 117  reject mismatched cached set
+PASS 118  cancel before reading chart cache
+PASS 119  no ambiguous audio lookup in library root
+PASS 120  re-match local audio and send just one verified set through injected launcher
+PASS 121  two difficulties and one unmodified supplied file in .osz
+PASS 122  existing .osz protected
+PASS 123  keep all virtual track charts pending a complete package
+PASS 124  standalone chart has local analysis but no ownership or package
+PASS 125  Songs folder notification resolves and auto-submits only the matching set
+PASS 126  two matching Songs directories never bind an arbitrary audio file
+PASS 127  disable without deleting staged output
+PASS 128  SayoBot redirects restricted to expected HTTPS chart name
+PASS 129  1.5 profiles keep SayoBot-only network consent
+PASS 130  wrong keys or ID trigger fallback, share set metadata and validate each difficulty
+PASS 131  only validated responses enter the shared cache
+PASS 132  switching chart sources reuses verified cache offline
+PASS 133  missing SayoBot metadata falls back to official IDs once per chart
+PASS 134  single source never redirects or contacts a fallback
+PASS 135  failed sources reported together without caching invalid bytes
+PASS 136  cancel stops fallback immediately
+PASS 137  Retry-After is isolated to one source and does not block the next difficulty
+PASS 138  timeout switches provider and avoids a second stall
+PASS 139  single-source cooldown remains cancellable
+PASS 140  one unavailable source and one missing chart do not pause unrelated jobs
+PASS 141  OPP temporary files, stale sets and wrong key modes ignored
+PASS 142  valid OPP archive takes priority before chart requests, preserving the original
+PASS 143  chart source choice persists
+PASS 144  automatic inbox matching leaves paused jobs untouched
+PASS 145  synthetic archive, video parameters and progress for sayobot
+PASS 146  synthetic archive, video parameters and progress for osudirect
+PASS 147  synthetic archive, video parameters and progress for nekoha
+PASS 148  synthetic archive, video parameters and progress for catboy
+PASS 149  synthetic archive, video parameters and progress for nerinyan
+PASS 150  synthetic archive, video parameters and progress for hinai
+PASS 151  all seven choices, Hinai and browser only when selected
+PASS 152  valid existing file reused without a network call
+PASS 153  invalid existing file never overwritten
+PASS 154  fallback rejects missing difficulty, external redirect, 404 and decodes valid JSON
+PASS 155  approved HTTPS node followed without credentials
+PASS 156  strict source does not fall back on wrong set
+PASS 157  cancellation removes partial and prevents other mirrors
+PASS 158  mirror Retry-After affects only the limited provider during fallback
+PASS 159  waiting for a strict mirror respects pause without consuming retries
+PASS 160  update existing task, save-only overrides global auto import, source and directory persist
+PASS 161  explicit import overrides global save-only with an injected launcher
+PASS 162  paused browser save-only task does not consume a new archive
+PASS 163  browser option accepts verified local archive only and respects save-only
+PASS 164  changing a paused job switches the source, video setting and destination without duplicating the job
+PASS 165  capped set count determines 209 display pages
+PASS 166  pair of 24-set pages in one request
+PASS 167  direct jump to final eight sets
+PASS 168  cached back navigation
+PASS 169  expired navigation cache is refreshed
+PASS 170  range check before network
+PASS 171  cancel keeps prior page
+PASS 172  set count boundary 0
+PASS 173  set count boundary 1
+PASS 174  set count boundary 24
+PASS 175  set count boundary 25
+PASS 176  set count boundary 48
+PASS 177  set count boundary 49
+PASS 178  set count boundary 5000
+PASS 179  failed jump keeps page and selection
+PASS 180  retry recovers with intermediate gap
+PASS 181  reject mismatched response
+PASS 182  load all after random jump covers all intervening batches
+PASS 183  pick across batches
+PASS 184  shift selects displayed indexes only
+PASS 185  fresh query resets stale totals and selection
+PASS 186  interrupted bulk read is resumable
+PASS 187  resume only fills gaps
+PASS 188  empty client-side page retains server navigation
+PASS 189  lazer account read-only, numeric names preserved
+PASS 190  missing game configuration allows manual entry
+PASS 191  lookup by username and numeric ID
+PASS 192  invalid account paths rejected
+PASS 193  profile headline kept separate from MSD Overall
+PASS 194  independent dan ratings and clear-window samples
+PASS 195  provisional and missing ratings kept distinct, new patterns retained
+PASS 196  unrated player does not get fictional scores
+PASS 197  history ordered by true timestamp with unmodified values
+PASS 198  wrong mode history rejected
+PASS 199  plays isolate modes, rates, accuracy and feed-specific timestamps
+PASS 200  other player's scores rejected
+PASS 201  missing API key handled locally
+scan 4.76s, maps 3514 4K 910 7K 2334, community 5757, dates 241492, errors 0
+local ownership: 3345 library entries, 169 chart cache entries, 169 without an owned match
+PASS 202  real local mania ownership
+PASS 203  standalone charts require a matching owned difficulty or same-key set
+PASS 204  cache read only
+PASS 205  local 4K per-hand load and note counts
+4K local preset hits: 4K 单押练习=355, 4K 双押练习=747, 4K 三押练习=278, 4K 纵连练习=47, 4K 多押纵连=66, 4K 技术练习=333, 4K 耐力练习=161, 4K 纯米练习=353, 4K 长条练习=24, 4K 综合练习=910
+direct results 115  tagged 49  LN 115
+PASS 206  live search 7k + stars + bpm
+PASS 207  live second batch distinct
+PASS 208  live title search
+completed 208
+4K sets 5000, capped True, pages 209, batch charts 200
+4K raw patterns: dumpstream, jack, lnspeed, lntechnical, lnwalls, quadstream, speed, stamina, tech
+4K raw strengths:
+4K page 1 | 24 sets | 98 matching difficulties
+PASS 1  Tracker 4K page 1
+4K page 2 | 24 sets | 102 matching difficulties
+PASS 2  Tracker 4K page 2
+4K page 9 | 24 sets | 89 matching difficulties
+PASS 3  Tracker 4K page 9
+4K page 209 | 8 sets | 31 matching difficulties
+PASS 4  Tracker 4K page 209
+4K JS: 79 rows, 79 with dan, 0 with strengths
+PASS 5  Tracker 4K primary Jumpstream query
+PASS 6  public search 4K + stars + status
+PASS 7  4K detail batch confirms server pattern and strengths
+PASS 8  public chart text only, no audio, no game
+4K chart 971561/2034201: 2160 notes | local tags Stamina, Jumpstream, Speed, Hybrid, Minijack, LN, Stream, SV
+PASS 9  live 4K ID and analysis verified
+PASS 1  login setup displays callback and guards empty secret
+PASS 2  official profile and best plays rendered
+PASS 3  official score links to existing seven-source dialog
+PASS 4  review applies strict accuracy cutoff
+PASS 5  map detail personal score displayed
+PASS 6  official practice results use key-specific range and stop without a cursor
+PASS 7  practice view separates key counts
+PASS 8  official search and confirmed empty scores
+PASS 9  disconnect during load cancels requests and clears profile
+OAuth UI | completed 9
+PASS 1  cancel keeps window and transfer active
+PASS 2  Escape dismisses only the prompt
+PASS 3  close then minimize leaves main window open
+PASS 4  download finishes while minimized
+PASS 5  cancel while minimized preserves the taskbar state
+PASS 6  exit after restore closes and persists pending jobs for restart
+Close UI | completed 6
+4K UI | switched 7K to 4K, cleared selection | 209 pages | 200 initial rows
+4K UI | Jumpstream preset 79 difficulties
+4K UI | reset retained key count
+4K UI | 4K player profile, history and scores isolated
+4K UI | restored 7K results
+remote 420, visible 331, local 3537, exercise 2, selected 2,
+page 1/209 | sets 24 | rows 96 | selected 1 | requests 1
+page 2/209 | sets 24 | rows 82 | selected 2 | requests 1
+page 9/209 | sets 24 | rows 78 | selected 3 | requests 2
+page 209/209 | sets 8 | rows 29 | selected 4 | requests 3
+page 1/209 | sets 24 | rows 96 | selected 3 | requests 3
+bulk UI | server sets 303 | pages 13 | batches 7 | selected 0 | matching charts 320 | waiting sets 303 | submitted 0
+Network UI | queue, SayoBot, WebDAV settings and compact layout ok
+Player UI | key modes 3 | default 7K | skills and history ok | scores ok
+Player UI | switch key count and compact layout ok
+Player UI | account by ID, saved override and missing key ok

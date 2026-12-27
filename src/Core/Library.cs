@@ -70,32 +70,38 @@ public class LibraryIndex
     readonly HashSet<string> installed = [];
     public bool InLazer(Chart c)
     {
-        lock(installed) return installed.Contains(c.SetKey) || installed.Contains(c.Key);
+        lock(installed) return installed.Contains(c.ModeKey) || installed.Contains(c.Key);
     }
-    public void MarkInstalled(int set,int id)
+    public void MarkInstalled(int set,int id,int keys)
     {
+        var chart = new Chart { Set=set, Id=id, Keys=keys };
         lock(installed)
         {
-            if(set>0)installed.Add("s"+set);
-            if(id>0)installed.Add("b"+id);
+            if(set>0) { installed.Add(chart.SetKey); installed.Add(chart.ModeKey); }
+            if(id>0) installed.Add(chart.Key);
         }
-        MarkSaved(new Chart { Set=set, Id=id });
+        MarkSaved(chart);
+    }
+    public void MarkSaved(Job job)
+    {
+        foreach (var target in job.Modes()) MarkSaved(target);
     }
     public void MarkSaved(Chart c)
     {
         lock (owned)
         {
             owned.Add(c.SetKey);
+            owned.Add(c.ModeKey);
             ownedIds.Add(c.Key);
         }
     }
     public bool Has(Chart c)
     {
         lock (owned)
-            return owned.Contains(c.SetKey) || ownedIds.Contains(c.Key);
+            return owned.Contains(c.ModeKey) || ownedIds.Contains(c.Key);
     }
-    public Chart? Package(Chart c) => bySet.GetValueOrDefault(c.SetKey);
-    public string? SavedPackage(Chart c) => savedPackages.GetValueOrDefault(c.SetKey);
+    public Chart? Package(Chart c) => bySet.GetValueOrDefault(c.ModeKey);
+    public string? SavedPackage(Chart c) => savedPackages.GetValueOrDefault(c.ModeKey);
     public Chart Enrich(Chart c)
     {
         var saved = byId.GetValueOrDefault(c.Key);
@@ -137,12 +143,13 @@ public class LibraryIndex
             if (c.Owned)
             {
                 index.owned.Add(c.SetKey);
+                index.owned.Add(c.ModeKey);
                 index.ownedIds.Add(c.Key);
                 if (c.Path?.EndsWith(".osz", StringComparison.OrdinalIgnoreCase) == true)
-                    index.savedPackages[c.SetKey] = c.Path;
+                    index.savedPackages[c.SetKey] = index.savedPackages[c.ModeKey] = c.Path;
             }
             if (c.Available)
-                index.bySet[c.SetKey] = c;
+                index.bySet[c.SetKey] = index.bySet[c.ModeKey] = c;
             if (!index.byId.TryGetValue(c.Key, out var prev) || c.Available || c.Owned && !prev.Owned && !prev.Available)
                 index.byId[c.Key] = c;
         }
@@ -170,7 +177,7 @@ public class LibraryIndex
                 while (reader.Read())
                 {
                     string tag = reader.GetString(1);
-                    if (Chart.Patterns.Contains(Chart.Canon(tag)))
+                    if (Chart.Options(0).Contains(Chart.Canon(tag)))
                         pairs.Add((reader.GetInt32(0), tag));
                 }
                 Community = pairs.GroupBy(p => p.id).ToDictionary(g => g.Key, g => g.Select(p => p.tag).Distinct().ToArray());
@@ -184,7 +191,7 @@ public class LibraryIndex
     }
     public static LibraryIndex Scan(Settings s, Store store, Action<string> report, CancellationToken token, LibraryIndex? metadata = null)
     {
-        var cache = store.Read("scan-v3", new Dictionary<string, CachedFile>());
+        var cache = store.Read("scan-v4", new Dictionary<string, CachedFile>());
         var next = new System.Collections.Concurrent.ConcurrentDictionary<string, CachedFile>();
         var all = new List<(string path, bool owned, bool lazer)>();
         int invalid = 0;
@@ -254,12 +261,13 @@ public class LibraryIndex
             catch (Exception e) when (e is not OperationCanceledException) { Interlocked.Increment(ref invalid); }
         });
         token.ThrowIfCancellationRequested();
-        store.Save("scan-v3", next);
+        store.Save("scan-v4", next);
         var index = Create(next.Values.SelectMany(v => v.Maps));
         index.Skipped = invalid;
         foreach (var map in all.Where(i => i.lazer).SelectMany(i => next.GetValueOrDefault("o" + i.path)?.Maps ?? []))
         {
             index.installed.Add(map.SetKey);
+            index.installed.Add(map.ModeKey);
             index.installed.Add(map.Key);
         }
         report("正在关联社区标签");

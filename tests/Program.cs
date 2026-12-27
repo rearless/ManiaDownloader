@@ -14,6 +14,13 @@ void Check(bool test, string label)
     Console.WriteLine($"PASS {++count}  {label}");
 }
 
+if (args.Contains("--settings-ui"))
+{
+    Console.WriteLine("Settings UI | " + root);
+    await SettingsUiTests.Run(store, Check).WaitAsync(TimeSpan.FromSeconds(35));
+    Console.WriteLine($"Settings UI | completed {count}");
+    return;
+}
 if (args.Contains("--oauth-ui"))
 {
     Console.WriteLine("OAuth UI | " + root);
@@ -81,6 +88,51 @@ if (args.Contains("--queue"))
     Check(websites==pending.Count && games==pending.Count && pending.Count>0,"current queue compatibility without starting any processes");
     return;
 }
+
+if (args.Contains("--four-live"))
+{
+    var profile = new Store(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManiaDownloader"), readOnly: true);
+    var settings = profile.LoadSettings();
+    var vm = new Session(store) { Config = new Settings { Secret = settings.Secret, DataFolder = Path.Combine(root, "empty"),
+        Destination = Path.Combine(root, "out"), SayoEnabled = true, ChartSource = ChartRoute.OfficialOnly } };
+    var filter = new Filter { Keys = 4 };
+    await vm.Search(filter, "Mania Tracker");
+    var tracker = vm.Tracker ?? throw new Exception(vm.Notice);
+    if (vm.Notice.Length != 0) throw new Exception(vm.Notice);
+    Console.WriteLine($"4K sets {tracker.Total}, capped {tracker.Capped}, pages {tracker.PageCount}, batch charts {vm.Remote.Count}");
+    Console.WriteLine("4K raw patterns: " + string.Join(", ",vm.Remote.SelectMany(c=>c.Raw).Distinct().Order()));
+    Console.WriteLine("4K raw strengths: " + string.Join(", ",vm.Remote.SelectMany(c=>c.Strength.Keys).Distinct().Order()));
+    foreach (int page in new[] { 1, 2, 9, tracker.PageCount })
+    {
+        await vm.GoToTracker(page-1);
+        var groups = tracker.PageSets();
+        var rows = vm.Remote.Where(c => groups.Contains(c.Set) && vm.Applied.Match(c)).ToList();
+        Console.WriteLine($"4K page {page} | {groups.Count} sets | {rows.Count} matching difficulties");
+        Check(vm.Notice == "" && tracker.Current == page-1 && rows.Count > 0 && rows.All(c => c.Keys == 4), $"Tracker 4K page {page}");
+    }
+    var js = filter with { Include = ["Jumpstream"], Role = "主键型" };
+    await vm.Search(js, "Mania Tracker");
+    var selected = vm.Remote.Where(js.Match).ToList();
+    Console.WriteLine($"4K JS: {selected.Count} rows, {selected.Count(c=>c.Dan.HasValue)} with dan, {selected.Count(c=>c.Strength.Count>0)} with strengths");
+    Check(selected.Count > 0 && selected.All(c => c.Keys == 4 && c.Main == "Jumpstream"), "Tracker 4K primary Jumpstream query");
+    var f = filter with { Stars = new(3.5,5.5), Status = ["Ranked","Loved"] };
+    await vm.Search(f, "公开目录");
+    var fromPublic = vm.Remote.Where(f.Match).ToList();
+    Check(fromPublic.Count > 0 && fromPublic.All(c=>c.Keys==4), "public search 4K + stars + status");
+    var verified = selected.Where(c=>c.Id>0 && c.Set>0).Take(4).ToList();
+    await TrackerCatalog.LoadFourDetails(verified,settings.Token(),default);
+    Check(verified.All(c=>c.Main=="Jumpstream" && !c.MainFromSearch && c.Strength.Count > 0), "4K detail batch confirms server pattern and strengths");
+    var m = verified.First();
+    var j = new Job { Map = m };
+    j.Include([m]);
+    Transfer.Resolve(j, new(), vm.Config);
+    Check(!await SayoCharts.Download(j,vm.Config,default), "public chart text only, no audio, no game");
+    var idx = LibraryIndex.Scan(vm.Config,store,_=>{},default);
+    var chart = idx.Maps.Single(c=>c.Id == m.Id && c.Set == m.Set);
+    Console.WriteLine($"4K chart {m.Set}/{m.Id}: {chart.Analysis?.Count} notes | local tags {string.Join(", ",chart.Tags)}");
+    Check(chart.Keys == 4 && chart.Analysis is {Count: > 0} && !chart.Owned && !File.Exists(j.Output), "live 4K ID and analysis verified");
+    return;
+}
 if (args.Contains("--tracker"))
 {
     var profile = new Store(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManiaDownloader"), readOnly: true);
@@ -114,9 +166,24 @@ if (args.Contains("--live"))
     Console.WriteLine("lazer detected " + File.Exists(settings.Game));
     var sw = Stopwatch.StartNew();
     var idx = LibraryIndex.Scan(settings, store, _ => { }, default);
-    Console.WriteLine($"scan {sw.Elapsed.TotalSeconds:0.00}s, maps {idx.Maps.Count} 7K {idx.Maps.Count(c => c.Keys == 7)}, community {idx.Community.Count}, dates {idx.Dates.Count}, errors {idx.Skipped} {idx.Warning}");
-    Check(idx.Maps.Count > 0 && idx.Maps.All(idx.Has), "real local mania ownership");
+    Console.WriteLine($"scan {sw.Elapsed.TotalSeconds:0.00}s, maps {idx.Maps.Count} 4K {idx.Maps.Count(c => c.Keys == 4)} 7K {idx.Maps.Count(c => c.Keys == 7)}, community {idx.Community.Count}, dates {idx.Dates.Count}, errors {idx.Skipped} {idx.Warning}");
+    // The default destination also contains standalone .osu files with no playable package.
+    bool TextCache(Chart c) => c.Path is string path && path.EndsWith(".osu",StringComparison.OrdinalIgnoreCase)
+        && Transfer.Inside(path, SayoCharts.Root(settings));
+    var playable = idx.Maps.Where(c => !TextCache(c)).ToArray();
+    var cacheOnly = idx.Maps.Where(TextCache).ToArray();
+    Console.WriteLine($"local ownership: {playable.Length} library entries, {cacheOnly.Length} chart cache entries, {cacheOnly.Count(c=>!idx.Has(c))} without an owned match");
+    Check(playable.Length > 0 && playable.All(c=>c.Owned && idx.Has(c)), "real local mania ownership");
+    Check(cacheOnly.All(c=> !c.Owned && (!idx.Has(c) || playable.Any(m=>m.Key==c.Key || m.ModeKey==c.ModeKey))),
+        "standalone charts require a matching owned difficulty or same-key set");
     Check(idx.Community.Count > 0, "cache read only");
+    var localFour = idx.Maps.Where(m => m.Keys == 4).ToArray();
+    if (localFour.Length > 0)
+    {
+        Check(localFour.All(c=>c.Analysis is { Count: > 0 } stats && Math.Abs(stats.Left + stats.Right - 100) < .01),
+            "local 4K per-hand load and note counts");
+        Console.WriteLine("4K local preset hits: " + string.Join(", ",Preset.FourDefaults().Select(p=>p.Name + "=" + localFour.Count(p.Filter.Match))));
+    }
     Console.WriteLine(string.Join(", ", idx.Maps.Where(c => c.Keys == 7).SelectMany(c => c.Tags).GroupBy(t => t).OrderByDescending(t => t.Count()).Select(t => t.Key + " " + t.Count())));
     var f = new Filter { Stars = new(5, 6.5), Bpm = new(160, 220), Status = ["Ranked", "Loved"] };
     var b = await new DirectCatalog().Page(f, 0, default);

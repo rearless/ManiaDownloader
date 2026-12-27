@@ -154,7 +154,7 @@ public partial class MainView
     {
         string[] labels = ["最佳成绩 BP", "最近游玩", "低于 95%", "练习建议"];
         var modes = best.Concat(recent).Select(x => x.Map.Keys).Where(x => x > 0).Distinct().Order().ToArray();
-        int section = 0, keys = 0;
+        int section = 0, keys = draft.Keys == 4 ? 4 : 0;
         void Draw()
         {
             var tabs = Row();
@@ -163,7 +163,7 @@ public partial class MainView
                 int n = i;
                 tabs.Children.Add(Toggle(labels[i], section == i, () => { section = n; Draw(); }).Space(0,0,6));
             }
-            var choices = new[] { "全部键数" }.Concat(modes.Select(k => k + "K"));
+            var choices = new[] { "全部键数" }.Concat(modes.Append(4).Append(7).Distinct().Order().Select(k => k + "K"));
             var byKeys = Choice(keys == 0 ? "全部键数" : keys + "K", choices, value =>
             {
                 keys = value == "全部键数" ? 0 : int.Parse(value[..^1]);

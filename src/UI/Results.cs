@@ -105,7 +105,8 @@ public partial class MainView
             var fav = vm.Favorites.Any(a => a.Key == c.Key);
             var heart = Btn("", () => Favorite(c), "Transparent", fav ? Pink : Muted, fav ? "\uEB52" : "\uEB51").Tip(fav ? "取消收藏" : "加入收藏");
             var name = T(c.Title, 14, Light, true).Tip(c.Title + "  /  " + c.Artist);
-            var diff = T($"{c.Artist}   ·   {c.Diff}   /   {c.Mapper}", 11.8, Muted).Space(0, 4).Tip($"{c.Keys}K   {c.Diff}   ·   {c.Mapper}");
+            string mode = c.Keys > 0 ? c.Keys + "K  ·  " : "";
+            var diff = T($"{mode}{c.Artist}   ·   {c.Diff}   /   {c.Mapper}", 11.8, Muted).Space(0, 4).Tip($"{c.Keys}K   {c.Diff}   ·   {c.Mapper}");
             var txt = Col(name, diff).Space(0, 0, 10);
             txt.VerticalAlignment = VerticalAlignment.Center;
             var pic = covers.Make(c, vm.Config.Covers, cards);
@@ -182,17 +183,26 @@ public partial class MainView
                 msg = "本页没有符合筛选的难度";
                 tip = "服务器按谱面组分页，排除已有、键型组合等条件会在本机进一步筛选。";
             }
+            bool tryTracker = vm.Applied.Keys == 4 && vm.Applied.Include.Length > 0 && Current is "公开目录" or OsuAccount.Source && !vm.Searching;
+            if (tryTracker) tip = "此来源可能缺少 4K 键型标签。可在 Mania Tracker 按主键型查找，或筛选已分析的本地谱面。";
             bool connect = Current == OsuAccount.Source && !vm.Osu.Connected && !vm.Searching;
             if (connect) { msg = "连接 osu! 账号"; tip = "授权后即可使用官网谱面搜索，也可以切换到公开目录。"; }
             var empty = Col(T(msg, 18, Light, true), Para(tip).Space(0, 9));
             if (connect) empty.Children.Add(Hot("前往授权", () => { if (ShowOsuLogin()) Run(); }).Space(0,12));
             empty.HorizontalAlignment = HorizontalAlignment.Center;
+            if (tryTracker && !connect)
+                empty.Children.Add(Btn("用 Tracker 查找 4K", () =>
+                {
+                    if (vm.Config.Secret == "") { SettingsPage(PreferenceTab.Account); Say("请先填写 Tracker 个人密钥"); return; }
+                    src = "Mania Tracker";
+                    Run();
+                }, Soft, Pink).Space(0, 10));
             if (tracker != null && !vm.Searching && tracker.Current + 1 < tracker.PageCount)
                 empty.Children.Add(Btn("查看下一页", () => GoToPage(tracker.Current + 1)).Space(0,12));
             else if (tracker == null && CanLoad && !vm.Searching)
                 empty.Children.Add(Btn("继续查找", () => _ = vm.Search(vm.Applied, src, true)).Space(0, 12));
             else if (Current == "授权文件库" && !vm.Searching)
-                empty.Children.Add(Btn("选择文件库", () => Navigate(6)).Space(0, 12));
+                empty.Children.Add(Btn("选择文件库", () => SettingsPage(PreferenceTab.Library)).Space(0, 12));
             list.Children.Add(empty.Space(0, 40));
         }
         scroll.Content = cards && count > 0 ? grid : list;
@@ -379,8 +389,38 @@ public partial class MainView
         Pair("段位", c.DanName == null ? Chart.Val(c.Dan) : c.DanName + "  " + Chart.Val(c.Dan), "Rating", Chart.Val(c.Rating));
         Pair("游玩", c.Plays?.ToString("N0") ?? "—", "收藏", c.Favs?.ToString("N0") ?? "—");
         Pair("发布时间", c.Date ?? "—", "上架时间", c.RankedDate ?? "—");
-        Pair("状态", c.Status ?? "—", "主键型", c.Main ?? "—");
+        Pair("状态", c.Status ?? "—", "主键型", c.MainFromSearch ? c.Main + "（按查询匹配）" : c.Main ?? "—");
         items.Children.Add(Rule().Space(0, 17, 0, 11));
+        if (c.Keys == 4 && c.Source == "Mania Tracker")
+        {
+            var rating = Para("", Light);
+            void UpdateRating(Chart map)
+            {
+                rating.Text = (map.Main != null && !map.MainFromSearch ? $"Tracker 主键型    {map.Main}\n" : "") +
+                    (map.Strength.Count == 0 ? "Tracker 未提供键型强度" :
+                    "Tracker 键型强度    " + string.Join("   ·   ", map.Strength.OrderByDescending(x => x.Value)
+                        .Select(x => $"{x.Key} {x.Value:0.#}%")));
+            }
+            items.Children.Add(rating.Space(0,0,0,9));
+            if (c.Strength.Count > 0) UpdateRating(c);
+            else
+            {
+                rating.Text = "正在读取 4K 主键型与强度…";
+                var cancel = new CancellationTokenSource();
+                d.Closed += (_,_) => { cancel.Cancel(); cancel.Dispose(); };
+                d.Loaded += async (_,_) =>
+                {
+                    try
+                    {
+                        var rows = new List<Chart> { c };
+                        await TrackerCatalog.LoadFourDetails(rows, vm.Config.Token(), cancel.Token);
+                        if (d.IsLoaded) UpdateRating(rows[0]);
+                    }
+                    catch (OperationCanceledException) { if (d.IsLoaded) rating.Text = "Tracker 详情请求超时"; }
+                    catch (Exception e) { if (d.IsLoaded) rating.Text = "Tracker 详情不可用 · " + e.Message; }
+                };
+            }
+        }
         items.Children.Add(Para(TagInfo(c) + (c.Tags.Length == 0 ? "未标注" : ""), Pink));
         if (c.Raw.Length > 0)
             items.Children.Add(Para((c.Source == "Mania Tracker" ? "Tracker 原始标签  " : "社区原始标签  ") + string.Join("  ·  ", c.Raw)).Space(0, 8));

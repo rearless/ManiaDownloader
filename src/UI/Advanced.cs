@@ -26,7 +26,7 @@ public partial class MainView
             }
             foreach (string role in new[] { "不限", "主键型", "次要键型" })
                 modes.Children.Add(Toggle(role, f.Role == role, () => { f.Role = role; ShowOptions(); }).Space(role == "不限" ? 16 : 0, 0, 6));
-            foreach (string tag in Chart.Patterns)
+            foreach (string tag in Chart.Options(f.Keys).Union(f.Include).Union(f.Exclude))
             {
                 bool yes = f.Include.Contains(tag), no = f.Exclude.Contains(tag);
                 var b = Btn((yes ? "+ " : no ? "− " : "") + tag, () =>
@@ -122,7 +122,7 @@ public partial class MainView
             else
                 vm.Presets[index] = preset;
             selectedPreset = -1;
-            vm.Store.Save("presets", vm.Presets);
+            vm.SavePresets();
             dlg.Close();
             if (tab == 5)
                 Presets();
@@ -177,9 +177,15 @@ public partial class MainView
         Detach(heading);
         var list = Col();
         list.Children.Add(Para("载入后使用当前搜索数据源。编辑时可以更改全部条件，再点击“更新预设”。").Space(0, 0, 0, 16));
-        for (int i = 0; i < vm.Presets.Count; i++)
+        var groups = Enumerable.Range(0, vm.Presets.Count)
+            .GroupBy(i => vm.Presets[i].Filter.Keys)
+            .OrderBy(g => g.Key == draft.Keys ? 0 : g.Key is 4 or 7 ? 1 : 2);
+        foreach (var group in groups)
         {
-            int n = i;
+            var title = group.Key == 0 ? "全部键数" : group.Key + "K 练习";
+            list.Children.Add(T($"{title}   ·   {group.Count()} 项", 14, group.Key == draft.Keys ? Pink : Light, true).Space(0,6,0,10));
+            foreach (int n in group)
+            {
             var p = vm.Presets[n];
             var f = p.Filter;
             string R(RangePair r) => $"{r.Min?.ToString("0.##") ?? "不限"} – {r.Max?.ToString("0.##") ?? "不限"}";
@@ -196,10 +202,11 @@ public partial class MainView
                     return;
                 vm.Presets.RemoveAt(n);
                 selectedPreset = -1;
-                vm.Store.Save("presets", vm.Presets);
+                vm.SavePresets();
                 Presets();
             }), Hot("载入", () => LoadPreset(n, false)).Space(10));
             list.Children.Add(Box(Dock(Col(T(p.Name, 15, Light, true), T(caption, 12, Muted).Space(0, 6).Tip(caption)), actions), Ui.Panel, 16).Space(0, 0, 5, 8));
+        }
         }
         content.Content = Frame(Scroll(list), heading).Space(26, 22, 26, 20);
     }

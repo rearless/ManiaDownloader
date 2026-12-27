@@ -14,6 +14,7 @@ class App : Application
 {
     internal static bool EndingSession { get; private set; }
     internal static bool SayoCheck { get; private set; }
+    internal static bool FourCheck { get; private set; }
     internal static bool PackCheck { get; private set; }
     [STAThread]
     public static void Main(string[] args)
@@ -23,7 +24,8 @@ class App : Application
         SayoCheck = args.Length == 2 && args[0] is "--ui-test-sayo" or "--ui-test-official" or "--ui-test-auto";
         PackCheck = args.Length == 2 && args[0] == "--ui-test-packs";
         bool playerCheck = args.Length == 2 && args[0] == "--ui-test-player";
-        bool trackerCheck = playerCheck || args.Length == 2 && args[0] == "--ui-test-tracker";
+        FourCheck = args.Length == 2 && args[0] == "--ui-test-four";
+        bool trackerCheck = FourCheck || playerCheck || args.Length == 2 && args[0] == "--ui-test-tracker";
         string? preview = args.Length == 2 && (PackCheck || SayoCheck || trackerCheck || args[0] == "--ui-test") ? Path.GetFullPath(args[1]) : null;
         var dir = preview ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManiaDownloader");
         using var mutex = new Mutex(true, "Local\\ManiaDownloader-" + (preview == null ? "main" : "test"), out var ok);
@@ -42,8 +44,8 @@ class App : Application
                 var profile = new Store(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManiaDownloader"), readOnly: true);
                 var settings = profile.LoadSettings();
                 session.Config = new Settings { Secret = settings.Secret, Source = playerCheck ? "本地谱库" : "Mania Tracker",
-                    Covers = !playerCheck && settings.Covers, AutoScan = false, Game = settings.Game,
-                    DataFolder = playerCheck ? settings.DataFolder : Path.Combine(dir, "empty-game"), Destination = Path.Combine(dir,"empty-output") };
+                    Covers = !playerCheck && !FourCheck && settings.Covers, AutoScan = false, Game = settings.Game,
+                    DataFolder = playerCheck || FourCheck ? settings.DataFolder : Path.Combine(dir, "empty-game"), Destination = Path.Combine(dir,"empty-output") };
             }
             if (SayoCheck || PackCheck)
                 session.Config = new Settings { Source = "本地谱库", AutoScan = false, Covers = false,

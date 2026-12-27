@@ -31,6 +31,8 @@ public partial class MainView : Window
         preview = previewPath;
         covers = new(vm.Store);
         src = vm.Config.Source;
+        draft = vm.Applied with { Keys = vm.Config.PreferredKeys == 4 ? 4 : 7 };
+        vm.Applied = draft with { };
         Title = "Mania Downloader";
         StyleWindow(this);
         Width = Math.Min(1376, SystemParameters.WorkArea.Width * .94);
@@ -77,6 +79,15 @@ public partial class MainView : Window
         keyword.KeyDown += (_, e) => { if (e.Key == Key.Return) Run(); };
         PreviewKeyDown += (_, e) =>
         {
+            if (settingsPanel != null)
+            {
+                if (e.Key == Key.Escape)
+                {
+                    settingsPanel.RequestClose();
+                    e.Handled = true;
+                }
+                return;
+            }
             if (bulkStop != null)
             {
                 if (e.SystemKey == Key.F4) return;
@@ -251,11 +262,13 @@ public partial class MainView : Window
         scanLabel.TextWrapping = TextWrapping.Wrap;
         scanLabel.MaxHeight = 49;
         bool game = File.Exists(vm.Config.Game);
-        var bottom = Col(Row(T("●", 10, game ? Green : Gold), T(game ? "osu! lazer 已检测" : "未检测到 lazer", 12, Light, true).Space(7)), scanLabel.Space(0, 7), Rule().Space(0, 16, 0, 12), T("Mania Downloader    1.8", 11, Muted)).Space(21, 0, 14, 20);
+        var bottom = Col(Row(T("●", 10, game ? Green : Gold), T(game ? "osu! lazer 已检测" : "未检测到 lazer", 12, Light, true).Space(7)), scanLabel.Space(0, 7), Rule().Space(0, 16, 0, 12), T("Mania Downloader    1.9", 11, Muted)).Space(21, 0, 14, 20);
         nav.Content = Frame(Scroll(links), null, bottom);
     }
     void Navigate(int n, bool refreshSource = true)
     {
+        if (n == 6) { SettingsPage(); return; }
+        if (settingsPanel != null) { settingsPanel.RequestClose(() => Navigate(n, refreshSource)); return; }
         if (tab == 7) StopPlayer();
         if (tab == 8) StopOsu();
         if (n != tab)
@@ -287,8 +300,6 @@ public partial class MainView : Window
                 Tasks();
             if (n == 5)
                 Presets();
-            if (n == 6)
-                SettingsPage();
             if (n == 7)
                 PlayerPage();
             if (n == 8)
@@ -304,7 +315,6 @@ public partial class MainView : Window
             3 => "保存在这台电脑",
             4 => "获取与导入记录",
             5 => "保存并复用练习条件",
-            6 => "文件库、游戏和数据来源",
             7 => "Mania Tracker  /  个人实力",
             8 => "osu!mania  /  官方数据",
             _ => Current switch
@@ -345,6 +355,40 @@ public partial class MainView : Window
             buttons.Children.Add(Hot("新建预设", () => SavePreset(-1), "\uE710"));
         heading.Content = Dock(Dock(T(subtitle, 12, Muted).Space(15, 6), null, T(titles[tab], 23, Light, true)), buttons).Space(0, 0, 0, 16);
     }
+    Button? fourKeyButton, sevenKeyButton;
+    int keyRequest;
+    async void ChangeKeys(int keys)
+    {
+        if (keys == draft.Keys && keys == vm.Applied.Keys || !ReadQuick()) return;
+        int request = ++keyRequest;
+        autoPick = 0;
+        selectedPreset = -1;
+        if (vm.Searching)
+        {
+            vm.CancelSearch();
+            while (vm.Searching && request == keyRequest) await Task.Delay(25);
+        }
+        if (request != keyRequest || !IsLoaded || !Browser || bulkStop != null) return;
+        draft.Keys = keys;
+        vm.Clear();
+        vm.Results = [];
+        vm.Page = 0;
+        ++generation;
+        filtering = false;
+        FilterPanel();
+        Run();
+    }
+    void ResetFilters()
+    {
+        if (vm.Searching) { Say("请先停止正在进行的搜索"); return; }
+        selectedPreset = -1;
+        autoPick = 0;
+        draft = new Filter { Keys = draft.Keys };
+        keyword.Text = "";
+        loStar = null!;
+        FilterPanel();
+        Run();
+    }
     void Run()
     {
         if (vm.Searching)
@@ -355,6 +399,7 @@ public partial class MainView : Window
         draft.Query = keyword.Text.Trim();
         if (!ReadQuick())
             return;
+        vm.RememberKeys(draft.Keys);
         if (tab is 2 or 3)
         {
             vm.ActiveSource = Current;
@@ -425,7 +470,7 @@ public partial class MainView : Window
         query.Children.Add(hint);
         hint.SetBinding(VisibilityProperty, new System.Windows.Data.Binding("Text") { Source = keyword, Converter = new EmptyVisibility() });
         var search = Box(Dock(query, null, I("\uE721", 16).Space(13)), Input, 0, 6);
-        var top = Dock(search, Row(Hot(vm.Searching ? "停止" : "搜索", Run).Space(9), Btn("高级筛选" + (AdvancedActive() ? "  •" : ""), Advanced, Soft, Light, "\uE71C", 36).Space(8), Flat("重置", () => { draft = new(); keyword.Text = ""; loStar = null!; Run(); })));
+        var top = Dock(search, Row(Hot(vm.Searching ? "停止" : "搜索", Run).Space(9), Btn("高级筛选" + (AdvancedActive() ? "  •" : ""), Advanced, Soft, Light, "\uE71C", 36).Space(8), Flat("重置", ResetFilters)));
         if (loStar == null)
         {
             loStar = Edit(F(draft.Stars.Min), 60).Tip("最低星数");
@@ -438,14 +483,14 @@ public partial class MainView : Window
         foreach (var f in new[] { loStar, hiStar, loBpm, hiBpm })
             Detach(f);
         var basic = Row(T("键数", 12, Muted, true).Space(0, 0, 12));
-        foreach (int k in new[] { 4, 7 })
-            basic.Children.Add(Toggle(k + "K", draft.Keys == k, () => { draft.Keys = k; FilterPanel(); }).Space(0, 0, 5));
-        basic.Children.Add(Choice(draft.Keys is 4 or 7 ? "其他" : draft.Keys == 0 ? "全部" : draft.Keys + "K", new[] { "全部" }.Concat(Enumerable.Range(1, 18).Select(k => k + "K")), s => { draft.Keys = s == "全部" ? 0 : int.Parse(s[..^1]); FilterPanel(); }));
+        basic.Children.Add(fourKeyButton = Toggle("4K", draft.Keys == 4, () => ChangeKeys(4)).Space(0,0,5));
+        basic.Children.Add(sevenKeyButton = Toggle("7K", draft.Keys == 7, () => ChangeKeys(7)).Space(0,0,5));
+        basic.Children.Add(Choice(draft.Keys is 4 or 7 ? "其他" : draft.Keys == 0 ? "全部" : draft.Keys + "K", new[] { "全部" }.Concat(Enumerable.Range(1, 18).Select(k => k + "K")), s => ChangeKeys(s == "全部" ? 0 : int.Parse(s[..^1]))));
         basic.Children.Add(Row(T("星数", 12, Muted, true).Space(22, 0, 11), loStar, T("–", 13, Muted).Space(6, 0, 6), hiStar, T("BPM", 12, Muted, true).Space(22, 0, 11), loBpm, T("–", 13, Muted).Space(6, 0, 6), hiBpm));
         basic.Children.Add(Toggle("排除已有", draft.SkipOwned, () => { draft.SkipOwned = !draft.SkipOwned; FilterPanel(); }, draft.SkipOwned ? "\uE73E" : "\uE739").Space(17));
         basic.Children.Add(Toggle("仅可获取", draft.ReadyOnly, () => { draft.ReadyOnly = !draft.ReadyOnly; FilterPanel(); }, draft.ReadyOnly ? "\uE73E" : "\uE739").Space(6));
         var tags = Row(T("键型", 12, Muted, true).Space(0, 0, 12));
-        foreach (string tag in new[] { "Stream", "Chordstream", "Jack", "Technical", "Stamina", "LN", "SV" })
+        foreach (string tag in Chart.Quick(draft.Keys))
         {
             bool on = draft.Include.Contains(tag), off = draft.Exclude.Contains(tag);
             var b = Btn((off ? "− " : "") + tag, () => { Flip(draft, tag, false); FilterPanel(); }, off ? "#583341" : on ? "#39" + Tone(tag)[1..] : Soft, off ? Pink : on ? Tone(tag) : Light, "", 28);
@@ -455,7 +500,7 @@ public partial class MainView : Window
         tags.Children.Add(Flat("更多", Advanced, "\uE710"));
         filters.Content = Box(Col(top, basic.Space(0, 13), Dock(tags, T("右键排除", 11, Muted)).Space(0, 11)), Ui.Panel, 15, 10);
     }
-    bool AdvancedActive() => draft.Dan.Active || draft.Od.Active || draft.Ln.Active || draft.Seconds.Active || draft.Strength.Active || draft.Role != "不限" || draft.RequireAll || draft.From != "" || draft.Until != "" || draft.Status.Length > 0 || draft.Include.Concat(draft.Exclude).Any(x => !"Stream Chordstream Jack Technical Stamina LN SV".Split().Contains(x));
+    bool AdvancedActive() => draft.Dan.Active || draft.Od.Active || draft.Ln.Active || draft.Seconds.Active || draft.Strength.Active || draft.Role != "不限" || draft.RequireAll || draft.From != "" || draft.Until != "" || draft.Status.Length > 0 || draft.Include.Concat(draft.Exclude).Any(x => !Chart.Quick(draft.Keys).Contains(x));
     static void Flip(Filter f, string tag, bool exclude)
     {
         var list = exclude ? f.Exclude : f.Include;

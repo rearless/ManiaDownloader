@@ -35,12 +35,24 @@ public sealed partial class Session
         Store = store;
         Osu = new(store);
         Config = store.LoadSettings();
-        Presets = store.Read("presets", Preset.Defaults());
+        Presets = Preset.Load(store);
+        Applied = new Filter { Keys = Config.PreferredKeys == 4 ? 4 : 7 };
         Favorites = store.Read("favorites", new List<Chart>());
         Jobs = store.Read("jobs", new List<Job>());
         Sent = store.Read("sent", new List<Submission>());
         foreach (var j in Jobs.Where(j => j.State is "获取中" or "重试中" or "排队中" or "待导入" or "导入中"))
             j.State = "已暂停";
+    }
+    public void SavePresets()
+    {
+        Store.Save("presets", Presets);
+        Store.Save("four-presets-v1", true);
+    }
+    public void RememberKeys(int keys)
+    {
+        if (keys is not (4 or 7) || Config.PreferredKeys == keys) return;
+        Config = Config with { PreferredKeys = keys };
+        Store.Save("preferred-keys", keys);
     }
     public void SaveJobs()
     {
@@ -78,7 +90,7 @@ public sealed partial class Session
             ReviewInbox();
             Scanned = true;
             WatchMusic();
-            ScanStatus = $"{Index.Maps.Count:N0} 张本地难度 · {Index.Maps.Count(c => c.Keys == 7):N0} 张 7K";
+            ScanStatus = $"{Index.Maps.Count:N0} 张本地难度 · 4K {Index.Maps.Count(c => c.Keys == 4):N0} · 7K {Index.Maps.Count(c => c.Keys == 7):N0}";
             if (Index.Skipped > 0)
                 ScanStatus += $" · {Index.Skipped} 项未读";
             if (Index.Warning != "")
@@ -129,7 +141,7 @@ public sealed partial class Session
                 {
                     if (destination is int index)
                     {
-                        Notice = $"正在读取第 {index + 1} 页";
+                        Notice = $"正在读取第 {index + 1} 页" + (Applied.Keys == 4 && TrackerCatalog.NeedsFourDetails(Applied) ? " · 正在分批核对 4K 键型，限流时会自动等待" : "");
                         Changed?.Invoke();
                         await Tracker.GoTo(index, ct);
                         Anchor = -1;
@@ -246,6 +258,7 @@ public sealed partial class Session
             var c = group.First();
             if (plan != null && c.Set <= 0) { skipped++; continue; }
             var prev = existing.GetValueOrDefault(c.SetKey);
+            if (prev != null && prev.Finished && group.Any(m => !prev.Covers(m))) prev = null;
             if (prev != null)
             {
                 if (plan != null && !prev.Finished && prev.State is "待获取" or "已暂停" or "失败" or "排队中")
@@ -351,7 +364,7 @@ public sealed partial class Session
                     continue;
                 }
                 if (Jobs.FirstOrDefault(x => x.State == "排队中") is not { } j) break;
-                if (j.ImportWhenReady || j.Pack != null ? Index.InLazer(j.Map) : Index.Has(j.Map))
+                if (j.ImportWhenReady || j.Pack != null ? j.Modes().All(Index.InLazer) : j.Modes().All(Index.Has))
                 {
                     j.State = "已跳过";
                     j.Message = "已在本地谱库";
@@ -385,7 +398,7 @@ public sealed partial class Session
                         else
                             await Task.Run(() => j.Network!=null ? WebDav.Download(j,settings,ct) : Transfer.Copy(j, settings, ct), ct);
                         ct.ThrowIfCancellationRequested();
-                        Index.MarkSaved(j.Map);
+                        Index.MarkSaved(j);
                         j.State = j.ImportWhenReady ? "待导入" : "已保存";
                         if(j.ImportWhenReady) j.ImportFile=j.Output;
                         if (j.Pack is not { Browser: false }) j.Message = "已通过完整性校验";

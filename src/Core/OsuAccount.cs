@@ -163,7 +163,7 @@ internal sealed partial class OsuAccount
         if (delay > TimeSpan.FromSeconds(2)) throw new IOException($"官网请求过于频繁，请在 {Math.Ceiling(delay.TotalSeconds)} 秒后重试。");
         if (delay > TimeSpan.Zero) await Task.Delay(delay, ct);
         using var request = new HttpRequestMessage(method, Origin + path);
-        request.Headers.UserAgent.ParseAdd("ManiaDownloader/1.8");
+        request.Headers.UserAgent.ParseAdd("ManiaDownloader/1.9");
         request.Headers.Accept.ParseAdd("application/json");
         if (access != null)
         {

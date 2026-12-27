@@ -1,120 +1,194 @@
+using System.Windows.Automation;
+using static Mania.SettingsPanel;
+
 namespace Mania;
 
 public partial class MainView
 {
-    void SettingsPage()
+    SettingsPanel? settingsPanel;
+
+    void SettingsPage(PreferenceTab initial = PreferenceTab.General)
     {
-        Detach(heading);
-        var s = vm.Config with
+        if (settingsPanel != null || bulkStop != null) return;
+        var panel = new SettingsPanel();
+        var config = vm.Config;
+        var sourceHelp = T("", 13, "#9CAEC3").Space(0, 9);
+        var source = panel.SourcePicker(sources, config.Source, sourceHelp);
+        var autoScan = Switch("启动时扫描本地谱库", "打开软件时更新已安装谱面和文件库索引。", config.AutoScan);
+        var covers = Switch("加载谱面封面", "从 osu! 封面服务获取图片，显示在搜索结果中。", config.Covers);
+        var autoImport = Switch("获取后自动导入 lazer", "关闭后只保存谱包，也可以在下载时单独选择导入。", config.AutoImport);
+        var cleanup = Switch("清理导入临时副本", "仅在游戏识别到谱面后清理，保留保存目录中的原文件。", config.Cleanup);
+        panel.AddPage(PreferenceTab.General, "设置谱面搜索、启动和导入偏好。",
+            Section("默认搜索源"), source, sourceHelp,
+            Section("启动与显示", 26), autoScan, covers,
+            Section("谱面导入", 26), autoImport, cleanup);
+
+        var token = new PasswordBox { CaretBrush = B("#67E8F9"), SelectionBrush = B("#67E8F9") };
+        bool tokenChanged = false;
+        try { token.Password = config.Token(); }
+        catch (Exception) { panel.Error("无法解密旧密钥，请在「账号」中重新填写。"); }
+        panel.AddPage(PreferenceTab.Account, "管理 osu! 官网授权和 Mania Tracker 个人密钥。",
+            Section("osu! 官网账号"),
+            panel.Card(vm.Osu.Connected ? vm.Osu.Username : "尚未连接",
+                "连接后可查看个人资料和成绩，并在官网搜索谱面。",
+                ActionButton(vm.Osu.Connected ? "管理授权" : "连接 osu! 账号", () => Navigate(8), "\uE77B")),
+            Section("Mania Tracker", 26),
+            panel.Card("Tracker 个人密钥", "密钥由当前 Windows 用户加密保存。留空仍可使用公开目录和本地分析。",
+                Entry(token, "Tracker 个人密钥", ActionButton("申请密钥", () => Open("https://mania-tracker.com/developers"), "\uE8A7")), true));
+
+        Border PathField(string label, string hint, string value, out TextBox input, bool exe = false)
         {
-        };
-        var rows = Col();
-        void Section(string title) => rows.Children.Add(T(title, 16, Light, true).Space(0, 13, 0, 8));
-        TextBox PathField(string label, string value, bool exe = false)
-        {
-            var field = Edit(value);
-            var pick = Btn("浏览", () =>
+            var field = input = Edit(value);
+            field.CaretBrush = field.SelectionBrush = B("#67E8F9");
+            var pick = ActionButton("浏览", () =>
             {
                 if (exe)
                 {
-                    var d = new Microsoft.Win32.OpenFileDialog { Filter = "osu! lazer|osu!.exe" };
-                    if (d.ShowDialog(this) == true)
-                        field.Text = d.FileName;
+                    var dialog = new Microsoft.Win32.OpenFileDialog { Title = label, Filter = "osu! lazer|osu!.exe" };
+                    if (dialog.ShowDialog(this) == true) field.Text = dialog.FileName;
                 }
                 else
                 {
-                    var d = new Microsoft.Win32.OpenFolderDialog();
-                    if (d.ShowDialog(this) == true)
-                        field.Text = d.FolderName;
+                    var dialog = new Microsoft.Win32.OpenFolderDialog { Title = label };
+                    if (Directory.Exists(field.Text)) dialog.InitialDirectory = field.Text;
+                    if (dialog.ShowDialog(this) == true) field.Text = dialog.FolderName;
                 }
-            });
-            var l = T(label, 13, Muted);
-            l.Width = 165;
-            rows.Children.Add(Dock(field, pick.Space(9), l).Space(0, 8, 8));
-            return field;
+            }, "\uE8B7");
+            AutomationProperties.SetName(pick, "浏览" + label);
+            return panel.Card(label, hint, Entry(field, label, pick), true);
         }
-        Section("文件库与保存位置");
-        var library = PathField("已授权文件库", s.Library);
-        rows.Children.Add(Para("选择你有权使用的本地、同步或网络共享文件夹。仅读取其中的 .osz 谱包和 .osu 谱面，原文件始终保留。").Space(165, 6));
-        rows.Children.Add(Dock(Para("连接有权使用的 WebDAV 目录，自动下载队列中匹配的 .osz。").Space(0,3,10),Btn("联网文件库",()=>{ConnectLibrary();s.Remote=vm.Config.Remote;},Soft,Pink)).Space(165,8,8));
-        rows.Children.Add(Dock(Para("从 osu! 官网或 SayoBot 获取 .osu，可自动换源并匹配本地音频。").Space(0,3,10),
-            Btn("仅 .osu",()=>{OpenSayo();s.SayoEnabled=vm.Config.SayoEnabled;s.SayoMusic=vm.Config.SayoMusic;s.ChartSource=vm.Config.ChartSource;},Soft,Pink)).Space(165,8,8));
-        var owned = PathField("已有谱面目录（可选）", s.OwnedFolder);
-        var dest = PathField("保存到", s.Destination);
-        rows.Children.Add(Rule().Space(0, 19));
-        Section("osu! lazer");
-        var game = PathField("游戏程序", s.Game, true);
-        var data = PathField("游戏数据目录", s.DataFolder);
-        rows.Children.Add(Para("数据目录应包含 files 子目录。只读识别文件，导入由游戏处理。").Space(165, 6));
-        void Flag(string label, bool initial, Action<bool> change)
+
+        var savePath = PathField("保存到", "保存下载的 .osz 谱包，请选择游戏目录和文件库以外的位置。", config.Destination, out var destination);
+        var single = Section("");
+        void ShowRoute() => single.Text = vm.Config.SayoEnabled
+            ? "单谱下载  ·  " + chartSources[vm.Config.ChartSource] : "单谱下载  ·  未启用";
+        ShowRoute();
+        panel.AddPage(PreferenceTab.Online, "设置谱包的保存位置和单个难度的下载来源。",
+            Section("谱包下载"), savePath, single.Space(0, 26),
+            panel.Card("仅下载 .osu 谱面", "从 osu! 官网或 SayoBot 获取单谱，可自动换源并匹配本地音频。",
+                ActionButton("配置单谱下载", () => { OpenSayo(); ShowRoute(); }, "\uE896")));
+
+        var gamePath = PathField("游戏程序", "选择 osu! lazer 的 osu!.exe。留空时自动检测。", config.Game, out var game, true);
+        var dataPath = PathField("游戏数据目录", "选择包含 files 子目录的文件夹。软件只读识别谱面，导入由游戏处理。", config.DataFolder, out var data);
+        panel.AddPage(PreferenceTab.Game, "指定本机用于识别和导入谱面的客户端。",
+            Section("osu! lazer"), gamePath, dataPath);
+
+        var libraryPath = PathField("已授权文件库", "选择有权使用的本地、同步或共享目录。只读取 .osz 和 .osu，保留原文件。", config.Library, out var library);
+        var ownedPath = PathField("已有谱面目录（可选）", "扫描额外的 .osu 和 .osz 文件，用来识别已有谱面。", config.OwnedFolder, out var owned);
+        var remote = Section("");
+        void ShowRemote() => remote.Text = vm.Config.Remote.Enabled ? "WebDAV  ·  已连接" : "WebDAV  ·  未连接";
+        ShowRemote();
+        panel.AddPage(PreferenceTab.Library, "管理本地谱面、共享文件夹和联网文件库。",
+            Section("本地文件夹"), libraryPath, ownedPath, remote.Space(0, 26),
+            panel.Card("联网文件库", "连接有权访问的 WebDAV 目录，自动下载与队列匹配的 .osz。",
+                ActionButton("配置 WebDAV", () => { ConnectLibrary(); ShowRemote(); }, "\uE774")));
+
+        void UpdateDraft()
         {
-            var b = new CheckBox { Content = T(label), IsChecked = initial, VerticalContentAlignment = VerticalAlignment.Center };
-            b.Click += (_, _) => change(b.IsChecked == true);
-            rows.Children.Add(b.Space(165, 12));
+            panel.Modified(tokenChanged || source.SelectedIndex != Array.IndexOf(sources, config.Source) ||
+                autoScan.IsChecked != config.AutoScan || covers.IsChecked != config.Covers ||
+                autoImport.IsChecked != config.AutoImport || cleanup.IsChecked != config.Cleanup ||
+                library.Text != config.Library || owned.Text != config.OwnedFolder ||
+                destination.Text != config.Destination || game.Text != config.Game || data.Text != config.DataFolder);
         }
-        Flag("启动时扫描本地谱库", s.AutoScan, v => s.AutoScan = v);
-        Flag("获取后自动导入 lazer（关闭时仅保存）", s.AutoImport, v => s.AutoImport = v);
-        Flag("识别到导入谱面后清理导入临时副本", s.Cleanup, v => s.Cleanup = v);
-        rows.Children.Add(Rule().Space(0, 19));
-        Section("数据来源");
-        rows.Children.Add(Row(T("osu! 官网账号", 13, Muted).Space(0, 0, 80),
-            Btn(vm.Osu.Connected ? vm.Osu.Username + "  ·  管理授权" : "连接 osu! 账号", () => Navigate(8)),
-            T("账号资料、成绩和官网谱面搜索", 12, Muted).Space(12)).Space(0, 9, 0, 8));
-        var token = new PasswordBox { Background = B(Input), Foreground = B(Light), CaretBrush = B(Pink), Padding = new Thickness(7), BorderBrush = B(Line) };
-        try
+        source.SelectionChanged += (_, _) => UpdateDraft();
+        token.PasswordChanged += (_, _) => { tokenChanged = true; UpdateDraft(); };
+        foreach (var field in new[] { library, owned, destination, game, data })
+            field.TextChanged += (_, _) => UpdateDraft();
+        foreach (var flag in new[] { autoScan, covers, autoImport, cleanup })
         {
-            token.Password = s.Token();
+            flag.Checked += (_, _) => UpdateDraft();
+            flag.Unchecked += (_, _) => UpdateDraft();
         }
-        catch { Say("无法解密旧密钥，请重新填写"); }
-        var lbl = T("Tracker 个人密钥", 13, Muted);
-        lbl.Width = 165;
-        rows.Children.Add(Dock(token, Flat("申请密钥", () => Open("https://mania-tracker.com/developers"), "\uE8A7"), lbl).Space(0, 9, 8));
-        rows.Children.Add(Para("密钥由当前 Windows 用户加密保存。留空可使用公开目录和本地分析。").Space(165, 5));
-        Flag("从 osu! 封面服务加载封面", s.Covers, v => s.Covers = v);
-        var selector = new ContentControl();
-        void SelectSource(string source)
+
+        void PathError(PreferenceTab category, TextBox field, string message)
         {
-            s.Source = source;
-            selector.Content = Choice(source, sources, SelectSource);
+            panel.Error(message);
+            panel.Select(category);
+            panel.UpdateLayout();
+            field.Focus();
+            field.BringIntoView();
         }
-        SelectSource(s.Source);
-        rows.Children.Add(Row(T("默认搜索源", 13, Muted).Space(0, 0, 95), selector).Space(0, 14, 0, 16));
+
         void Save()
         {
             if (vm.Scanning || vm.Importing || vm.Jobs.Any(j => j.State is "获取中" or "重试中"))
             {
-                Say("请等扫描或获取完成后保存");
+                panel.Error("请等扫描或获取完成后保存。");
                 return;
             }
-            s.Library = library.Text.Trim();
-            s.OwnedFolder = owned.Text.Trim();
-            s.Destination = dest.Text.Trim();
-            s.DataFolder = data.Text.Trim();
-            s.Game = game.Text.Trim();
-            s.Detect();
+            // WebDAV and single-chart dialogs commit separately. Preserve their latest values.
+            var next = vm.Config with
+            {
+                Library = library.Text.Trim(), OwnedFolder = owned.Text.Trim(),
+                Destination = destination.Text.Trim(), DataFolder = data.Text.Trim(), Game = game.Text.Trim(),
+                AutoScan = autoScan.IsChecked == true, Covers = covers.IsChecked == true,
+                AutoImport = autoImport.IsChecked == true, Cleanup = cleanup.IsChecked == true,
+                Source = sources[source.SelectedIndex]
+            };
+            bool searchChanged = next.Source != config.Source || tokenChanged && next.Source == "Mania Tracker";
+            if (tab == 0 && searchChanged && vm.Searching)
+            {
+                panel.Error("请等当前搜索完成后再更换搜索源或密钥。");
+                return;
+            }
             try
             {
-                Transfer.Validate(s);
-                foreach (var path in new[] { s.Library, s.OwnedFolder })
-                if (path != "" && !Directory.Exists(path))
-                    throw new IOException("文件夹不可用  " + path);
-                if (s.Game != "" && !File.Exists(s.Game))
-                    throw new IOException("请检查游戏路径");
-                s.SetToken(token.Password.Trim());
-                vm.Config = s with
+                next.Detect();
+                foreach (var field in new[] { library, owned })
                 {
-                };
-                vm.Store.Save("settings", vm.Config);
-                if(preview==null) vm.WatchGame();
-                src = s.Source;
-                Navigation();
-                Say("设置已保存，正在更新索引");
-                _ = vm.Scan();
+                    string path = field.Text.Trim();
+                    if (path == "") continue;
+                    if (!Path.IsPathFullyQualified(path) || !Directory.Exists(path))
+                    {
+                        PathError(PreferenceTab.Library, field, "文件夹不可用，请检查完整路径。");
+                        return;
+                    }
+                }
+                if (next.Game != "" && !File.Exists(next.Game))
+                {
+                    PathError(PreferenceTab.Game, game, "找不到游戏程序，请检查游戏路径。");
+                    return;
+                }
+                try { Transfer.Validate(next); }
+                catch (Exception ex) { PathError(PreferenceTab.Online, destination, ex.Message); return; }
+                if (tokenChanged) next.SetToken(token.Password.Trim());
+                vm.Store.Save("settings", next);
             }
-            catch (Exception ex) { Say(ex.Message); }
+            catch (Exception ex) { panel.Error(ex.Message); return; }
+
+            vm.Config = next;
+            if (preview == null) vm.WatchGame();
+            if (searchChanged) src = next.Source;
+            panel.Finish();
+            Navigation();
+            Say("设置已保存，正在更新索引");
+            if (tab == 0 && searchChanged) _ = vm.Search(vm.Applied with { }, src);
+            _ = vm.Scan();
         }
-        var footer = Dock(T("更改文件夹后将自动重新扫描", 12, Muted), Row(Flat("打开配置目录", () => Open(vm.Store.Root), "\uE8B7"), Hot("保存设置", Save, "\uE74E").Space(10)));
-        content.Content = Frame(Scroll(rows), heading, footer.Space(0, 15)).Space(26, 22, 26, 20);
+
+        panel.Select(initial);
+        panel.Folder.Click += (_, _) => Open(vm.Store.Root);
+        panel.Save.Click += (_, _) => Save();
+        panel.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Key.S || Keyboard.Modifiers != ModifierKeys.Control) return;
+            e.Handled = true;
+            Save();
+        };
+        var previousFocus = Keyboard.FocusedElement;
+        var workspace = shell.Children[0];
+        panel.Closed += () =>
+        {
+            settingsPanel = null;
+            shell.Children.Remove(panel);
+            workspace.IsEnabled = true;
+            if (previousFocus is UIElement { IsVisible: true } target) target.Focus();
+        };
+        settingsPanel = panel;
+        workspace.IsEnabled = false;
+        shell.Children.Insert(1, panel); // Keep existing notifications above the dialog.
     }
+
     static void Open(string path) => Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
 }
