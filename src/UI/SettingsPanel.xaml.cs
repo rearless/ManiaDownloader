@@ -3,11 +3,11 @@ using System.Windows.Media.Animation;
 
 namespace Mania;
 
-enum PreferenceTab { General, Account, Online, Game, Library }
+enum PreferenceTab { General, Appearance, Sidebar, Account, Online, Game, Library }
 
 public partial class SettingsPanel : UserControl
 {
-    const string Hint = "#9CAEC3", Ink = "#F1F5F9", Accent = "#67E8F9";
+    const string Hint = Muted, Ink = Light, Accent = Pink;
     readonly Dictionary<PreferenceTab, (string Description, StackPanel Content)> pages = [];
     Action? afterClose;
     bool dirty;
@@ -24,8 +24,7 @@ public partial class SettingsPanel : UserControl
             Description.Text = page.Description;
             Body.Content = page.Content;
             Body.ScrollToTop();
-            if (SystemParameters.ClientAreaAnimation)
-                Body.BeginAnimation(OpacityProperty, new DoubleAnimation(.55, 1, TimeSpan.FromMilliseconds(150)));
+            FadeIn(Body);
         };
         Dismiss.Click += (_, _) => RequestClose();
         Cancel.Click += (_, _) => RequestClose();
@@ -35,7 +34,7 @@ public partial class SettingsPanel : UserControl
             if (!Surface.IsMouseOver) { RequestClose(); e.Handled = true; }
         };
         Loaded += (_, _) => ((ListBoxItem)Categories.SelectedItem).Focus();
-        Notice.Text = "保存后将重新扫描本地谱库";
+        Notice.Text = "按 Ctrl+S 保存设置";
     }
 
     internal void AddPage(PreferenceTab tab, string description, params UIElement[] rows)
@@ -61,14 +60,14 @@ public partial class SettingsPanel : UserControl
     {
         dirty = changed;
         Notice.Foreground = B(Hint);
-        Notice.Text = dirty ? "有未保存的更改" : "保存后将重新扫描本地谱库";
+        Notice.Text = dirty ? "有未保存的更改" : "按 Ctrl+S 保存设置";
     }
 
     internal void Error(string message)
     {
         if (Discard.IsVisible) Confirm(false);
         Notice.Text = message;
-        Notice.Foreground = B("#FDA4AF");
+        Notice.Foreground = B("#FF91A6");
     }
 
     internal void RequestClose(Action? next = null)
@@ -101,7 +100,7 @@ public partial class SettingsPanel : UserControl
     }
 
     internal static TextBlock Section(string label, double top = 0) =>
-        T(label, 16, "White", true).Space(0, top);
+        T(label, 16, Light, true).Space(0, top);
 
     internal static CheckBox Switch(string label, string description, bool value)
     {
@@ -109,7 +108,7 @@ public partial class SettingsPanel : UserControl
         AutomationProperties.SetHelpText(box, description);
         box.Click += (_, _) =>
         {
-            if (!SystemParameters.ClientAreaAnimation || box.Template.FindName("Thumb", box) is not UIElement thumb) return;
+            if (!MotionEnabled || box.Template.FindName("Thumb", box) is not UIElement thumb) return;
             var slide = new TranslateTransform();
             thumb.RenderTransform = slide;
             slide.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(box.IsChecked == true ? -20 : 20,
@@ -120,7 +119,7 @@ public partial class SettingsPanel : UserControl
 
     internal static Button ActionButton(string label, Action click, string icon)
     {
-        var button = Btn(label, click, "#0FFFFFFF", Ink, icon, 36);
+        var button = Btn(label, click, Soft, Ink, icon, 36);
         button.Padding = M(13, 0, 13, 0);
         AutomationProperties.SetName(button, label);
         return button;
@@ -148,12 +147,12 @@ public partial class SettingsPanel : UserControl
         input.FontSize = 14;
         input.VerticalContentAlignment = VerticalAlignment.Center;
         AutomationProperties.SetName(input, label);
-        var edge = Box(input, "#0E1014", 0, 8);
+        var edge = Box(input, Input, 0, 8);
         edge.BorderThickness = new Thickness(1);
-        edge.BorderBrush = B("#3D424C");
+        edge.BorderBrush = B(Line);
         edge.Height = 38;
         input.IsKeyboardFocusWithinChanged += (_, _) =>
-            edge.BorderBrush = B(input.IsKeyboardFocusWithin ? Accent : "#3D424C");
+            edge.BorderBrush = B(input.IsKeyboardFocusWithin ? Accent : Line);
         return Dock(edge, button.Space(10));
     }
 

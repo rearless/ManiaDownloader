@@ -1,4 +1,20 @@
-# Mania Downloader 1.9 测试报告
+# Mania Downloader 测试报告
+
+## AlphaOSU 推荐
+
+在 .NET 10 Release 构建上运行默认回归 225 项、PP 图窗口 19 项、AlphaOSU 联网 4 项、设置窗口 39 项、官网账号窗口 9 项和关闭窗口 6 项，共 302 项通过。窗口截图使用模拟玩家和模拟谱面，见[推荐列表](pp.png)和[浅色小窗口](pp-small.png)。
+
+- `dotnet run -c Release --project tests` 包含 12 项推荐接口测试，覆盖玩家名、键数、百分比、特殊字符、模组、翻页、空结果和异常数据。手动同步使用模拟响应验证玩家切换、重新读取 7K 成绩、结果未变及限流提示。未用真实玩家账号触发同步。
+- `dotnet run -c Release --project tests -- --pp-ui` 使用隔离目录，检查打开页面不发送玩家名、条件切换、收藏、谱面详情、重复模组选择、隐藏本地已有、取消请求及选源。确认下载用本地合成的 4K 谱包验证队列和保存结果，未从镜像下载歌曲或启动游戏。
+- `dotnet run -c Release --project tests -- --pp-live` 使用公开玩家名 Jakads 查询 7K 和 4K 各两页。实测两个首页均有 20 条可解析的推荐，第二页返回了不同记录。测试不依赖固定的推荐总数或具体曲名。
+
+## 1.9.1 外观与侧栏
+
+运行 `./build.ps1 -SettingsTest -CloseTest -AccountTest -PackTest -ReplayTest`。默认回归 213 项、设置与启动 39 项、关闭窗口 6 项、模拟账号 9 项、回放窗口 12 项，共 279 项通过。发布版另用合成谱包检查了七个下载源、下拉菜单、取消与确认操作。
+
+在旧版的账号设置中修改测试密钥后尝试关闭，左栏背景实测变成 `#FFFFFF`。改版后对同一位置重新采样，深色模式为 `#201F29`，浅色模式匹配浅色侧栏。另检查了常规页搜索源列表的禁用状态、预览与撤销、减少动效、色值校验、隐藏与恢复入口，以及单独保存外观时保留勾选且不触发扫描。
+
+[保存提示](settings-confirm.png) · [外观](settings-appearance.png) · [浅色模式](settings-light.png) · [侧栏管理](settings-sidebar.png)
 
 ## 回放渲染
 

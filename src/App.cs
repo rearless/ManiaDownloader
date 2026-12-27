@@ -82,20 +82,9 @@ class App : Application
     }
 }
 
-public static class Ui
+public static partial class Ui
 {
     public const string Bg = "#17161E", Side = "#201F29", Panel = "#24232F", Input = "#181821", Line = "#383745", Soft = "#333240", Pink = "#FF74AC", Light = "#F4F2F8", Muted = "#AAA8BC", Green = "#70DFBE", Gold = "#FFD58C", Blue = "#89BFFF";
-    static readonly Dictionary<string, SolidColorBrush> colors = [];
-    public static SolidColorBrush B(string hex)
-    {
-        if (!colors.TryGetValue(hex, out var b))
-        {
-            b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
-            b.Freeze();
-            colors[hex] = b;
-        }
-        return b;
-    }
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int value, int size);
     public static void StyleWindow(Window w)
     {
@@ -106,7 +95,8 @@ public static class Ui
         w.UseLayoutRounding = true;
         w.SnapsToDevicePixels = true;
         TextOptions.SetTextFormattingMode(w, TextFormattingMode.Display);
-        w.SourceInitialized += (_, _) => { int v = 1; DwmSetWindowAttribute(new WindowInteropHelper(w).Handle, 20, ref v, 4); };
+        w.SourceInitialized += (_, _) => UpdateTitleBar(w);
+        AddThemeResources(w);
         w.Resources.Add(typeof(Button), System.Windows.Markup.XamlReader.Parse("""
           <Style xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="Button">
            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
@@ -116,7 +106,7 @@ public static class Ui
              </Grid>
             </Border>
             <ControlTemplate.Triggers>
-             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="hover" Property="Background" Value="#16FFFFFF"/></Trigger>
+             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="hover" Property="Background" Value="{DynamicResource Mania.Hover}"/></Trigger>
              <Trigger Property="IsPressed" Value="True"><Setter TargetName="hover" Property="Background" Value="#20000000"/></Trigger>
              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".42"/></Trigger>
             </ControlTemplate.Triggers>
@@ -275,7 +265,7 @@ public static class Ui
         var t = T("★ " + c.StarText, 14, Light, true);
         string[] stops = ["#6EEAFF", "#64B6FF", "#97F1BB", "#F6EA83", "#FFAF70", "#FF789C", "#D9A2FF", "#A7AAFF"];
         int i = Math.Clamp((int)(c.Stars ?? 0) - 1, 0, stops.Length - 2);
-        t.Foreground = new LinearGradientBrush(B(stops[i]).Color, B(stops[i + 1]).Color, 0);
+        t.Foreground = Gradient(stops[i], stops[i + 1], 0);
         return t.Tip(c.Estimated ? "本地星数估算" : "来源星数");
     }
     public static Window Modal(Window owner, string title, double w = 580, double h = 550)

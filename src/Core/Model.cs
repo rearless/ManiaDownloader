@@ -247,8 +247,12 @@ public record Preset(string Name, Filter Filter, int Random = 0)
 [JsonConverter(typeof(JsonStringEnumConverter<ChartRoute>))]
 public enum ChartRoute { SayoOnly, OfficialOnly, OfficialFirst, SayoFirst }
 
+public record Appearance(bool LightMode = false, string Accent = "#FF74AC", bool ReduceMotion = false);
+
 public record Settings
 {
+    public Appearance Appearance { get; set; } = new();
+    public string[] HiddenSidebar { get; set; } = [];
     public int PreferredKeys { get; set; } = 7;
     public string Game { get; set; } = "";
     public string DataFolder { get; set; } = "";
@@ -273,6 +277,8 @@ public record Settings
     public string Secret { get; set; } = "";
     public void Detect()
     {
+        Appearance ??= new();
+        HiddenSidebar ??= [];
         if (Game == "")
             Game = new[] { "current/osu!.exe", "osu!.exe" }.Select(p => Path.GetFullPath(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "osulazer", p))).FirstOrDefault(File.Exists) ?? "";
         if (DataFolder == "")

@@ -1,4 +1,6 @@
 {
+  "Appearance": { "LightMode": false, "Accent": "#FF74AC", "ReduceMotion": false },
+  "HiddenSidebar": [],
   "PreferredKeys": 7,
   "Library": "",
   "SayoEnabled": false,

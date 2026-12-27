@@ -362,7 +362,7 @@ public partial class MainView
         vm.Store.Save("favorites", vm.Favorites);
         if (tab == 3)
             Recalculate();
-        else
+        else if (Browser)
         {
             double y = scroll.VerticalOffset;
             Render();

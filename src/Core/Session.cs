@@ -28,6 +28,7 @@ public sealed partial class Session
     readonly Action<ProcessStartInfo>? launcher;
     internal PackClient PackDownloads { get; init; } = PackClient.Shared;
     internal OsuAccount Osu { get; init; }
+    internal AlphaOsu Alpha { get; init; } = new();
     OsuCatalog? osuCatalog;
     public Session(Store store, Action<ProcessStartInfo>? testLauncher = null)
     {

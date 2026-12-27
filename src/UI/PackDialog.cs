@@ -19,13 +19,13 @@ public partial class MainView
                     <ToggleButton Focusable="False" Cursor="Hand" ClickMode="Press"
                         IsChecked="{Binding IsDropDownOpen,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}">
                       <ToggleButton.Template><ControlTemplate TargetType="ToggleButton">
-                        <Border Name="box" Background="#20222C" BorderBrush="#414452" BorderThickness="1" CornerRadius="6">
+                        <Border Name="box" Background="{DynamicResource Mania.Input}" BorderBrush="{DynamicResource Mania.Line}" BorderThickness="1" CornerRadius="6">
                           <Path Data="M 0,0 L 5,5 L 10,0" HorizontalAlignment="Right" VerticalAlignment="Center"
-                                Margin="0,0,14,0" Stroke="#E8EAF2" StrokeThickness="1.5"/>
+                                Margin="0,0,14,0" Stroke="{DynamicResource Mania.Text}" StrokeThickness="1.5"/>
                         </Border>
                         <ControlTemplate.Triggers>
-                          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="box" Property="BorderBrush" Value="#69E4F5"/></Trigger>
-                          <Trigger Property="IsChecked" Value="True"><Setter TargetName="box" Property="BorderBrush" Value="#69E4F5"/></Trigger>
+                          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="box" Property="BorderBrush" Value="{DynamicResource Mania.Accent}"/></Trigger>
+                          <Trigger Property="IsChecked" Value="True"><Setter TargetName="box" Property="BorderBrush" Value="{DynamicResource Mania.Accent}"/></Trigger>
                         </ControlTemplate.Triggers>
                       </ControlTemplate></ToggleButton.Template>
                     </ToggleButton>
@@ -33,7 +33,7 @@ public partial class MainView
                                       Margin="13,0,32,0" VerticalAlignment="Center"/>
                     <Popup Name="PART_Popup" Placement="Bottom" AllowsTransparency="True" Focusable="False"
                            IsOpen="{TemplateBinding IsDropDownOpen}">
-                      <Border Background="#20222C" BorderBrush="#444955" BorderThickness="1" Padding="4" CornerRadius="6"
+                      <Border Background="{DynamicResource Mania.Panel}" BorderBrush="{DynamicResource Mania.Line}" BorderThickness="1" Padding="4" CornerRadius="6"
                               Width="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}">
                         <ScrollViewer MaxHeight="{TemplateBinding MaxDropDownHeight}" VerticalScrollBarVisibility="Auto">
                           <ItemsPresenter/>
@@ -46,17 +46,17 @@ public partial class MainView
             ItemContainerStyle = (Style)XamlReader.Parse("""
                 <Style xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="ComboBoxItem">
-                  <Setter Property="Foreground" Value="#F2F4F8"/><Setter Property="Cursor" Value="Hand"/>
+                  <Setter Property="Foreground" Value="{DynamicResource Mania.Text}"/><Setter Property="Cursor" Value="Hand"/>
                   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBoxItem">
                     <Border Name="row" Background="Transparent" CornerRadius="4" Padding="10,7">
                       <ContentPresenter/>
                     </Border>
                     <ControlTemplate.Triggers>
                       <Trigger Property="IsSelected" Value="True">
-                        <Setter TargetName="row" Property="Background" Value="#21414B"/>
-                        <Setter Property="Foreground" Value="#69E4F5"/>
+                        <Setter TargetName="row" Property="Background" Value="{DynamicResource Mania.Selected}"/>
+                        <Setter Property="Foreground" Value="{DynamicResource Mania.Accent}"/>
                       </Trigger>
-                      <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="row" Property="Background" Value="#384052"/></Trigger>
+                      <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="row" Property="Background" Value="{DynamicResource Mania.Soft}"/></Trigger>
                     </ControlTemplate.Triggers>
                   </ControlTemplate></Setter.Value></Setter>
                 </Style>

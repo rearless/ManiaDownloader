@@ -10,9 +10,11 @@ public partial class MainView
     void SettingsPage(PreferenceTab initial = PreferenceTab.General)
     {
         if (settingsPanel != null || bulkStop != null) return;
+        toastTimer.Stop();
+        ((Border)flash.Parent).Visibility = Visibility.Collapsed;
         var panel = new SettingsPanel();
         var config = vm.Config;
-        var sourceHelp = T("", 13, "#9CAEC3").Space(0, 9);
+        var sourceHelp = T("", 13, Muted).Space(0, 9);
         var source = panel.SourcePicker(sources, config.Source, sourceHelp);
         var autoScan = Switch("启动时扫描本地谱库", "打开软件时更新已安装谱面和文件库索引。", config.AutoScan);
         var covers = Switch("加载谱面封面", "从 osu! 封面服务获取图片，显示在搜索结果中。", config.Covers);
@@ -23,7 +25,7 @@ public partial class MainView
             Section("启动与显示", 26), autoScan, covers,
             Section("谱面导入", 26), autoImport, cleanup);
 
-        var token = new PasswordBox { CaretBrush = B("#67E8F9"), SelectionBrush = B("#67E8F9") };
+        var token = new PasswordBox { CaretBrush = B(Pink), SelectionBrush = B(Pink) };
         bool tokenChanged = false;
         try { token.Password = config.Token(); }
         catch (Exception) { panel.Error("无法解密旧密钥，请在「账号」中重新填写。"); }
@@ -39,7 +41,6 @@ public partial class MainView
         Border PathField(string label, string hint, string value, out TextBox input, bool exe = false)
         {
             var field = input = Edit(value);
-            field.CaretBrush = field.SelectionBrush = B("#67E8F9");
             var pick = ActionButton("浏览", () =>
             {
                 if (exe)
@@ -83,14 +84,27 @@ public partial class MainView
             panel.Card("联网文件库", "连接有权访问的 WebDAV 目录，自动下载与队列匹配的 .osz。",
                 ActionButton("配置 WebDAV", () => { ConnectLibrary(); ShowRemote(); }, "\uE774")));
 
-        void UpdateDraft()
-        {
-            panel.Modified(tokenChanged || source.SelectedIndex != Array.IndexOf(sources, config.Source) ||
+        bool SettingsChanged() =>
+            tokenChanged || source.SelectedIndex != Array.IndexOf(sources, config.Source) ||
                 autoScan.IsChecked != config.AutoScan || covers.IsChecked != config.Covers ||
                 autoImport.IsChecked != config.AutoImport || cleanup.IsChecked != config.Cleanup ||
                 library.Text != config.Library || owned.Text != config.OwnedFolder ||
-                destination.Text != config.Destination || game.Text != config.Game || data.Text != config.DataFolder);
-        }
+                destination.Text != config.Destination || game.Text != config.Game || data.Text != config.DataFolder;
+        void UpdateDraft() => panel.Modified(SettingsChanged() || !panel.ValidColor ||
+            panel.DraftAppearance != config.Appearance || !panel.DraftHidden.SequenceEqual(config.HiddenSidebar));
+
+        panel.AddAppearance(config.Appearance, () =>
+        {
+            ApplyAppearance(this, panel.DraftAppearance);
+            UpdateDraft();
+        });
+        panel.AddSidebar(config.HiddenSidebar, sidebarItems.Where(item => item.Page is not (0 or 6))
+            .Select(item => (item.Key, titles[item.Page], item.Page is 4 or 5))
+            .Append(("launch", "启动游戏", true)), () =>
+        {
+            Navigation(panel.DraftHidden);
+            UpdateDraft();
+        });
         source.SelectionChanged += (_, _) => UpdateDraft();
         token.PasswordChanged += (_, _) => { tokenChanged = true; UpdateDraft(); };
         foreach (var field in new[] { library, owned, destination, game, data })
@@ -101,7 +115,7 @@ public partial class MainView
             flag.Unchecked += (_, _) => UpdateDraft();
         }
 
-        void PathError(PreferenceTab category, TextBox field, string message)
+        void FieldError(PreferenceTab category, TextBox field, string message)
         {
             panel.Error(message);
             panel.Select(category);
@@ -112,13 +126,29 @@ public partial class MainView
 
         void Save()
         {
+            if (!panel.ValidColor)
+            {
+                FieldError(PreferenceTab.Appearance, panel.CustomColor, "请检查自定义主题色。");
+                return;
+            }
+            var personalized = vm.Config with { Appearance = panel.DraftAppearance, HiddenSidebar = panel.DraftHidden };
+            if (!SettingsChanged())
+            {
+                // Personalization is independent of the library, transfers and game installation.
+                try { vm.Store.Save("settings", personalized); }
+                catch (Exception ex) { panel.Error(ex.Message); return; }
+                vm.Config = personalized;
+                panel.Finish();
+                Say("设置已保存");
+                return;
+            }
             if (vm.Scanning || vm.Importing || vm.Jobs.Any(j => j.State is "获取中" or "重试中"))
             {
                 panel.Error("请等扫描或获取完成后保存。");
                 return;
             }
             // WebDAV and single-chart dialogs commit separately. Preserve their latest values.
-            var next = vm.Config with
+            var next = personalized with
             {
                 Library = library.Text.Trim(), OwnedFolder = owned.Text.Trim(),
                 Destination = destination.Text.Trim(), DataFolder = data.Text.Trim(), Game = game.Text.Trim(),
@@ -141,17 +171,17 @@ public partial class MainView
                     if (path == "") continue;
                     if (!Path.IsPathFullyQualified(path) || !Directory.Exists(path))
                     {
-                        PathError(PreferenceTab.Library, field, "文件夹不可用，请检查完整路径。");
+                        FieldError(PreferenceTab.Library, field, "文件夹不可用，请检查完整路径。");
                         return;
                     }
                 }
                 if (next.Game != "" && !Lazer.IsExecutable(next.Game))
                 {
-                    PathError(PreferenceTab.Game, game, "请选择 osu! lazer 的 osu!.exe，或留空自动检测。");
+                    FieldError(PreferenceTab.Game, game, "请选择 osu! lazer 的 osu!.exe，或留空自动检测。");
                     return;
                 }
                 try { Transfer.Validate(next); }
-                catch (Exception ex) { PathError(PreferenceTab.Online, destination, ex.Message); return; }
+                catch (Exception ex) { FieldError(PreferenceTab.Online, destination, ex.Message); return; }
                 if (tokenChanged) next.SetToken(token.Password.Trim());
                 vm.Store.Save("settings", next);
             }
@@ -161,7 +191,6 @@ public partial class MainView
             if (preview == null) vm.WatchGame();
             if (searchChanged) src = next.Source;
             panel.Finish();
-            Navigation();
             Say("设置已保存，正在更新索引");
             if (tab == 0 && searchChanged) _ = vm.Search(vm.Applied with { }, src);
             _ = vm.Scan();
@@ -183,7 +212,11 @@ public partial class MainView
             settingsPanel = null;
             shell.Children.Remove(panel);
             workspace.IsEnabled = true;
+            ApplyAppearance(this, vm.Config.Appearance);
+            if (!panel.DraftHidden.SequenceEqual(vm.Config.HiddenSidebar) || config.Game != vm.Config.Game)
+                Navigation();
             if (previousFocus is UIElement { IsVisible: true } target) target.Focus();
+            else if (nav.Content is FrameworkElement links) links.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
         };
         settingsPanel = panel;
         workspace.IsEnabled = false;

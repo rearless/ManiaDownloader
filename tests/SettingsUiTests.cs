@@ -2,7 +2,9 @@ using Mania;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -71,6 +73,33 @@ static class SettingsUiTests
                     using var stream = File.Create(Path.Combine(store.Root, name + ".png"));
                     png.Save(stream);
                 }
+                Color Pixel(FrameworkElement control, int x, int y)
+                {
+                    var p = control.TranslatePoint(new Point(x, y), shell);
+                    var bitmap = new RenderTargetBitmap((int)shell.ActualWidth, (int)shell.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+                    bitmap.Render(shell);
+                    byte[] pixel = new byte[4];
+                    bitmap.CopyPixels(new Int32Rect((int)p.X, (int)p.Y, 1, 1), pixel, 4, 0);
+                    return Color.FromRgb(pixel[2], pixel[1], pixel[0]);
+                }
+                async Task CheckLightDownload()
+                {
+                    var dialog = window.OwnedWindows.OfType<Window>().Single();
+                    try
+                    {
+                        var combo = Tree(dialog).OfType<ComboBox>().Single(c => c.Items.Count == 7);
+                        combo.IsDropDownOpen = true;
+                        await Task.Delay(240);
+                        var popup = (Popup)combo.Template.FindName("PART_Popup", combo);
+                        var menu = (Border)popup.Child;
+                        var item = (ComboBoxItem)combo.ItemContainerGenerator.ContainerFromIndex(1);
+                        check(menu.Background is SolidColorBrush bg && bg.Color.R > 225 &&
+                              item.Foreground is SolidColorBrush fg && fg.Color.R < 120,
+                            "download choices use dark text on a light surface in light mode");
+                        combo.IsDropDownOpen = false;
+                    }
+                    finally { dialog.Close(); }
+                }
                 window.ContentRendered += async (_, _) =>
                 {
                     try
@@ -88,7 +117,7 @@ static class SettingsUiTests
                         window.Height = 872;
                         var panel = Open();
                         await Capture("settings");
-                        check(!workspace.IsEnabled && panel.Categories.Items.Count == 5 &&
+                        check(!workspace.IsEnabled && panel.Categories.Items.Count == Enum.GetValues<PreferenceTab>().Length &&
                               Tree(panel.Body).OfType<CheckBox>().Count() == 4, "overlay blocks the workspace and groups the four switches");
                         foreach (var tab in Enum.GetValues<PreferenceTab>().Skip(1))
                         {
@@ -111,16 +140,98 @@ static class SettingsUiTests
                         toggle.IsChecked = true;
                         panel.Select(PreferenceTab.Account);
                         Tree(panel.Body).OfType<PasswordBox>().Single().Password = "discard-me";
+                        Click(panel.Dismiss);
+                        await Capture("settings-confirm");
+                        var background = Pixel(panel.Categories, 12, (int)panel.Categories.ActualHeight - 16);
+                        check(background == Ui.B(Ui.Side).Color, $"disabled categories keep sidebar background ({background})");
+                        Click(panel.Cancel);
                         panel.Select(PreferenceTab.General);
                         check(Tree(panel.Body).OfType<CheckBox>().First().IsChecked == true, "category changes retain draft edits");
                         Click(panel.Dismiss);
                         check(panel.Discard.IsVisible && !panel.Body.IsEnabled, "unsaved changes require a choice");
+                        await Capture("settings-general-confirm");
+                        var disabledSources = Tree(panel.Body).OfType<ListBox>().Single();
+                        check(Pixel(disabledSources, 4, 8) == Ui.B(Ui.Bg).Color, "disabled source list retains dark background");
                         Click(panel.Cancel);
                         check(panel.Body.IsEnabled, "can continue editing");
                         Escape();
                         Click(panel.Discard);
                         check(workspace.IsEnabled && store.LoadSettings().Secret == "" && !session.Config.AutoScan,
                             "discard does not persist edits");
+                        RadioButton Option(string label) => Tree(panel.Body).OfType<RadioButton>()
+                            .Single(b => AutomationProperties.GetName(b) == label);
+                        CheckBox Toggle(string label) => Tree(panel.Body).OfType<CheckBox>().Single(b => (string)b.Content == label);
+                        Button Action(string label) => Tree(panel.Body).OfType<Button>().Single(b => AutomationProperties.GetName(b) == label);
+                        bool Shown(string label) => Tree(workspace).OfType<Button>()
+                            .Any(b => b.Visibility == Visibility.Visible && Tree(b).OfType<TextBlock>().Any(t => t.Text == label));
+                        panel = Open();
+                        panel.Select(PreferenceTab.Appearance);
+                        var shellBrush = (SolidColorBrush)shell.Background;
+                        var primary = (SolidColorBrush)Sidebar("启动游戏").Background;
+                        check(shellBrush.Color == Color.FromRgb(23,22,30) && primary.Color == Color.FromRgb(255,116,172),
+                            "original Mania colors are the default");
+                        Option("浅色").IsChecked = true;
+                        Option("晴空蓝").IsChecked = true;
+                        Toggle("减少动效").IsChecked = true;
+                        await Capture("settings-light");
+                        check(!Ui.MotionEnabled && !panel.Body.HasAnimatedProperties && shellBrush.Color.R > 220 &&
+                            panel.CustomColor.Text == "#80B6FF" && primary.Color.B > primary.Color.R &&
+                            store.LoadSettings().Appearance == new Appearance(), "live theme preview and motion preference do not persist before save");
+                        panel.Select(PreferenceTab.Account);
+                        Escape();
+                        await Capture("settings-light-confirm");
+                        check(Pixel(panel.Categories, 12, (int)panel.Categories.ActualHeight - 16) == Ui.B(Ui.Side).Color &&
+                            panel.Discard.IsVisible, "light confirmation keeps the selected theme");
+                        Click(panel.Cancel);
+                        panel.Select(PreferenceTab.Sidebar);
+                        Toggle("我的收藏").IsChecked = false;
+                        Toggle("启动游戏").IsChecked = false;
+                        check(!Shown("我的收藏") && !Shown("启动游戏") && Shown("谱面搜索") && Shown("软件设置"),
+                            "sidebar preview hides only chosen shortcuts and keeps access to settings");
+                        Click(Action("全部显示"));
+                        check(Shown("我的收藏") && Shown("启动游戏"), "show all restores navigation and launch button");
+                        Toggle("回放渲染").IsChecked = false;
+                        Escape();
+                        Click(panel.Discard);
+                        check(Shown("回放渲染") && shellBrush.Color == Color.FromRgb(23,22,30) &&
+                            primary.Color == Color.FromRgb(255,116,172) && Ui.MotionEnabled == SystemParameters.ClientAreaAnimation,
+                            "discard fully rolls back palette, motion and navigation");
+                        panel = Open();
+                        panel.Select(PreferenceTab.Appearance);
+                        panel.CustomColor.Text = "#NO";
+                        Click(panel.Save);
+                        check(!workspace.IsEnabled && panel.Notice.Text.Contains("主题色") && store.LoadSettings().Appearance == new Appearance(),
+                            "invalid color is rejected without changing saved preferences");
+                        Option("浅色").IsChecked = true;
+                        panel.CustomColor.Text = "#5849BB";
+                        Toggle("减少动效").IsChecked = true;
+                        panel.Select(PreferenceTab.Sidebar);
+                        Toggle("我的数据").IsChecked = false;
+                        Toggle("我的收藏").IsChecked = false;
+                        Click(panel.Save);
+                        var preferences = store.LoadSettings();
+                        check(preferences.Appearance == new Appearance(true, "#5849BB", true) &&
+                            preferences.HiddenSidebar.SequenceEqual(new[] { "favorites", "tracker" }) &&
+                            !session.Scanning && !Shown("我的数据") && !Shown("我的收藏") && session.Selected.Contains("prior-selection"),
+                            "saving appearance and sidebar preserves the active selection without rescanning");
+                        await Capture("workspace-light");
+                        session.Jobs.Add(new Job { Map = new Chart { Set = 11, Id = 33, Keys = 4, Title = "Demo" } });
+                        Click(Sidebar("下载队列"));
+                        var inspect = window.Dispatcher.InvokeAsync(CheckLightDownload, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                        Click(Sidebar("下载谱包"));
+                        await await inspect;
+                        session.Jobs.Clear();
+                        Click(Sidebar("谱面搜索"));
+                        panel = Open();
+                        panel.Select(PreferenceTab.Sidebar);
+                        check(Toggle("我的收藏").IsChecked == false && panel.DraftAppearance == preferences.Appearance,
+                            "saved choices survive reopening");
+                        Click(Action("全部显示"));
+                        panel.Select(PreferenceTab.Appearance);
+                        Click(Action("恢复默认"));
+                        Click(panel.Save);
+                        check(Shown("我的数据") && Shown("我的收藏") && store.LoadSettings().Appearance == new Appearance() &&
+                            primary.Color == Color.FromRgb(255,116,172), "reset restores default dark pink and all sidebar entries");
                         panel = Open();
                         var picker = Tree(panel.Body).OfType<ListBox>().Single();
                         picker.SelectedIndex = -1;

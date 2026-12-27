@@ -1,5 +1,4 @@
 using System.Windows.Controls.Primitives;
-using System.Windows.Media.Animation;
 namespace Mania;
 
 public partial class MainView : Window
@@ -20,7 +19,8 @@ public partial class MainView : Window
     bool cards, wasSearching;
     string order = "综合排序", src;
     Filter draft = new();
-    string[] titles = ["谱面搜索", "下载队列", "本地谱库", "我的收藏", "历史记录", "筛选预设", "软件设置", "我的数据", "osu! 账号", "回放渲染"];
+    string[] titles = ["谱面搜索", "下载队列", "本地谱库", "我的收藏", "历史记录", "筛选预设", "软件设置", "我的数据", "osu! 账号", "回放渲染", "PP 图推荐"];
+    PpView? ppView;
     internal ReplayPage? ReplayView { get; private set; }
     string Current => tab == 2 ? "本地谱库" : tab == 3 ? "我的收藏" : src;
     bool Browser => tab is 0 or 2 or 3;
@@ -29,6 +29,7 @@ public partial class MainView : Window
     public MainView(Session model, string? previewPath)
     {
         vm = model;
+        ApplyAppearance(this, vm.Config.Appearance);
         preview = previewPath;
         covers = new(vm.Store);
         src = vm.Config.Source;
@@ -135,6 +136,7 @@ public partial class MainView : Window
             toastTimer.Stop();
             StopPlayer();
             StopOsu();
+            ppView?.Cancel();
             ReplayView?.Dispose();
             bulkStop?.Cancel();
             vm.CancelSearch();
@@ -221,10 +223,20 @@ public partial class MainView : Window
         }
         if (tab is 1 or 4)
             Tasks();
+        if (tab == 10) ppView?.CheckLibrary();
     }
     string lastNotice = "";
-    void Navigation()
+    // Keys persisted in user profiles are independent of page numbers and translations.
+    static readonly (int Page, string Key, string Icon)[] sidebarItems =
+    [
+        (0, "search", "\uE721"), (10, "pp", "\uE734"), (1, "queue", "\uE896"), (2, "library", "\uE8F1"),
+        (9, "replay", "\uE714"), (3, "favorites", "\uEB51"), (7, "tracker", "\uE9D9"),
+        (8, "account", "\uE77B"), (4, "history", "\uE81C"), (5, "presets", "\uE9E9"),
+        (6, "settings", "\uE713")
+    ];
+    void Navigation(string[]? hidden = null)
     {
+        hidden ??= vm.Config.HiddenSidebar;
         nav.Content = null;
         var logo = Row();
         foreach (var h in new[] { 19, 31, 24, 36, 22 })
@@ -238,17 +250,17 @@ public partial class MainView : Window
         var brand = Row(logo, Col(T("Mania", 20, Light, true), T("DOWNLOADER", 10, Pink, true)).Space(9)).Space(23, 24, 0, 34);
         var links = Col(brand, T("工作区", 11, Muted, true).Space(25, 0, 0, 10));
         var divider = Rule().Space(20, 14, 20, 16);
-        string[] icons = ["\uE721", "\uE896", "\uE8F1", "\uEB51", "\uE81C", "\uE9E9", "\uE713", "\uE9D9", "\uE77B", "\uE714"];
-        foreach (int i in new[] { 0, 1, 2, 9, 3, 7, 8, 4, 5, 6 })
+        foreach (var (i, key, icon) in sidebarItems)
         {
             if (i == 4)
             {
                 links.Children.Add(divider);
                 links.Children.Add(T("管理", 11, Muted, true).Space(25, 0, 0, 10));
             }
+            if (i is not (0 or 6) && hidden.Contains(key)) continue;
             int n = i;
             bool on = i == tab;
-            var btn = Btn(titles[i], () => Navigate(n), on ? "#462B40" : "Transparent", on ? Pink : Muted, icons[i], 43);
+            var btn = Btn(titles[i], () => Navigate(n), on ? "#462B40" : "Transparent", on ? Pink : Muted, icon, 43);
             btn.HorizontalContentAlignment = HorizontalAlignment.Left;
             var layout = (StackPanel)btn.Content;
             layout.Children[1].SetValue(MarginProperty, M(14));
@@ -269,6 +281,7 @@ public partial class MainView : Window
         bool game = Lazer.IsExecutable(vm.Config.Game);
         var launch = Hot("启动游戏", LaunchGame, "\uE768").Tip(game ? "打开 osu! lazer" : "选择 osu! lazer 的 osu!.exe");
         launch.Height = 40;
+        launch.Visibility = hidden.Contains("launch") ? Visibility.Collapsed : Visibility.Visible;
         System.Windows.Automation.AutomationProperties.SetName(launch, "启动游戏");
         var status = Row(T("●", 10, game ? Green : Gold), T(game ? "osu! lazer 已检测" : "未检测到 lazer", 12, Light, true).Space(7));
         var bottom = Col(launch.Space(12, 8, 12, 12), status.Space(21), scanLabel.Space(21, 7, 14),
@@ -279,7 +292,9 @@ public partial class MainView : Window
             bool compact = e.NewSize.Height < 640;
             brand.Margin = compact ? M(23, 10, 0, 12) : M(23, 24, 0, 34);
             divider.Margin = compact ? M(20, 6, 20, 6) : M(20, 14, 20, 16);
-            foreach (var link in links.Children.OfType<Button>()) link.Height = compact ? 32 : 43;
+            var buttons = links.Children.OfType<Button>().ToArray();
+            double height = compact ? 32 : Math.Clamp(Math.Floor((e.NewSize.Height - 185) / buttons.Length) - 2, 32, 43);
+            foreach (var link in buttons) link.Height = height;
         };
         nav.Content = Frame(menu, null, bottom);
     }
@@ -306,8 +321,10 @@ public partial class MainView : Window
         if (tab == 7) StopPlayer();
         if (tab == 8) StopOsu();
         if (tab == 9) ReplayView?.Pause();
+        if (tab == 10) ppView?.Cancel();
         if (n != tab)
         {
+            FadeIn(content);
             vm.Clear();
             vm.Page = 0;
             if (n != 0)
@@ -341,6 +358,12 @@ public partial class MainView : Window
                 OsuPage();
             if (n == 9)
                 content.Content = ReplayView ??= new ReplayPage(this, vm);
+            if (n == 10)
+            {
+                ppView ??= new PpView(this);
+                content.Content = ppView.Root;
+                ppView.Show();
+            }
         }
     }
     void Header()

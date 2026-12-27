@@ -1,8 +1,18 @@
 # 数据来源、授权和限制
 
+## PP 图推荐
+
+推荐来自 [AlphaOSU 在线页面](https://alphaosu.keytoix.vip/self/pp-recommend) 使用的服务。[开源仓库](https://github.com/AlphaOSU/AlphaOSU) 提供模型训练和推理代码。客户端直接读取服务器预测，不在本机训练模型。网页接口可能调整，模型覆盖范围和成绩更新时间由服务端决定。
+
+- 新查询用 `POST /api/v1/login` 提交公开玩家名。以返回的数字 `uid` 作为请求头调用 `GET /api/v1/self/maps/recommend`，使用 mania 模式 3、规则 4、每页 20 条。客户端禁用 Cookie 和自动跳转。进入页面不会自动查询。
+- 仅点「同步 osu! 数据」时，额外调用 `POST /api/v1/self/users/synchronize?gameMode=3`，成功后重新读取推荐。限流时不自动重试。[个人更新代码](https://github.com/AlphaOSU/AlphaOSU/blob/main/data_fetcher.py#L648-L728) 使用玩家 BP，线上实际处理进度和每局收录情况无法通过推荐接口直接确认。
+- 查询支持 4K、7K、两种键数合并、曲名或难度、星数、通过率、破纪录率和隐藏玩过的谱面。按服务返回顺序显示。部分无匹配关键词会导致服务返回未筛选的列表，客户端会再次核对名称。来源总数包含本页过滤前的记录。
+- 预测 PP、当前 PP、两种准确率和概率均取自接口。期望涨幅使用服务给出的 `ppIncrementExpect`，含义为破纪录时的总 PP 增量乘以破纪录率和通过率。星数对应推荐模组。准确率按 PP 计算口径显示，可能与游戏结算画面不同。
+- 从 osu! 难度链接、封面路径解析难度 ID 和谱面组 ID，并与推荐编号中的难度、模组、键数和模式交叉核对。无法识别的记录不会进入下载队列。同一难度的不同模组分行显示，收藏和下载按难度 ID 去重，下载任务继续按谱面组合并。
+
 ## 软件设置界面
 
-设置面板的视觉设计参考 OPP 的[弹窗](https://github.com/osuplusplus/OPP/blob/eef646046fbadef67ea36d9846134b989d7add0c/src/shared/components/RouteDialog.tsx)、[分类导航](https://github.com/osuplusplus/OPP/blob/eef646046fbadef67ea36d9846134b989d7add0c/src/features/settings/SettingsLayout.tsx)和[开关](https://github.com/osuplusplus/OPP/blob/eef646046fbadef67ea36d9846134b989d7add0c/src/features/settings/panels/Toggle.tsx)。本项目使用 WPF 和 Windows 系统图标实现，沿用 Mania Downloader 的设置项和本地存储。
+设置功能参考 OPP 的[外观选项](https://github.com/osuplusplus/OPP/blob/eef646046fbadef67ea36d9846134b989d7add0c/src/features/settings/panels/AppearancePanel.tsx)和[侧栏管理](https://github.com/osuplusplus/OPP/blob/eef646046fbadef67ea36d9846134b989d7add0c/src/features/settings/panels/SidebarFeaturesPanel.tsx)。本项目使用 WPF 和 Windows 系统图标实现，保留 Mania Downloader 的原配色和手动保存方式，另支持十六进制自定义主题色。所有外观偏好均保存在本机。
 
 ## osu! 账号和官网搜索
 
