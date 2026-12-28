@@ -2,7 +2,7 @@
 
 Mania Downloader 是面向 osu!mania 4K 和 7K 玩家的 **Windows 中文谱面管理器**。按键型、星数和 BPM 找练习曲，试听后批量下载，一次导入 osu! lazer。打完一局，还可以查看按键偏差，把回放导出成 MP4。
 
-**[下载 ManiaDownloader.exe · 1.10 · Windows x64](https://github.com/rearless/ManiaDownloader/releases/download/1.10/ManiaDownloader.exe)**　[更新说明与校验值](https://github.com/rearless/ManiaDownloader/releases/tag/1.10)　[使用手册](docs/GUIDE.md)　[历史版本](https://github.com/rearless/ManiaDownloader/releases)
+**[下载 ManiaDownloader.exe · 1.11 · Windows x64](https://github.com/rearless/ManiaDownloader/releases/download/1.11/ManiaDownloader.exe)**　[更新说明与校验值](https://github.com/rearless/ManiaDownloader/releases/tag/1.11)　[使用手册](docs/GUIDE.md)　[历史版本](https://github.com/rearless/ManiaDownloader/releases)
 
 单文件版双击即可运行，无需安装 .NET。首次启动可选 **暂时跳过**，直接搜索公开目录或浏览本地谱库。按 **F1** 随时查看当前页面的操作引导。
 
@@ -26,6 +26,12 @@ Mania Downloader 是面向 osu!mania 4K 和 7K 玩家的 **Windows 中文谱面�
 | 重练准确率偏低的图 | 在 **osu! 账号 → 低于 95%** 查看最佳成绩和近期通过记录，点 **详情** 查看谱面，或直接点下载按钮。 |
 
 [键型筛选示例](docs/GUIDE.md#按键型选谱) · [连接 osu! 账号](docs/GUIDE.md#连接-osu-官网账号) · [如何看懂 PP 预测](docs/GUIDE.md#查找-pp-图)
+
+## 1.11 回放更新
+
+**本地回放** 列表在曲名旁显示谱面封面和键数。打开回放后，片头会显示原图，即使游玩背景亮度调到 0% 也能看清插图。
+
+在 **回放渲染** 按 **Ctrl+O** 打开渲染设置。可分别调整音乐和键音音量，选择 stable 或 lazer 计算 ACC，还能边预览边调整背景亮度、卷速以及键道底色、分数与 ACC、连击、判定的透明度。播放条上的音量只影响预览。[查看渲染设置](docs/replay-settings.png)
 
 ## 1.10 新功能
 

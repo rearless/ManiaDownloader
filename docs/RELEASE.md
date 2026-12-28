@@ -20,7 +20,7 @@ git push --atomic origin main "refs/tags/$tag"
 
 ## Windows 单文件版
 
-[1.10 单文件版](https://github.com/rearless/ManiaDownloader/releases/tag/1.10) 沿用纯数字标签，提供 `ManiaDownloader.exe` 和软件读取的 `ManiaDownloader-update.json`。只需下载 EXE。
+[1.11 单文件版](https://github.com/rearless/ManiaDownloader/releases/tag/1.11) 沿用 [1.10](https://github.com/rearless/ManiaDownloader/releases/tag/1.10) 的纯数字标签格式，提供 `ManiaDownloader.exe` 和软件读取的 `ManiaDownloader-update.json`。只需下载 EXE。
 
 1. 递增项目版本，提交源码与文档。在干净的工作区执行 `./build.ps1 -PackTest`，核对 `dist/<版本号>/ManiaDownloader.exe` 的产品版本、大小和 SHA-256。
 2. 用 `$tag = & ./version.ps1` 取得版本号。按上方的标签和推送命令发布到同一提交，**不要加 v 前缀**。这样不会触发 ZIP 构建。

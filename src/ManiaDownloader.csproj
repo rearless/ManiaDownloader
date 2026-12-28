@@ -10,7 +10,7 @@
   <RuntimeIdentifier>win-x64</RuntimeIdentifier>
   <SelfContained>true</SelfContained>
   <AssemblyName>ManiaDownloader</AssemblyName>
-  <Version>1.10</Version>
+  <Version>1.11</Version>
   <PublishSingleFile>true</PublishSingleFile>
   <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
   <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
