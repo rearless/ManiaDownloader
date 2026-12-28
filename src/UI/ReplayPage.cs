@@ -11,7 +11,8 @@ internal sealed partial class ReplayPage : Grid, IDisposable
     readonly TextBlock message = T("", 12), total = T("", 12, Muted), clock = T("00:00 / 00:00", 12, Muted, true);
     readonly TextBlock sound = T("", 12, Muted), selected = T("尚未载入谱面", 15, Light, true);
     readonly TextBox search = Edit();
-    readonly Slider position = new() { Minimum = 0, Maximum = 1, IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center };
+    readonly Slider position = new() { Name = "ReplayPosition", Minimum = 0, Maximum = 1, IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center };
+    readonly Slider previewVolume = new() { Name = "PreviewVolume" };
     readonly Button play, export, cancel, track, chart, browse, clear, mute, filter, locate, folder, speed;
     readonly StackPanel options;
     readonly DockPanel viewer;
@@ -33,20 +34,19 @@ internal sealed partial class ReplayPage : Grid, IDisposable
     Task? worker;
     double anchor;
     bool changing, matchedOnly = true, disposed, newLoad, audioReady;
-    int shown = 30;
+    int shown;
     internal bool Exporting => exports.Count > 0;
     internal ReplayTimeline? Current => timeline;
     internal TimeSpan? AudioPosition => audioReady ? audio?.Position : null;
+    internal (double? Music, double? Hits) PreviewLevels => (audio?.Volume, hits?.Volume);
 
     internal ReplayPage(MainView window, Session session)
     {
         owner = window;
         vm = session;
+        Resources.MergedDictionaries.Add(ReplaySettings.SliderStyles());
         var saved = vm.Store.Read("replay-presentation-v1", new ReplayPresentation());
-        if (Enum.IsDefined(saved.Layout) && Enum.IsDefined(saved.Encoder) && saved.AudioDelay is >= -1000 and <= 1000 &&
-            saved.Mbps is >= 0 and <= 200 && saved.Brightness is >= -1 and <= 100)
-            settings = settings with { Presentation = saved };
-        else settings = settings with { Presentation = new() };
+        settings = settings with { Presentation = saved.Valid ? saved : new() };
         Margin = M(24, 20, 24, 20);
         RowDefinitions.Add(new() { Height = GridLength.Auto });
         RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
@@ -72,20 +72,28 @@ internal sealed partial class ReplayPage : Grid, IDisposable
         screen.Children.Add(empty);
         screen.MouseLeftButtonDown += (_, e) => { if (timeline != null && e.ClickCount == 1) TogglePlay(); };
         play = Btn("播放", TogglePlay, Soft, Light, "\uE768");
-        mute = Flat("静音", ToggleMute, "\uE767");
+        mute = Flat("静音", ToggleMute).Tip("仅切换预览静音，不影响导出");
+        var volume = ReplaySettings.Level(previewVolume, "预览音量", vm.Store.Read("replay-preview-volume", 75), value =>
+        {
+            UpdateVolume();
+            if (muted && value > 0) ToggleMute();
+        });
+        volume.Width = 122;
+        volume.ToolTip = "仅调整预览音量。导出音量可在「渲染设置」中调整。";
         position.ValueChanged += (_, _) => { if (!changing && timeline != null) Seek(position.Value); };
         fullscreenButton = Flat("全屏", Fullscreen, "\uE740").Tip("F11 全屏预览，Esc 返回");
         wideButton = Flat("宽屏", ToggleWide, "\uE7F4").Tip("Shift+Tab 隐藏或恢复右侧列表");
-        var controls = Dock(position.Space(14, 0, 14), Row(clock, mute.Space(9), wideButton, fullscreenButton), play);
+        var controls = Dock(position.Space(14, 0, 14), Row(clock, mute.Space(6), volume, wideButton, fullscreenButton), play);
         track = Flat("选音频", PickAudio, "\uE8D6");
         locate = Flat("指定 FFmpeg", PickEncoder);
         var label = Dock(selected, Row(sound, track.Space(4), locate));
         label.Margin = M(0, 10, 0, 3);
-        speed = Pick(["游戏卷速", "标准下落", "快速下落", "慢速下落"], i =>
+        speed = Choice(SpeedLabel(), ["游戏卷速", "标准下落", "快速下落", "慢速下落", "自定义卷速…"], value =>
         {
-            settings = settings with { Approach = new[] { 0, 650, 450, 950 }[i] };
-            NewCanvas();
-        }).Tip("游戏卷速使用本机 lazer 的 mania 设置，读取不到时使用标准下落。");
+            if (value == "自定义卷速…") { ShowSettings(); return; }
+            settings = settings with { Approach = value switch { "标准下落" => 650, "快速下落" => 450, "慢速下落" => 950, _ => 0 } };
+            ChangePresentation(settings.Presentation with { ScrollSpeed = 0 });
+        }).Tip("可跟随本机 lazer、选择下落速度，或在渲染设置中自定义卷速。");
         options = Row(
             speed,
             SkinButton().Space(6),
@@ -157,7 +165,7 @@ internal sealed partial class ReplayPage : Grid, IDisposable
     void LibraryChanged()
     {
         if (disposed) return;
-        if (displayed != vm.Index || vm.Scanning != scanning)
+        if (displayed != vm.Index || vm.Scanning != scanning || coverRoot != vm.Config.DataFolder)
         {
             RefreshList();
             if (!vm.Scanning && pending != null && operation == null &&
@@ -169,10 +177,21 @@ internal sealed partial class ReplayPage : Grid, IDisposable
     bool scanning;
     void RefreshList(bool more = false)
     {
+        if (displayed != vm.Index || coverRoot != vm.Config.DataFolder)
+        {
+            ResetCoverIndex();
+            more = false;
+        }
         displayed = vm.Index;
         scanning = vm.Scanning;
-        if (!more) { shown = 30; list.ScrollToTop(); }
-        entries.Children.Clear();
+        int skip = more ? shown : 0;
+        shown = skip + 30;
+        if (!more)
+        {
+            CancelCoverRows();
+            list.ScrollToTop();
+            entries.Children.Clear();
+        }
         filter.Content = T(matchedOnly ? "仅已配对 ⇄" : "全部记录 ⇄", 12, Pink, true);
         filter.ToolTip = "切换全部记录与已匹配谱面的记录";
         string query = search.Text.Trim();
@@ -184,20 +203,30 @@ internal sealed partial class ReplayPage : Grid, IDisposable
             string title = map == null ? "缺少谱面 · " + header.Md5[..8] : $"{map.Keys}K   {map.Title}";
             string info = $"{header.Player}   ·   {header.Score:N0}";
             if (query.Length > 0 && !$"{title} {map?.Artist} {map?.Diff} {info} {header.Md5}".Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
-            if (++found > shown) continue;
+            if (++found <= skip || found > shown) continue;
             var b = Btn("", () => _ = Open(path, null), "Transparent", Light, "", 72);
             b.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             string date = header.Ticks > 0 && header.Ticks <= DateTime.MaxValue.Ticks
                 ? new DateTime(header.Ticks, DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm") : "";
-            b.Padding = M(6, 2, 6, 2);
-            b.Content = Col(T(title, 13, map == null ? Gold : Light, true), T(map?.Diff ?? "点击选择对应谱面", 11, Muted).Space(0, 2),
-                Dock(T(info, 12, Muted), T(date.Length >= 10 ? date[5..10] : "", 11, Muted).Space(4)).Space(0, 3));
+            b.Padding = M(2, 2, 6, 2);
+            var tile = CoverTile(map);
+            if (map != null) pendingCovers.Enqueue((map, tile));
+            var details = Col(T(map?.Title ?? title, 13, map == null ? Gold : Light, true),
+                Dock(T(map?.Diff ?? "点击选择对应谱面", 11, Muted),
+                    T(date.Length >= 10 ? date[5..10] : "", 11, Muted).Space(5)).Space(0, 2),
+                Dock(T(header.Player, 12, Muted), T($"{header.Score:N0}", 12, Muted, true).Space(5)).Space(0, 3));
+            b.Content = Dock(details, left: tile);
             b.ToolTip = $"{date}\n{map?.Artist}   {title}\n{map?.Diff}\n{info}";
             entries.Children.Add(b);
             entries.Children.Add(Rule());
         }
+        if (coverBatch == null && pendingCovers.Count > 0) LoadingCovers = LoadCovers(displayed);
         total.Text = scanning ? "正在扫描…" : $"{found:N0} / {displayed.Replays.Length:N0} 条";
-        if (found > shown) entries.Children.Add(Flat("加载更多", () => { shown += 30; RefreshList(true); }).Space(0, 8));
+        if (found > shown) entries.Children.Add(Flat("加载更多", () =>
+        {
+            entries.Children.RemoveAt(entries.Children.Count - 1);
+            RefreshList(true);
+        }).Space(0, 8));
         if (found == 0) entries.Children.Add(Para(scanning ? "正在查找本机回放…" : query.Length > 0 ? "没有找到匹配的记录" :
             displayed.Replays.Length > 0 ? "没有配对成功的回放。切换到全部记录可手动选谱。" :
             "点击扫描查找本机 lazer 回放，或直接打开 .osr 文件。").Space(4, 10, 4));
@@ -382,12 +411,17 @@ internal sealed partial class ReplayPage : Grid, IDisposable
         clockTime = (-1, -1);
         position.Value = 0;
     }
+    string SpeedLabel() => settings.Presentation.ScrollSpeed > 0 ? $"卷速 {settings.Presentation.ScrollSpeed:0.#}" :
+        settings.Approach switch
+        {
+            650 => "标准下落", 450 => "快速下落", 950 => "慢速下落",
+            _ => settings.Profile.ScrollSpeed is double value ? $"卷速 {value:0.#}" : "游戏卷速"
+        };
+
     void NewCanvas()
     {
+        ((TextBlock)((StackPanel)speed.Content).Children[1]).Text = SpeedLabel();
         if (timeline == null) return;
-        if (settings.Approach == 0)
-            ((TextBlock)((StackPanel)speed.Content).Children[1]).Text =
-                settings.Profile.ScrollSpeed is double value ? $"卷速 {value:0.#}" : "游戏卷速";
         int width = full != null ? 1920 : wide ? 1280 : 960, height = width * 9 / 16;
         canvas?.Dispose();
         canvas = new ReplayCanvas(timeline, width, height, settings);
@@ -423,7 +457,7 @@ internal sealed partial class ReplayPage : Grid, IDisposable
     {
         ReleaseAudio();
         wave = file;
-        var player = audio = new MediaPlayer { Volume = .75, IsMuted = muted };
+        var player = audio = new MediaPlayer { Volume = MusicLevel, IsMuted = muted };
         player.MediaOpened += (_, _) =>
         {
             if (player != audio) return;
@@ -465,7 +499,6 @@ internal sealed partial class ReplayPage : Grid, IDisposable
         if (audio != null) audio.IsMuted = muted;
         if (hits != null) hits.IsMuted = muted;
         mute.Content = T(muted ? "开声" : "静音", 13, Muted);
-        mute.ToolTip = "只影响预览音量";
     }
     internal void Pause()
     {
@@ -525,6 +558,7 @@ internal sealed partial class ReplayPage : Grid, IDisposable
             return;
         }
         if (timeline == null) return;
+        if (previewVolume.IsKeyboardFocusWithin && e.Key is Key.Left or Key.Right or Key.Home or Key.End) return;
         if (e.Key == Key.Space) { if (!e.IsRepeat) TogglePlay(); }
         else if (e.Key is Key.Left or Key.Right) Seek(position.Value + (e.Key == Key.Left ? -1 : 1) *
             (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 1000 : 5000));
@@ -561,6 +595,8 @@ internal sealed partial class ReplayPage : Grid, IDisposable
     {
         if (disposed) return;
         disposed = true;
+        CancelCoverRows();
+        ResetCoverIndex();
         full?.Close();
         readingSkins?.Cancel();
         vm.Changed -= LibraryChanged;
@@ -569,5 +605,6 @@ internal sealed partial class ReplayPage : Grid, IDisposable
         StopExports();
         try { worker?.Wait(TimeSpan.FromSeconds(4)); } catch (AggregateException) { }
         ResetPreview();
+        vm.Store.Save("replay-preview-volume", (int)previewVolume.Value);
     }
 }

@@ -10,6 +10,14 @@ internal readonly record struct LiveScore(int Score, int Combo, int Best, double
 {
     internal int[] Counts => [Max, Great, Good, Ok, Meh, Miss];
     internal static LiveScore Empty => new(0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0);
+
+    internal double AccuracyFor(ReplayAccuracy mode)
+    {
+        if (mode == ReplayAccuracy.Auto) return Accuracy;
+        if (Judged == 0) return 1;
+        double perfect = mode == ReplayAccuracy.Stable ? 300 : 305;
+        return (perfect * Max + 300d * Great + 200d * Good + 100d * Ok + 50d * Meh) / (perfect * Judged);
+    }
 }
 
 internal sealed class ReplayJudge
@@ -18,21 +26,31 @@ internal sealed class ReplayJudge
     readonly record struct Change(int Time, int Lane, int Grade, int? Error, bool Tail, int Combo, int Boundary = -1);
     // Store the interrupted counters at the judgement, rather than easing from
     // the last rendered frame. Pausing, seeking and exporting at any fps agree.
-    readonly record struct Snapshot(int Time, LiveScore Value, int ScoreStart, int ScoreFrom,
-        int AccuracyStart, double AccuracyFrom)
+    static double Roll(double from, double to, double elapsed, double duration)
     {
-        static double Roll(double from, double to, double elapsed, double duration)
-        {
-            var remaining = 1 - Math.Clamp(elapsed / duration, 0, 1);
-            return to + (from - to) * remaining * remaining;
-        }
+        var remaining = 1 - Math.Clamp(elapsed / duration, 0, 1);
+        return to + (from - to) * remaining * remaining;
+    }
+    // MAX and 300 can leave stable ACC unchanged while lazer ACC is still moving.
+    readonly record struct AccuracyRoll(int Start, double From)
+    {
+        public double At(double time, double target) => Roll(From, target, time - Start, 375);
+        public AccuracyRoll Next(int time, double current, double next) =>
+            current == next ? this : new(time, At(time, current));
+    }
+    readonly record struct Snapshot(int Time, LiveScore Value, int ScoreStart, int ScoreFrom,
+        AccuracyRoll Stable, AccuracyRoll Lazer)
+    {
         int ScoreAt(double time) => (int)Math.Round(Roll(ScoreFrom, Value.Score, time - ScoreStart, 1000));
-        double AccuracyAt(double time) => Roll(AccuracyFrom, Value.Accuracy, time - AccuracyStart, 375);
         public Snapshot Next(int time, LiveScore value) => new(time, value,
             value.Score == Value.Score ? ScoreStart : time, value.Score == Value.Score ? ScoreFrom : ScoreAt(time),
-            value.Accuracy == Value.Accuracy ? AccuracyStart : time,
-            value.Accuracy == Value.Accuracy ? AccuracyFrom : AccuracyAt(time));
-        public LiveScore Display(double time) => Value with { Score = ScoreAt(time), Accuracy = AccuracyAt(time) };
+            Stable.Next(time, Value.AccuracyFor(ReplayAccuracy.Stable), value.AccuracyFor(ReplayAccuracy.Stable)),
+            Lazer.Next(time, Value.AccuracyFor(ReplayAccuracy.Lazer), value.AccuracyFor(ReplayAccuracy.Lazer)));
+        public LiveScore Display(double time, ReplayAccuracy mode)
+        {
+            var roll = mode == ReplayAccuracy.Stable ? Stable : Lazer;
+            return Value with { Score = ScoreAt(time), Accuracy = roll.At(time, Value.AccuracyFor(mode)) };
+        }
     }
     readonly Snapshot[] scores;
     internal Judgement[] Events { get; }
@@ -40,8 +58,9 @@ internal sealed class ReplayJudge
     internal int InferredTails { get; }
     internal string Label => Rules switch { ReplayRules.Stable => "ScoreV1", ReplayRules.ScoreV2 => "ScoreV2", _ => "lazer" };
     internal LiveScore Final => scores[^1].Value;
+    internal ReplayAccuracy DefaultAccuracy => Rules == ReplayRules.Stable ? ReplayAccuracy.Stable : ReplayAccuracy.Lazer;
 
-    internal LiveScore At(double time, bool animate = false)
+    internal LiveScore At(double time, bool animate = false, ReplayAccuracy accuracy = ReplayAccuracy.Auto)
     {
         int lo = 0, hi = scores.Length;
         while (lo < hi)
@@ -52,7 +71,9 @@ internal sealed class ReplayJudge
         }
         if (lo == 0) return LiveScore.Empty;
         ref readonly var snapshot = ref scores[lo - 1];
-        return animate ? snapshot.Display(time) : snapshot.Value;
+        if (animate) return snapshot.Display(time, accuracy == ReplayAccuracy.Auto ? DefaultAccuracy : accuracy);
+        if (accuracy == ReplayAccuracy.Auto) return snapshot.Value;
+        return snapshot.Value with { Accuracy = snapshot.Value.AccuracyFor(accuracy) };
     }
 
     internal ReplayJudge(ReplayTimeline t, Note[] notes, ReplayRules rules)
@@ -234,39 +255,43 @@ internal sealed class ReplayJudge
         int[] hits = [300, 300, 200, 100, 50, 0], bonusValues = [32, 32, 16, 8, 4, 0], gain = [2, 1, -8, -24, -44, 0];
         int[] counts = new int[6];
         int combo = 0, best = 0, judged = 0;
-        double bonus = 100, points = 0, accuracy = 1, score = 0, health = 1, weighted = 0, full = 0;
+        double bonus = 100, score = 0, health = 1, weighted = 0, full = 0;
         static double Weight(int c) => Math.Log(Math.Clamp(c, 2, 400), 4);
         if (!classic) for (int i = 1; i <= total; i++) full += 300 * Weight(i);
         var result = new Snapshot[changes.Length];
-        var previous = new Snapshot(0, LiveScore.Empty, 0, 0, 0, 1);
+        var previous = new Snapshot(0, LiveScore.Empty, 0, 0, new(0, 1), new(0, 1));
         for (int i = 0; i < changes.Length; i++)
         {
             var e = changes[i];
             combo = e.Combo < 0 ? 0 : combo + e.Combo;
             best = Math.Max(combo, best);
             int j = e.Grade;
-            if (j >= 0)
+            if (j < 0)
             {
-                counts[j]++;
-                judged++;
-                points += j == 0 && !classic ? 305 : hits[j];
-                accuracy = points / (judged * (classic ? 300d : 305d));
-                // A visual health estimate only. It never truncates a recorded performance.
-                health = Math.Clamp(health + (j switch { 0 => .04, 1 => .03, 2 => .01, 3 => -.03, 4 => -.07, _ => -.15 }), 0, 1);
-                if (classic)
-                {
-                    bonus = j == 5 ? 0 : Math.Clamp(bonus + gain[j], 0, 100);
-                    score += 500000d / total * ((j == 0 ? 320 : hits[j]) + bonusValues[j] * Math.Sqrt(bonus)) / 320;
-                }
-                else
-                {
-                    weighted += hits[j] * Weight(combo);
-                    double share = Rules == ReplayRules.ScoreV2 ? 200000 : 150000;
-                    score = share * weighted / full + (1000000 - share) * Math.Pow(accuracy, 2 + 2 * accuracy) * judged / total;
-                }
+                // A hold tick or drop changes combo without restarting any rolling counters.
+                result[i] = previous = previous with { Time = e.Time, Value = previous.Value with { Combo = combo, Best = best } };
+                continue;
             }
-            result[i] = previous = previous.Next(e.Time, new((int)Math.Round(score * multiplier), combo, best, accuracy, health,
-                counts[0], counts[1], counts[2], counts[3], counts[4], counts[5], judged));
+            counts[j]++;
+            judged++;
+            // A visual health estimate only. It never truncates a recorded performance.
+            health = Math.Clamp(health + (j switch { 0 => .04, 1 => .03, 2 => .01, 3 => -.03, 4 => -.07, _ => -.15 }), 0, 1);
+            var value = new LiveScore(0, combo, best, 1, health,
+                counts[0], counts[1], counts[2], counts[3], counts[4], counts[5], judged);
+            // The score uses its own rules even when the viewer selects another ACC formula.
+            double accuracy = value.AccuracyFor(DefaultAccuracy);
+            if (classic)
+            {
+                bonus = j == 5 ? 0 : Math.Clamp(bonus + gain[j], 0, 100);
+                score += 500000d / total * ((j == 0 ? 320 : hits[j]) + bonusValues[j] * Math.Sqrt(bonus)) / 320;
+            }
+            else
+            {
+                weighted += hits[j] * Weight(combo);
+                double share = Rules == ReplayRules.ScoreV2 ? 200000 : 150000;
+                score = share * weighted / full + (1000000 - share) * Math.Pow(accuracy, 2 + 2 * accuracy) * judged / total;
+            }
+            result[i] = previous = previous.Next(e.Time, value with { Score = (int)Math.Round(score * multiplier), Accuracy = accuracy });
         }
         return result;
     }

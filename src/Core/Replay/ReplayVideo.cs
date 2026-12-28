@@ -5,13 +5,20 @@ internal sealed record ReplayOptions(int Height = 720, int Fps = 60, int Approac
     internal ReplayPresentation Presentation { get; init; } = new() { Layout = ReplayLayout.Analysis, Encoder = VideoEncoder.CPU };
     internal LazerReplayProfile Profile { get; init; } = new();
     internal int Brightness => Presentation.Brightness < 0 ? Profile.Brightness : Presentation.Brightness;
+    double ScrollDistance => 11485d * (Skin?.HitPosition ?? 402) / 402;
+    internal double SpeedFor(int ms) => Math.Clamp(Math.Round(ScrollDistance / ms, 1), 1, 40);
     internal double ApproachMs(double rate)
     {
-        if (Approach > 0) return Approach;
-        if (Profile.ScrollSpeed is not double speed) return 650;
+        double speed = Presentation.ScrollSpeed;
+        if (speed == 0)
+        {
+            if (Approach > 0) return Approach;
+            if (Profile.ScrollSpeed is not double gameSpeed) return 650;
+            speed = gameSpeed;
+        }
         // lazer scales its scroll duration by the distance from the top to the
         // judgement line. ReplayCanvas multiplies the result by the rate once.
-        double duration = 11485 / speed * rate * (Skin?.HitPosition ?? 402) / 402;
+        double duration = ScrollDistance / speed * rate;
         return Math.Clamp(duration, 1, 11485) / rate;
     }
 }
@@ -149,7 +156,7 @@ internal static partial class ReplayVideo
         IProgress<double>? progress, CancellationToken ct, IProgress<VideoEncoder>? selected = null, string? effects = null)
     {
         if (options.Height is not (720 or 1080 or 1440 or 2160) || options.Fps is not (30 or 60 or 120 or 144 or 240) ||
-            options.Presentation.Mbps is < 0 or > 200)
+            !options.Presentation.Valid)
             throw new ArgumentException("无效的视频规格");
         if (!output.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("请选择 .mp4 输出文件");
         int w = options.Height * 16 / 9, h = options.Height;
@@ -165,6 +172,8 @@ internal static partial class ReplayVideo
             int shift = presentation.AudioDelay - (int)start;
             string timing = shift < 0 ? $"atrim=start={Number(-shift / 1000d)},asetpts=PTS-STARTPTS" : $"adelay={shift}:all=1";
             string hitTiming = $"atrim=start={Number(start / 1000)},asetpts=PTS-STARTPTS";
+            if (presentation.MusicVolume != 100) timing += ",volume=" + Number(presentation.MusicVolume / 100d);
+            if (presentation.HitVolume != 100) hitTiming += ",volume=" + Number(presentation.HitVolume / 100d);
             string duration = $"apad,atrim=duration={Number(length / 1000)}";
             if (wave != null) args.AddRange(["-i", wave]);
             if (effects != null) args.AddRange(["-i", effects]);

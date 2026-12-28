@@ -8,7 +8,8 @@ internal sealed partial class ReplayCanvas
 
     void Sprite(SKImage image, float x, float y, float w, float h)
     {
-        g.DrawImage(image, SKRect.Create(x, y, w, h), Linear);
+        if (transparency != 0) paint.Color = Overlay(SKColors.White);
+        g.DrawImage(image, SKRect.Create(x, y, w, h), Linear, transparency == 0 ? null : paint);
     }
 
     static float ScaledHeight(SKImage image, float width) => width * image.Height / image.Width;
@@ -69,7 +70,7 @@ internal sealed partial class ReplayCanvas
             var c = columns[i];
             float w = c.Width * unit;
             starts[i] = current;
-            Rect(current, top, w, bottom - top, c.Background);
+            Rect(current, top, w, bottom - top, LaneFill(c.Background));
             if (style.ShowLaneLight && (mask & (1 << i)) != 0)
                 Rect(current, top, w, line - top, (c.Light ?? Lane(i)).WithAlpha(42));
             current += (c.Width + c.Spacing) * unit;

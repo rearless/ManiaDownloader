@@ -19,6 +19,11 @@ internal sealed partial class ReplayCanvas : IDisposable
     readonly ReplaySkin? skin;
     readonly bool showStats;
     readonly float stageUnit, extraWidth;
+    int transparency;
+    static SKColor FadeBy(SKColor color, int percent) =>
+        percent == 0 ? color : color.WithAlpha((byte)((color.Alpha * (100 - percent) + 50) / 100));
+    SKColor Overlay(SKColor color) => FadeBy(color, transparency);
+    SKColor LaneFill(SKColor color) => FadeBy(color, film?.LaneTransparency ?? 0);
     public IntPtr Pixels => bitmap.GetPixels();
     public int Size => bitmap.ByteCount;
     public int Stride => bitmap.RowBytes;
@@ -46,14 +51,14 @@ internal sealed partial class ReplayCanvas : IDisposable
 
     void Rect(float x, float y, float w, float h, SKColor color, float r = 0)
     {
-        paint.Color = color;
+        paint.Color = Overlay(color);
         if (r > 0) g.DrawRoundRect(x, y, w, h, r, r, paint);
         else g.DrawRect(x, y, w, h, paint);
     }
     void Text(string text, float x, float baseline, float size, SKColor color, float maxWidth = 0, SKTextAlign align = SKTextAlign.Left)
     {
         font.Size = size;
-        paint.Color = color;
+        paint.Color = Overlay(color);
         if (maxWidth > 0 && font.MeasureText(text) > maxWidth)
         {
             int n = (int)font.BreakText(text, maxWidth - font.MeasureText("…"));
@@ -77,7 +82,7 @@ internal sealed partial class ReplayCanvas : IDisposable
             bool down = (mask & (1 << i)) != 0;
             var color = Lane(i);
             float x = x0 + width * i;
-            Rect(x + 2, top, width - 4, bottom - top, new(14, 14, 23), 6);
+            Rect(x + 2, top, width - 4, bottom - top, LaneFill(new(14, 14, 23)), 6);
             if (down) Rect(x + 2, top, width - 4, line - top, color.WithAlpha(37));
             Rect(x + 4, line + 14, width - 8, 62, down ? color : color.WithAlpha(37), 8);
             Text((i + 1).ToString(), x + width / 2, line + 54, 22, down ? new(23, 21, 33) : color, 0, SKTextAlign.Center);
@@ -207,6 +212,7 @@ internal sealed partial class ReplayCanvas : IDisposable
     }
     public void Dispose()
     {
+        titleBackdrop?.Dispose();
         backdrop?.Dispose();
         g.Dispose();
         bitmap.Dispose();

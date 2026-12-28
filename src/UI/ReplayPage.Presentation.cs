@@ -12,6 +12,14 @@ internal sealed partial class ReplayPage
     bool hitsReady, muted;
     double StartOffset => timeline == null ? 0 : settings.Presentation.Start(timeline);
     double PlaybackLength => timeline == null ? 0 : settings.Presentation.Length(timeline);
+    double MusicLevel => previewVolume.Value * settings.Presentation.MusicVolume / 10000;
+    double HitLevel => previewVolume.Value * settings.Presentation.HitVolume / 10000;
+
+    void UpdateVolume()
+    {
+        if (audio != null) audio.Volume = MusicLevel;
+        if (hits != null) hits.Volume = HitLevel;
+    }
 
     Button LayoutButton()
     {
@@ -26,8 +34,9 @@ internal sealed partial class ReplayPage
         double time = StartOffset + position.Value;
         settings = settings with { Presentation = next };
         vm.Store.Save("replay-presentation-v1", next);
+        UpdateVolume();
         layout.Content = Row(I("\uE70D", 15, Light), T(LayoutNames[(int)next.Layout], 13, Light, true).Space(7));
-        if (timeline == null) return;
+        if (timeline == null) { NewCanvas(); return; }
         changing = true;
         position.Maximum = PlaybackLength;
         changing = false;
@@ -87,7 +96,7 @@ internal sealed partial class ReplayPage
             ct.ThrowIfCancellationRequested();
             if (path == null) return;
             effects = path;
-            var player = hits = new MediaPlayer { Volume = .75, IsMuted = muted };
+            var player = hits = new MediaPlayer { Volume = HitLevel, IsMuted = muted };
             player.MediaOpened += (_, _) =>
             {
                 if (hits != player) return;
@@ -173,64 +182,11 @@ internal sealed partial class ReplayPage
     {
         if (operation != null) return;
         Pause();
-        var dlg = Modal(owner, "回放渲染设置", 552, 655);
-        var p = settings.Presentation;
-        var rules = timeline?.Judge.Rules ?? ReplayRules.Stable;
-        var body = Col();
-        void Field(string label, FrameworkElement control)
-        {
-            control.Width = 176;
-            body.Children.Add(Dock(T(label, 14, Light), control).Space(0, 0, 6, 9));
-        }
-        Button Select(string[] values, int index, Action<int> set)
-        {
-            Button button = null!;
-            button = Choice(values[index], values, value =>
-            {
-                button.Content = Row(I("\uE70D", 14, Light), T(value, 13, Light, true).Space(7));
-                set(Array.IndexOf(values, value));
-            });
-            return button;
-        }
-        Button Toggle(bool value, Action<bool> set) => Select(["开启", "关闭"], value ? 0 : 1, i => set(i == 0));
-        var mode = Select(["ScoreV1", "ScoreV2", "lazer"], (int)rules, i => rules = (ReplayRules)i);
-        mode.IsEnabled = timeline != null;
-        Field("本次回放的计分规则", mode);
-        body.Children.Add(Para("打开时跟随回放。重算结果可能与原记录有差异。").Space(0, 0, 0, 12));
-        Field("游戏画面 · 片头和结算", Toggle(p.Scenes, v => p = p with { Scenes = v }));
-        Field("游戏画面 · 本地排行榜", Toggle(p.Standings, v => p = p with { Standings = v }));
-        Field("游戏画面 · 判定偏差条", Toggle(p.Meter, v => p = p with { Meter = v }));
-        Field("皮肤键音（有音效文件时）", Toggle(p.Hitsounds, v => p = p with { Hitsounds = v }));
-        var brightness = Edit(p.Brightness < 0 ? "自动" : p.Brightness.ToString());
-        var delay = Edit(p.AudioDelay.ToString());
-        var bitrate = Edit(p.Mbps.ToString());
-        Field("背景亮度（0–100 或「自动」）", brightness);
-        Field("音乐偏移（±1000 ms，正值延后）", delay);
-        body.Children.Add(Rule().Space(0, 6, 6, 14));
-        Field("H.264 编码器", Select(["自动", "NVIDIA NVENC", "Intel QSV", "AMD AMF", "CPU · x264"],
-            (int)p.Encoder, i => p = p with { Encoder = (VideoEncoder)i }));
-        Field("码率（0 自动，1–200 Mbps）", bitrate);
-        body.Children.Add(Para("自动模式依次试用 NVENC、QSV、AMF，均不可用时使用 CPU。").Space(0, 2, 0, 8));
-        var warning = T("", 12, Gold);
-        bool apply = false;
-        var save = Hot("应用", () =>
-        {
-            int b = -1;
-            if ((brightness.Text.Trim() is not ("" or "自动") && (!int.TryParse(brightness.Text, out b) || b is < 0 or > 100)) ||
-                !int.TryParse(delay.Text, out int d) || d is < -1000 or > 1000 ||
-                !int.TryParse(bitrate.Text, out int mbps) || mbps is < 0 or > 200)
-            {
-                warning.Text = "请按标注范围填写";
-                return;
-            }
-            p = p with { Brightness = b, AudioDelay = d, Mbps = mbps };
-            apply = true;
-            dlg.Close();
-        }, "\uE73E");
-        dlg.Content = Frame(Scroll(body), T("渲染设置", 21, Light, true).Space(0, 0, 0, 16),
-            Dock(warning, Row(Flat("取消", dlg.Close), save.Space(8))).Space(0, 8)).Space(22, 18, 20, 18);
-        dlg.ShowDialog();
-        if (!apply || disposed) return;
+        var dialog = new ReplaySettings(settings, timeline, StartOffset + position.Value);
+        if (!dialog.Show(owner) || disposed) return;
+        var p = dialog.Value;
+        var rules = dialog.Rules;
+        settings = settings with { Approach = dialog.Approach };
         bool reload = p.Hitsounds != settings.Presentation.Hitsounds && timeline?.Judge.Rules == rules;
         ChangePresentation(p);
         if (reload)

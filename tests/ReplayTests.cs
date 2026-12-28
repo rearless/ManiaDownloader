@@ -26,6 +26,8 @@ static class ReplayTests
         [Difficulty]
         CircleSize:4
         OverallDifficulty:7.5
+        [Events]
+        0,0,"art.png",0,0
         [TimingPoints]
         0,500,4,2,1,100,1,0
         [HitObjects]
@@ -77,6 +79,21 @@ static class ReplayTests
         using var zip = ZipFile.Open(pack, ZipArchiveMode.Create);
         using (var other = zip.CreateEntry("a.osu").Open()) other.Write(Encoding.UTF8.GetBytes(Chart.Replace("1234","12")));
         using (var chart = zip.CreateEntry("chart.osu").Open()) chart.Write(Encoding.UTF8.GetBytes(Chart));
+        using (var entry = zip.CreateEntry("art.png").Open())
+        using (var art = new SkiaSharp.SKBitmap(320, 180))
+        using (var canvas = new SkiaSharp.SKCanvas(art))
+        using (var paint = new SkiaSharp.SKPaint { IsAntialias = true })
+        {
+            canvas.Clear(new SkiaSharp.SKColor(80, 117, 192));
+            paint.Color = new(255, 202, 142);
+            canvas.DrawCircle(235, 78, 47, paint);
+            paint.Color = new(86, 69, 145);
+            canvas.DrawCircle(82, 255, 166, paint);
+            paint.Color = new(34, 38, 88);
+            canvas.DrawCircle(310, 265, 161, paint);
+            using var data = art.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+            data.SaveTo(entry);
+        }
         using var sound = new BinaryWriter(zip.CreateEntry("test.wav").Open());
         sound.Write("RIFF"u8); sound.Write(48000 + 36); sound.Write("WAVEfmt "u8);
         sound.Write(16); sound.Write((short)1); sound.Write((short)1); sound.Write(8000); sound.Write(16000);
@@ -135,15 +152,32 @@ static class ReplayTests
                 "animated .osk and fallback directory load with deterministic frame timing");
         }
         string illustrated = Path.Combine(dir, "illustrated.osu");
-        File.WriteAllText(illustrated, Chart.Replace("[TimingPoints]", "[Events]\n0,0,\"cover.png\",0,0\n[TimingPoints]"));
+        File.WriteAllText(illustrated, Chart.Replace("art.png", "cover.png"));
         using var visual = ReplaySource.Open(illustrated, null, "", default, visuals: true);
         check(visual.Background?.Length > 0, "beatmap image selected from local events");
-        using var scene = new ReplayCanvas(new ReplayTimeline(visual, null, scenes: true), 640, 360,
-            new ReplayOptions { Presentation = new() });
-        scene.Draw(3900);
+        check(ReplaySource.ReadCover(illustrated, visual.Chart.ReplayMd5, default)?.SequenceEqual(visual.Background!) == true &&
+            ReplaySource.ReadCover(illustrated, replay.Header.Md5, default) == null,
+            "replay list reads the exact difficulty's local illustration and rejects stale pairings");
+        var illustratedTimeline = new ReplayTimeline(visual, null, scenes: true);
+        foreach (int brightness in new[] { 0, 35, 100 })
+        {
+            using var scene = new ReplayCanvas(illustratedTimeline, 640, 360,
+                new ReplayOptions { Presentation = new() { Brightness = brightness } });
+            byte Blue(double time)
+            {
+                scene.Draw(time);
+                return System.Runtime.InteropServices.Marshal.ReadByte(scene.Pixels, 90 * scene.Stride + 600 * 4);
+            }
+            check(Blue(0) == 139 && Blue(900) == 139 && Blue(1799) == 139, $"full colour cover throughout intro at {brightness}% game brightness");
+            byte game = Blue(3900);
+            check(Math.Abs(game - 139 * brightness / 100d) <= 1 && Blue(900) == 139,
+                $"gameplay dim and seeking back to the cover at {brightness}% brightness");
+        }
+        CheckLayers(illustratedTimeline, skinPaths, check);
         File.WriteAllText(illustrated, File.ReadAllText(illustrated).Replace("cover.png", "../cover.png"));
         using var unsafePath = ReplaySource.Open(illustrated, null, "", default, visuals: true);
-        check(unsafePath.Background == null, "external paths in beatmap background events are ignored");
+        check(unsafePath.Background == null && ReplaySource.ReadCover(illustrated, unsafePath.Chart.ReplayMd5, default) == null,
+            "external paths in beatmap background events are ignored by playback and thumbnails");
         var variable = new ReplayTimeline(source with { Timing = [(0, 500), (1000, -50), (1500, 500)] }, null);
         check(variable.Distance(1000) == 1000 && variable.Distance(1250) == 1500 && variable.Distance(1600) == 2100,
             "scroll distance is continuous across SV and resets at a red line");
@@ -165,6 +199,40 @@ static class ReplayTests
         check(failed, "non-mania replay rejected");
         source.Dispose();
         check(!File.Exists(source.Audio), "archive audio cleaned up");
+    }
+
+    static void CheckLayers(ReplayTimeline timeline, string[] skins, Action<bool,string> check)
+    {
+        var visible = new ReplayPresentation { Brightness = 100 };
+        var hidden = visible with { HudTransparency = 100, ComboTransparency = 100, JudgementTransparency = 100 };
+        byte[] Render(ReplayPresentation p, ReplaySkin? skin = null)
+        {
+            using var canvas = new ReplayCanvas(timeline, 640, 360, new ReplayOptions(Skin: skin) { Presentation = p });
+            canvas.Draw(3250);
+            using var pixels = new MemoryStream();
+            canvas.WriteFrame(pixels);
+            return pixels.ToArray();
+        }
+        var baseline = Render(hidden);
+        var hud = Render(hidden with { HudTransparency = 0 });
+        var combo = Render(hidden with { ComboTransparency = 0 });
+        var grade = Render(hidden with { JudgementTransparency = 0 });
+        long Difference(byte[] pixels) => pixels.Select((b, i) => Math.Abs(b - baseline[i])).Sum();
+        long partial = Difference(Render(hidden with { HudTransparency = 50 }));
+        check(partial > 0 && partial < Difference(hud) && Difference(combo) > 0 && Difference(grade) > 0 &&
+            !combo.SequenceEqual(grade), "score overlay, combo and judgement opacity are independent");
+        // The second lane has a hold body extending above the screen. Sample the empty third lane.
+        int lane = (24 * 640 + 341) * 4;
+        int note = (220 * 640 + 341) * 4;
+        using var skin = LazerSkin.FromFiles(skins, 4, default);
+        var clear = hidden with { LaneTransparency = 100 };
+        var cleared = Render(clear);
+        check(baseline[lane] == 14 && cleared[lane] == 139 && Render(hidden, skin)[lane] == 0 && Render(clear, skin)[lane] == 139,
+            "built-in and local skin lanes reveal the illustration");
+        check(baseline[note] == cleared[note] && baseline[note] != baseline[lane], "lane transparency leaves notes untouched");
+        var custom = new ReplayOptions { Presentation = visible with { ScrollSpeed = 25 } };
+        check(Math.Abs(custom.ApproachMs(1.5) - 459.4) < .01 && (custom with { Presentation = visible }).ApproachMs(1) == 650,
+            "custom scroll speed uses the game conversion and can revert to a timing preset");
     }
 
     static void CheckJudgement(ReplaySource source, Osr replay, Action<bool,string> check)
@@ -203,6 +271,23 @@ static class ReplayTests
         var good = early with { Frames = [new(1020, 1), new(1070, 0)] };
         check(new ReplayTimeline(tap, good).Judge.Final.Score == 968750, "stable all-300 score anchor");
         check(new ReplayTimeline(tap, good with { Mods = ["V2"] }).Judge.Rules == ReplayRules.ScoreV2, "ScoreV2 mod switches rules automatically");
+        var pair = tap with { Notes = [new(1000, 0, 1000), new(1100, 0, 1100)] };
+        var mixed = good with { Frames = [new(1020, 1), new(1070, 0), new(1100, 1), new(1150, 0)] };
+        foreach (var rules in Enum.GetValues<ReplayRules>())
+        {
+            var judge = new ReplayTimeline(pair, mixed, rules).Judge;
+            var stable = judge.At(2000, accuracy: ReplayAccuracy.Stable);
+            var lazer = judge.At(2000, accuracy: ReplayAccuracy.Lazer);
+            check(stable.Accuracy == 1 && lazer.Accuracy == 605d / 610 && stable == lazer with { Accuracy = 1 } &&
+                judge.Final == (rules == ReplayRules.Stable ? stable : lazer), $"{rules} ACC selection is independent of judgement and score");
+            var rolling = judge.At(1080, true, ReplayAccuracy.Lazer);
+            check(judge.At(1080, true, ReplayAccuracy.Stable).Accuracy == 1 && rolling.Accuracy < 1 && rolling.Accuracy > 300d / 305 &&
+                judge.At(2200, true, ReplayAccuracy.Lazer) == lazer && judge.At(1080, true, ReplayAccuracy.Lazer) == rolling,
+                $"{rules} both ACC animations survive seeking across interrupted rolls");
+        }
+        var grades = new LiveScore(0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 6);
+        check(grades.AccuracyFor(ReplayAccuracy.Stable) == 950d / 1800 && grades.AccuracyFor(ReplayAccuracy.Lazer) == 955d / 1830,
+            "all six judgement weights, including misses, contribute to both ACC formulas");
     }
 
     static IEnumerable<DependencyObject> Tree(DependencyObject root)
@@ -212,7 +297,7 @@ static class ReplayTests
             foreach (var item in Tree(child)) yield return item;
     }
 
-    public static Task Window(Store store, Action<bool,string> check, bool localSkins = false)
+    public static Task Window(Store store, Action<bool,string> check, bool localSkins = false, bool localCovers = false)
     {
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
@@ -221,10 +306,11 @@ static class ReplayTests
             {
                 var app = new Application();
                 var (dir, path, pack) = Sample(store.Root);
-                store.Save("settings", new Settings { Source = "本地谱库", AutoScan = false, OwnedFolder = dir, DataFolder = Path.Combine(dir, "empty"), Destination = Path.Combine(dir, "save") });
+                store.Save("settings", new Settings { Source = "本地谱库", AutoScan = false, CheckUpdates = false, Covers = false,
+                    OwnedFolder = localCovers ? "" : dir, DataFolder = localCovers ? "" : Path.Combine(dir, "empty"), Destination = Path.Combine(dir, "save") });
                 var vm = new Session(store, _ => throw new Exception("Unexpected launch"));
                 vm.Index = LibraryIndex.Scan(vm.Config, store, _ => { }, default);
-                vm.Config.DataFolder = localSkins ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "osu")
+                vm.Config.DataFolder = localSkins || localCovers ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "osu")
                     : SkinTests.Library(store.Root);
                 var window = new MainView(vm, null) { ShowActivated = false, ShowInTaskbar = false, Opacity = 0, Width = 1340, Height = 872 };
                 var shell = (Grid)window.Content;
@@ -241,6 +327,16 @@ static class ReplayTests
                     png.Frames.Add(BitmapFrame.Create(bitmap));
                     using var stream = File.Create(Path.Combine(store.Root, name + ".png"));
                     png.Save(stream);
+                    if (name == "local-covers")
+                    {
+                        var panel = Tree(shell).OfType<Border>().Single(b => b.Name == "LocalReplays");
+                        var area = panel.TransformToAncestor(shell).TransformBounds(new Rect(panel.RenderSize));
+                        var region = new Int32Rect((int)area.Left, (int)area.Top, (int)area.Width, (int)area.Height);
+                        var listPng = new PngBitmapEncoder();
+                        listPng.Frames.Add(BitmapFrame.Create(new CroppedBitmap(bitmap, region)));
+                        using var listFile = File.Create(Path.Combine(store.Root, "local-replays.png"));
+                        listPng.Save(listFile);
+                    }
                     if (name is "skin-a" or "skin-b" or "skin-seven" or "seven-analysis")
                     {
                         var frame = Tree(window.ReplayView!).OfType<Image>().Select(i => i.Source).OfType<WriteableBitmap>().Single();
@@ -256,6 +352,41 @@ static class ReplayTests
                     {
                         Click("回放渲染");
                         var view = window.ReplayView!;
+                        Border[] Covers() => Tree(view).OfType<Border>().Where(b => b.Name == "ReplayCover").ToArray();
+                        await view.LoadingCovers;
+                        if (localCovers)
+                        {
+                            int paired = vm.Index.Replays.Count(r => vm.Index.ReplayMaps.ContainsKey(r.Header.Md5));
+                            Console.WriteLine($"paired {paired} of {vm.Index.Replays.Length}");
+                            await Capture("local-covers");
+                            check(Covers().Any(c => c.Background is ImageBrush), "local lazer replay cover loaded");
+                            var firstTile = Covers().First();
+                            while (Covers().Length < paired)
+                            {
+                                Click("加载更多");
+                                await view.LoadingCovers;
+                            }
+                            Console.WriteLine($"covers {Covers().Count(c => c.Background is ImageBrush)} of {paired}");
+                            check(Covers().Length == paired && Covers().First() == firstTile, "paging keeps existing replay thumbnails");
+                            window.Width = 780;
+                            window.Height = 510;
+                            await Capture("local-compact");
+                            done.TrySetResult();
+                            return;
+                        }
+                        var listSearch = Tree(view).OfType<TextBox>().Single(t => t.IsVisible);
+                        var cover = Covers().Single().Background as ImageBrush;
+                        check(cover?.ImageSource is BitmapSource { PixelWidth: 144, PixelHeight: 108, IsFrozen: true },
+                            "local replay list loads a small image from the matching OSZ without online covers");
+                        listSearch.Text = "no matching title";
+                        check(Covers().Length == 0, "filtering removes unmatched thumbnails");
+                        listSearch.Text = "4K";
+                        await view.LoadingCovers;
+                        check((Covers().Single().Background as ImageBrush)?.ImageSource == cover?.ImageSource,
+                            "searching by key count restores the cached artwork");
+                        listSearch.Clear();
+                        var playhead = Tree(view).OfType<Slider>().Single(s => s.Name == "ReplayPosition");
+                        var volume = Tree(view).OfType<Slider>().Single(s => s.Name == "PreviewVolume");
                         await Capture("empty");
                         await view.Open(path, null);
                         if (view.Current == null) throw new Exception(string.Join(" ", Tree(view).OfType<TextBlock>().Select(t => t.Text)));
@@ -265,13 +396,16 @@ static class ReplayTests
                             "new preferences default to immersive playback with the configured skin");
                         for (int i = 0; i < 30 && !view.AudioPosition.HasValue; i++) await Task.Delay(100);
                         check(view.AudioPosition.HasValue, "WPF media pipeline opens prepared PCM track");
+                        check(volume.Value == 75 && view.PreviewLevels.Music == .75, "preview defaults to the previous music volume");
                         view.TogglePlay();
+                        volume.Value = 40;
+                        check(view.PreviewLevels.Music == .4, "preview volume updates during playback");
                         await Task.Delay(650);
                         view.Pause();
-                        check(Tree(view).OfType<Slider>().Single().Value > 100, "preview clock advances");
-                        double paused = Tree(view).OfType<Slider>().Single().Value;
+                        check(playhead.Value > 100, "preview clock advances");
+                        double paused = playhead.Value;
                         await Task.Delay(90);
-                        check(Tree(view).OfType<Slider>().Single().Value == paused, "paused playback stops on composition frames");
+                        check(playhead.Value == paused, "paused playback stops on composition frames");
                         check(view.AudioPosition?.TotalMilliseconds > 150, "preview audio playback advances");
                         int sampleTime = SkinTests.FrameTime + (int)view.Current.Intro;
                         view.Seek(720);
@@ -287,7 +421,7 @@ static class ReplayTests
                         view.ChangePresentation(new() { Layout = ReplayLayout.Modern, Standings = true });
                         await Capture("modern");
                         view.ChangePresentation(new() { Layout = ReplayLayout.Analysis });
-                        check(Math.Abs(Tree(view).OfType<Slider>().Single().Value - SkinTests.FrameTime) < 1, "analysis skips the extra intro while keeping chart time");
+                        check(Math.Abs(playhead.Value - SkinTests.FrameTime) < 1, "analysis skips the extra intro while keeping chart time");
                         await Capture("analysis");
                         await view.ChangeRules(ReplayRules.Stable);
                         view.ChangePresentation(new());
@@ -322,16 +456,62 @@ static class ReplayTests
                             "fullscreen uses a 1080p surface and restores preview");
                         Select("宽屏");
                         check(Tree(view).OfType<Image>().Any(i => i.Source is WriteableBitmap { PixelWidth: 1280 }) &&
-                            Math.Abs(Tree(view).OfType<Slider>().Single().Value - sampleTime) < 1, "wide preview preserves the chart position");
+                            Math.Abs(playhead.Value - sampleTime) < 1, "wide preview preserves the chart position");
                         Select("列表");
                         _ = window.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, new Action(() =>
                         {
                             var dialog = window.OwnedWindows.Cast<Window>().Single();
                             dialogOpened = Tree(dialog).OfType<TextBlock>().Any(t => t.Text == "H.264 编码器");
+                            Tree(dialog).OfType<Slider>().Single(s => s.Name == "HudTransparency").Value = 100;
                             dialog.Close();
                         }));
                         Select("渲染设置");
-                        check(dialogOpened, "render settings expose video encoding options");
+                        check(dialogOpened && store.Read("replay-presentation-v1", new ReplayPresentation()).HudTransparency == 0,
+                            "render settings expose video encoding options and discard uncommitted changes");
+                        bool changed = false;
+                        _ = window.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, new Action(() =>
+                        {
+                            var dialog = window.OwnedWindows.Cast<Window>().Single();
+                            Slider Slider(string name) => Tree(dialog).OfType<Slider>().Single(s => s.Name == name);
+                            void Choose(string name) => Tree(dialog).OfType<Button>().First(b =>
+                                Tree(b).OfType<TextBlock>().Any(t => t.Text == name)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                            var image = (WriteableBitmap)Tree(dialog).OfType<Image>().Single(i => i.Name == "SettingsPreview").Source;
+                            byte[] before = new byte[640 * 360 * 4], after = new byte[before.Length];
+                            image.CopyPixels(before, 640 * 4, 0);
+                            Slider("Brightness").Value = 82;
+                            Slider("ScrollSpeed").Value = 22.5;
+                            Slider("LaneTransparency").Value = 55;
+                            Slider("HudTransparency").Value = 30;
+                            Slider("ComboTransparency").Value = 15;
+                            Slider("JudgementTransparency").Value = 25;
+                            Slider("MusicVolume").Value = 50;
+                            Slider("HitVolume").Value = 25;
+                            Choose("lazer");
+                            image.CopyPixels(after, 640 * 4, 0);
+                            changed = !before.SequenceEqual(after) && after[3] == 255 && after[0] is >= 156 and <= 159;
+                            dialog.UpdateLayout();
+                            var content = (FrameworkElement)dialog.Content;
+                            var capture = new RenderTargetBitmap((int)(content.ActualWidth + content.Margin.Left + content.Margin.Right),
+                                (int)(content.ActualHeight + content.Margin.Top + content.Margin.Bottom), 96, 96, PixelFormats.Pbgra32);
+                            var background = new DrawingVisual();
+                            using (var draw = background.RenderOpen())
+                                draw.DrawRectangle(dialog.Background, null, new Rect(0, 0, capture.PixelWidth, capture.PixelHeight));
+                            capture.Render(background);
+                            capture.Render(content);
+                            var encoder = new PngBitmapEncoder();
+                            encoder.Frames.Add(BitmapFrame.Create(capture));
+                            using var output = File.Create(Path.Combine(store.Root, "render-settings.png"));
+                            encoder.Save(output);
+                            Choose("应用");
+                        }));
+                        Select("渲染设置");
+                        var applied = store.Read("replay-presentation-v1", new ReplayPresentation());
+                        check(changed && applied is { Brightness: 82, ScrollSpeed: 22.5, LaneTransparency: 55, HudTransparency: 30,
+                            ComboTransparency: 15, JudgementTransparency: 25, Accuracy: ReplayAccuracy.Lazer } &&
+                            view.Current.Judge.Rules == ReplayRules.Stable && Math.Abs(playhead.Value - sampleTime) < 1,
+                            "live preview and applied graphics settings preserve replay rules and chart time");
+                        check(applied is { MusicVolume: 50, HitVolume: 25 } && view.PreviewLevels.Music == .2,
+                            "applying the audio mix preserves the separate preview gain");
                         Select("皮肤");
                         await WaitForRows();
                         var search = Tree(view).OfType<TextBox>().Single(t => t.IsVisible);
@@ -349,7 +529,7 @@ static class ReplayTests
                         Select(names[1]);
                         await WaitForSkin(names[1]);
                         await Capture("skin-b");
-                        check(Math.Abs(Tree(view).OfType<Slider>().Single().Value - sampleTime) < 1, "skin selection preserves the paused frame");
+                        check(Math.Abs(playhead.Value - sampleTime) < 1, "skin selection preserves the paused frame");
                         var videoB = view.ExportTo(Path.Combine(store.Root, "skin-b.mp4"));
                         check(view.Exporting, "skin exports can queue without disabling replay selection");
                         Select("完成");
@@ -378,7 +558,7 @@ static class ReplayTests
                         await Capture("skin-seven");
                         await view.ExportTo(Path.Combine(store.Root, "skin-seven.mp4"));
                         view.ChangePresentation(playback with { Layout = ReplayLayout.Analysis, Encoder = VideoEncoder.CPU });
-                        check(Math.Abs(Tree(view).OfType<Slider>().Single().Value - SkinTests.FrameTime) < 1 &&
+                        check(Math.Abs(playhead.Value - SkinTests.FrameTime) < 1 &&
                             store.Read("replay-presentation-v1", new ReplayPresentation()).Layout == ReplayLayout.Analysis,
                             "7K layout switch keeps the playhead and stores the selection");
                         await Capture("seven-analysis");
@@ -406,7 +586,7 @@ static class ReplayTests
                         Select("完成");
                         check(store.Read("replay-skin-v1", "missing") == "", "both built-in palettes remain selectable");
                         await Capture("small");
-                        check(window.ActualWidth < 800 && Tree(view).OfType<Button>().Any(b => b.IsVisible &&
+                        check(window.ActualWidth < 800 && playhead.ActualWidth >= 70 && volume.ActualWidth >= 70 && Tree(view).OfType<Button>().Any(b => b.IsVisible &&
                             Tree(b).OfType<TextBlock>().Any(t => t.Text == "导出 MP4")), "compact window retains export action");
                         string output = Path.Combine(store.Root, "sample.mp4");
                         await view.ExportTo(output);
@@ -440,10 +620,21 @@ static class ReplayTests
                             "local skin stack loads a sample alongside the music track");
                         await view.Open(path, pack);
                         check(view.ActiveSkin.StartsWith("Animated + "), "file stack is restored with the next replay");
-                        view.ChangePresentation(new() { Scenes = false, AudioDelay = 320 });
+                        check(view.PreviewLevels == (.2, .1), "music and hit volumes survive skin and replay changes");
+                        var mix = new ReplayPresentation { Scenes = false, AudioDelay = 320 };
+                        view.ChangePresentation(mix);
+                        string reference = Path.Combine(store.Root, "full-volume.mp4");
+                        var fullMix = view.ExportTo(reference);
+                        volume.Value = 0;
+                        view.ChangePresentation(mix with { MusicVolume = 50, HitVolume = 25 });
+                        check(view.PreviewLevels == (0d, 0d), "zero preview volume silences both players");
                         string mixed = Path.Combine(store.Root, "keys-music.mp4");
-                        await view.ExportTo(mixed);
+                        await Task.WhenAll(fullMix, view.ExportTo(mixed));
                         check(File.Exists(mixed) && new FileInfo(mixed).Length > 1000, "skin audio and delayed music export with intro disabled");
+                        var original = DecodeMix(exe, reference);
+                        var adjusted = DecodeMix(exe, mixed);
+                        check(Math.Abs(adjusted.Music / original.Music - .5) < .06 && Math.Abs(adjusted.Hits / original.Hits - .25) < .06,
+                            "queued MP4s retain independent music and hit levels without preview gain");
                         string noMusic = Path.Combine(dir, "no-music.osu");
                         File.WriteAllText(noMusic, Chart.Replace("test.wav", "absent.wav"));
                         await view.Open(null, noMusic);
@@ -463,6 +654,22 @@ static class ReplayTests
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         return done.Task;
+    }
+
+    static (double Music, double Hits) DecodeMix(string exe, string path)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+        foreach (var arg in new[] { "-v", "error", "-nostdin", "-i", path, "-vn", "-ac", "1", "-ar", "8000", "-f", "f32le", "pipe:1" })
+            start.ArgumentList.Add(arg);
+        using var ffmpeg = System.Diagnostics.Process.Start(start)!;
+        using var bytes = new MemoryStream();
+        ffmpeg.StandardOutput.BaseStream.CopyTo(bytes);
+        ffmpeg.WaitForExit();
+        if (ffmpeg.ExitCode != 0) throw new IOException("Could not decode exported audio");
+        var samples = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(bytes.ToArray()).ToArray();
+        // The two 10 ms fixture pulses are isolated by the music delay.
+        double Energy(int ms) => Math.Sqrt(samples.Skip((ms - 20) * 8).Take(50 * 8).Sum(s => s * s));
+        return (Energy(1720), Energy(1395));
     }
 
     sealed class CancelProgress(CancellationTokenSource stop) : IProgress<double>

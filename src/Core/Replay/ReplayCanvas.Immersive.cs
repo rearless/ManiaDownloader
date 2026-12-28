@@ -10,13 +10,13 @@ internal sealed partial class ReplayCanvas
         Right(score.Score.ToString("D6"), 1264, 24, 23, Light);
         Right($"{score.Accuracy * 100:0.00}%", 1264, 45, 15, Light);
         var dial = SKRect.Create(1180, 77, 30, 30);
-        paint.Color = new SKColor(0, 0, 0, 120);
+        paint.Color = Overlay(new(0, 0, 0, 120));
         g.DrawOval(dial, paint);
-        paint.Color = Light.WithAlpha(150);
+        paint.Color = Overlay(Light.WithAlpha(150));
         g.DrawArc(dial, -90, progress * 360, true, paint);
         paint.Style = SKPaintStyle.Stroke;
         paint.StrokeWidth = 1.25f;
-        paint.Color = Light;
+        paint.Color = Overlay(Light);
         g.DrawOval(dial, paint);
         paint.Style = SKPaintStyle.Fill;
         if (film!.Standings) DrawStandings(score, 230);

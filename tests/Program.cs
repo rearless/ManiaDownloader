@@ -72,7 +72,8 @@ if (args.Contains("--pp-live"))
 if (args.Contains("--replay-ui") || args.Contains("--skin-local"))
 {
     Console.WriteLine(root);
-    await ReplayTests.Window(store, Check, args.Contains("--skin-local")).WaitAsync(TimeSpan.FromSeconds(100));
+    bool localCovers = args.Contains("--local-covers");
+    await ReplayTests.Window(store, Check, args.Contains("--skin-local"), localCovers).WaitAsync(TimeSpan.FromSeconds(localCovers ? 240 : 100));
     return;
 }
 if (args.Contains("--replay-formats"))
