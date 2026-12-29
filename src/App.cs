@@ -21,12 +21,18 @@ class App : Application
     internal static bool SayoCheck { get; private set; }
     internal static bool FourCheck { get; private set; }
     internal static bool PackCheck { get; private set; }
+    const string RestoreEvent = @"Local\ManiaDownloader-restore";
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
+
     [STAThread]
     public static void Main(string[] args)
     {
-        var app = new App();
+        // The local shortcuts launch a build script. Use their identity for the WPF window too.
+        if (args is ["--local"])
+            SetCurrentProcessExplicitAppUserModelID("Mania.Downloader.Local");
         if (!PendingUpdate.Handoff(args, out var previousExe)) return;
-        app.SessionEnding += (_, _) => EndingSession = true;
         SayoCheck = args.Length == 2 && args[0] is "--ui-test-sayo" or "--ui-test-official" or "--ui-test-auto";
         PackCheck = args.Length == 2 && args[0] == "--ui-test-packs";
         bool playerCheck = args.Length == 2 && args[0] == "--ui-test-player";
@@ -37,9 +43,17 @@ class App : Application
         using var mutex = new Mutex(true, "Local\\ManiaDownloader-" + (preview == null ? "main" : "test"), out var ok);
         if (!ok)
         {
-            MessageBox.Show("已有 Mania Downloader 正在运行。请先正常退出旧窗口，再打开新版。", "Mania Downloader");
+            if (preview == null && EventWaitHandle.TryOpenExisting(RestoreEvent, out var running))
+            {
+                using (running) running.Set();
+                return;
+            }
+            MessageBox.Show("Mania Downloader 已在运行。可双击系统托盘图标恢复窗口，或右键选择「退出软件」后再打开新版。", "Mania Downloader");
             return;
         }
+        using var restore = preview == null ? new EventWaitHandle(false, EventResetMode.AutoReset, RestoreEvent) : null;
+        var app = new App();
+        app.SessionEnding += (_, _) => EndingSession = true;
         try
         {
             if ((trackerCheck || SayoCheck || PackCheck) && File.Exists(Path.Combine(dir,"mania.sqlite")))
@@ -59,6 +73,7 @@ class App : Application
                         "--ui-test-auto" => ChartRoute.OfficialFirst, _ => ChartRoute.SayoOnly },
                     DataFolder = Path.Combine(dir, "empty-game"), Destination = Path.Combine(dir, "isolated-output") };
             var window = new MainView(session, preview);
+            if (restore != null) window.EnableTray(restore);
             if (previousExe != null)
                 window.ContentRendered += (_, _) => PendingUpdate.Remove(previousExe);
             app.DispatcherUnhandledException += (s, e) =>
@@ -103,9 +118,10 @@ public static partial class Ui
         w.Resources.Add(typeof(Button), System.Windows.Markup.XamlReader.Parse("""
           <Style xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="Button">
            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
-            <Border x:Name="surface" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
-             <Grid><Border x:Name="hover" CornerRadius="6" Margin="-5,-3" Background="Transparent"/>
-              <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" />
+            <Border x:Name="surface" Background="{TemplateBinding Background}" CornerRadius="6">
+             <Grid>
+              <Border x:Name="hover" CornerRadius="6" Background="Transparent"/>
+              <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" />
              </Grid>
             </Border>
             <ControlTemplate.Triggers>
@@ -227,6 +243,13 @@ public static partial class Ui
     }
     public static Button Hot(string text, Action a, string icon = "") => Btn(text, a, Pink, "#311225", icon, 36);
     public static Button Flat(string label, Action a, string icon = "") => Btn(label, a, "Transparent", Muted, icon);
+    public static Button EnabledWhen(this Button button, bool enabled, string? reason = null)
+    {
+        button.IsEnabled = enabled;
+        if (!enabled && reason != null) button.ToolTip = reason;
+        ToolTipService.SetShowOnDisabled(button, true);
+        return button;
+    }
     public static Button Toggle(string label, bool selected, Action click, string icon = "") => Btn(label, click, selected ? "#512C43" : Soft, selected ? Pink : Muted, icon, 30);
     public static TextBox Edit(string text = "", double w = double.NaN)
     {

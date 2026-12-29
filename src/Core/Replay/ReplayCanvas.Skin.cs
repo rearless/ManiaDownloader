@@ -39,8 +39,10 @@ internal sealed partial class ReplayCanvas
 
     void SkinStage(ReplaySkin style, double now, int mask, int count)
     {
-        float center = showStats ? 330 + extraWidth / 2 : 640;
-        float half = showStats ? 292 + extraWidth / 2 : 640;
+        const float center = 640;
+        float half = stageHalfWidth;
+        bool lights = film.Shows(ReplayPart.Lights), keysVisible = film.Shows(ReplayPart.Keys);
+        bool lineVisible = film.Shows(ReplayPart.Line), notesVisible = film.Shows(ReplayPart.Notes);
         float unit = stageUnit;
         double elapsed = (now - timeline.Start) / timeline.Rate - timeline.Intro;
         float top = 360 - 240 * unit, bottom = 360 + 240 * unit;
@@ -63,25 +65,28 @@ internal sealed partial class ReplayCanvas
             float w = image.Width * fit, h = image.Height * fit;
             Sprite(image, right ? left + stageWidth : left - w, (bottom + top - h) / 2, w, h);
         }
-        DrawEdge(style.StageLeft, false);
-        DrawEdge(style.StageRight, true);
+        if (film.Shows(ReplayPart.Edges))
+        {
+            DrawEdge(style.StageLeft, false);
+            DrawEdge(style.StageRight, true);
+        }
         for (int i = 0; i < keys; i++)
         {
             var c = columns[i];
             float w = c.Width * unit;
             starts[i] = current;
-            Rect(current, top, w, bottom - top, LaneFill(c.Background));
-            if (style.ShowLaneLight && (mask & (1 << i)) != 0)
+            if (film.Shows(ReplayPart.Lanes)) Rect(current, top, w, bottom - top, LaneFill(c.Background));
+            if (lights && style.ShowLaneLight && (mask & (1 << i)) != 0)
                 Rect(current, top, w, line - top, (c.Light ?? Lane(i)).WithAlpha(42));
             current += (c.Width + c.Spacing) * unit;
         }
-        if (style.Hint is { } hint)
+        if (lineVisible && style.Hint is { } hint)
         {
             float height = Math.Min(180, ScaledHeight(hint, stageWidth));
             Sprite(hint, left, line - height / 2, stageWidth, height);
         }
-        if (style.ShowLine) Rect(left, line - 1, stageWidth, 2, style.LineColor);
-        if (style.KeysUnderNotes) DrawKeys(starts);
+        if (lineVisible && style.ShowLine) Rect(left, line - 1, stageWidth, 2, style.LineColor);
+        if (keysVisible && style.KeysUnderNotes) DrawKeys(starts);
 
         var t = timeline;
         double distance = t.Distance(now);
@@ -101,6 +106,7 @@ internal sealed partial class ReplayCanvas
                 head = line;
                 holds |= 1 << n.Col;
             }
+            if (!notesVisible) continue;
             var col = columns[n.Col];
             var note = n.Hold ? col.Head : col.Note;
             if (note != null) note = style.Frame(note, elapsed);
@@ -132,7 +138,7 @@ internal sealed partial class ReplayCanvas
             if (note != null) Sprite(note, x, head - h, w, h);
             else Rect(x + 2, head - h, w - 4, h, held ? Light : Lane(n.Col), 4);
         }
-        if (!style.KeysUnderNotes) DrawKeys(starts);
+        if (keysVisible && !style.KeysUnderNotes) DrawKeys(starts);
 
         void DrawKeys(ReadOnlySpan<float> positions)
         {
@@ -155,7 +161,7 @@ internal sealed partial class ReplayCanvas
         }
 
         int flashes = 0;
-        for (int i = count - 1; i >= 0 && i > count - 32; i--)
+        for (int i = count - 1; lights && i >= 0 && i > count - 32; i--)
         {
             var strike = t.Strikes[i];
             double age = (now - strike.Time) / t.Rate;
@@ -166,10 +172,10 @@ internal sealed partial class ReplayCanvas
             float w = columns[col].Width * unit;
             if (strike.Error != null && style.Light != null)
                 Sprite(style.Frame(style.Light, age, false), starts[col], line - w, w, Math.Min(w * 1.5f, ScaledHeight(style.Light, w)));
-            else if (!Immersive || style.ShowLine)
+            else if (style.ShowLine)
                 Rect(starts[col], line - 4, w, 4, (strike.Error == null ? Pink : Light).WithAlpha((byte)(220 * (1 - age / 130))));
         }
-        if (style.HoldLight is { } glow)
+        if (lights && style.HoldLight is { } glow)
             for (int i = 0; i < keys; i++)
                 if ((holds & (1 << i)) != 0)
                 {
@@ -177,17 +183,6 @@ internal sealed partial class ReplayCanvas
                     Sprite(style.Frame(glow, elapsed), starts[i], line - w, w, Math.Min(w * 1.5f, ScaledHeight(glow, w)));
                 }
 
-        var judged = t.Judge.At(now).Judged;
-        if (film?.Game != true && judged > 0 && now - t.Judge.Events[judged - 1].Time <= 180 * t.Rate)
-        {
-            int grade = t.Judge.Events[judged - 1].Grade;
-            if (style.Judgements[grade] is { } art)
-            {
-                art = style.Frame(art, (now - t.Judge.Events[judged - 1].Time) / t.Rate, false);
-                float w = Math.Min(stageWidth * .72f, 236), h = Math.Min(115, ScaledHeight(art, w));
-                Sprite(art, center - w / 2, top + style.ScorePosition * unit - h / 2, w, h);
-            }
-        }
         g.Restore();
     }
 }

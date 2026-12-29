@@ -221,6 +221,31 @@ public record Filter
 }
 public record Preset(string Name, Filter Filter, int Random = 0)
 {
+    public static Preset ReadFile(string path)
+    {
+        using var file = File.OpenRead(path);
+        if (file.Length > 1024 * 1024) throw new InvalidDataException("预设文件不能超过 1 MB");
+        using var json = JsonDocument.Parse(file);
+        var root = json.RootElement;
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("Filter", out var filter) ||
+            filter.ValueKind != JsonValueKind.Object || !filter.TryGetProperty("Keys", out _))
+            throw new InvalidDataException("请使用由「筛选预设」导出的 JSON 文件");
+        var preset = root.Deserialize<Preset>(new JsonSerializerOptions { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow });
+        static bool Valid(RangePair? range, double limit = 100000) => range != null &&
+            !(range.Min < 0 || range.Max < 0 || range.Min > limit || range.Max > limit || range.Min > range.Max);
+        static bool Date(string? value) => value == "" || DateOnly.TryParseExact(value, "yyyy-MM-dd",
+            CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
+        static bool Labels(string[]? values) => values != null && !values.Any(string.IsNullOrWhiteSpace);
+        if (preset?.Filter is not { } f || string.IsNullOrWhiteSpace(preset.Name) || preset.Random < 0 ||
+            f.Query == null || f.Keys is < 0 or > 18 || f.Role is not ("不限" or "主键型" or "次要键型") ||
+            !Labels(f.Include) || !Labels(f.Exclude) || !Labels(f.Status) ||
+            f.Status.Any(s => s is not ("Ranked" or "Loved" or "Qualified" or "Pending" or "Graveyard" or "Approved" or "WIP")) ||
+            !Date(f.From) || !Date(f.Until) || f.Until != "" && string.CompareOrdinal(f.From, f.Until) > 0 ||
+            !Valid(f.Stars) || !Valid(f.Bpm) || !Valid(f.Seconds) || !Valid(f.Od, 10) || !Valid(f.Dan) ||
+            !Valid(f.Ln, 100) || !Valid(f.Strength, 100))
+            throw new InvalidDataException("预设名称、数量或筛选条件无效");
+        return preset with { Name = preset.Name.Trim() };
+    }
     public static List<Preset> Defaults() => [
         new("7K 纵连练习",new(){Include=["Jack"],Stars=new(5,6)}),
         new("7K 多押练习",new(){Include=["Chordstream"],Stars=new(5,6.5)}),
@@ -251,6 +276,9 @@ public record Preset(string Name, Filter Filter, int Random = 0)
 [JsonConverter(typeof(JsonStringEnumConverter<ChartRoute>))]
 public enum ChartRoute { SayoOnly, OfficialOnly, OfficialFirst, SayoFirst }
 
+[JsonConverter(typeof(JsonStringEnumConverter<CloseAction>))]
+public enum CloseAction { Ask, MinimizeToTray, Exit }
+
 public record Appearance(bool LightMode = false, string Accent = "#FF74AC", bool ReduceMotion = false);
 
 public record Settings
@@ -275,9 +303,13 @@ public record Settings
         get; set;
     }
     public bool ImportAfterDownloads { get; set; }
+    public const int MaxDownloads = 6;
+    public int ConcurrentDownloads { get; set => field = Math.Clamp(value, 1, MaxDownloads); } = 3;
     public bool AutoScan { get; set; } = true;
+    public CloseAction OnClose { get; set; } = CloseAction.Ask;
     public bool CheckUpdates { get; set; } = true;
     public bool Cleanup { get; set; } = true;
+    public bool DeleteImportedPacks { get; set; } = true;
     public bool Covers { get; set; } = true;
     public string Source { get; set; } = "公开目录";
     public string Secret { get; set; } = "";
@@ -319,7 +351,7 @@ public class Store
         cmd.CommandText = "PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS data(k TEXT PRIMARY KEY, v TEXT NOT NULL);";
         cmd.ExecuteNonQuery();
     }
-    SqliteConnection Open()
+    internal SqliteConnection Open()
     {
         var db = new SqliteConnection(connection);
         db.Open();

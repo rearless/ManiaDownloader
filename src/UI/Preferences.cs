@@ -18,14 +18,21 @@ public partial class MainView
         var sourceHelp = T("", 13, Muted).Space(0, 9);
         var source = panel.SourcePicker(sources, config.Source, sourceHelp);
         var autoScan = Switch("启动时扫描本地谱库", "打开软件时更新已安装谱面和文件库索引。", config.AutoScan);
-        var covers = Switch("加载谱面封面", "从 osu! 封面服务获取图片，显示在搜索结果中。", config.Covers);
+        var covers = Switch("加载谱面封面", "从 osu! 获取谱面封面、玩家资料和好友聊天中的头像。", config.Covers);
+        string[] closeOptions = ["每次询问", "最小化到托盘", "退出软件"];
+        var closeAction = PackChoice(closeOptions, closeOptions.ElementAtOrDefault((int)config.OnClose) ?? closeOptions[0]);
+        closeAction.Width = 160;
+        closeAction.VerticalAlignment = VerticalAlignment.Center;
+        AutomationProperties.SetName(closeAction, "关闭主窗口时");
         var autoImport = Switch("获取后自动导入 lazer", "关闭后只保存谱包，也可以在下载时单独选择导入。", config.AutoImport);
         var waitForAll = Switch("全部下载完成后再导入", $"适用于自动导入和「全部导入」。关闭时每满 {Lazer.BatchSize} 组就发送一次。下载谱包时可单独选择。", config.ImportAfterDownloads);
-        var cleanup = Switch("清理导入临时副本", "仅在游戏识别到谱面后清理，保留保存目录中的原文件。", config.Cleanup);
+        var deletePacks = Switch("导入成功后删除原谱包", "确认 lazer 已收录全部难度后，删除本软件下载或生成的 .osz。保留手动选择、浏览器接收和复用的文件。", config.DeleteImportedPacks);
+        var cleanup = Switch("清理导入临时副本", "游戏识别谱面后，清理发送给 lazer 的临时副本。", config.Cleanup);
         panel.AddPage(PreferenceTab.General, "设置谱面搜索、启动和导入偏好。",
             Section("默认搜索源"), source, sourceHelp,
             Section("启动与显示", 26), autoScan, covers,
-            Section("谱面导入", 26), autoImport, waitForAll, cleanup);
+            panel.Card("关闭主窗口时", "点击 × 或按 Alt+F4 时生效。最小化后下载继续，双击系统托盘图标可恢复窗口。", closeAction),
+            Section("谱面导入", 26), autoImport, waitForAll, deletePacks, cleanup);
 
         var token = new PasswordBox { CaretBrush = B(Pink), SelectionBrush = B(Pink) };
         bool tokenChanged = false;
@@ -35,7 +42,7 @@ public partial class MainView
             Section("osu! 官网账号"),
             panel.Card(vm.Osu.Connected ? vm.Osu.Username : "尚未连接",
                 "连接后可查看个人资料和成绩，并在官网搜索谱面。",
-                ActionButton(vm.Osu.Connected ? "管理授权" : "连接 osu! 账号", () => Navigate(8), "\uE77B")),
+                ActionButton(vm.Osu.Connected ? "管理授权" : "前往账号页", () => Navigate(8), "\uE77B")),
             Section("Mania Tracker", 26),
             panel.Card("Tracker 个人密钥", "密钥由当前 Windows 用户加密保存。留空仍可使用公开目录和本地分析。",
                 Entry(token, "Tracker 个人密钥", ActionButton("申请密钥", () => Open("https://mania-tracker.com/developers"), "\uE8A7")), true));
@@ -66,9 +73,16 @@ public partial class MainView
         void ShowRoute() => single.Text = vm.Config.SayoEnabled
             ? "单谱下载  ·  " + chartSources[vm.Config.ChartSource] : "单谱下载  ·  未启用";
         ShowRoute();
-        panel.AddPage(PreferenceTab.Online, "设置谱包的保存位置和单个难度的下载来源。",
-            Section("谱包下载"), savePath, single.Space(0, 26),
-            panel.Card("仅下载 .osu 谱面", "从 osu! 官网或 SayoBot 获取单谱，可自动换源并匹配本地音频。",
+        var concurrency = PackChoice(Enumerable.Range(1, Settings.MaxDownloads).Select(n => $"{n} 组").ToArray(),
+            $"{config.ConcurrentDownloads} 组");
+        concurrency.Width = 104;
+        concurrency.VerticalAlignment = VerticalAlignment.Center;
+        AutomationProperties.SetName(concurrency, "同时下载组数");
+        panel.AddPage(PreferenceTab.Online, "设置谱包的保存位置、同时下载的组数和单谱来源。",
+            Section("谱包下载"), savePath,
+            panel.Card("同时下载组数", "默认同时下载 3 组。调低上限不会中断当前下载，各来源仍按限速要求发起请求。", concurrency),
+            single.Space(0, 26),
+            panel.Card("仅下载 .osu 谱面", "从 osu! 官网或 SayoBot 获取单谱。单独保存，立即生效，取消外层设置不会撤销。",
                 ActionButton("配置单谱下载", () => { OpenSayo(); ShowRoute(); }, "\uE896")));
 
         var gamePath = PathField("游戏程序", "选择 osu! lazer 的 osu!.exe。留空时自动检测。", config.Game, out var game, true);
@@ -83,7 +97,7 @@ public partial class MainView
         ShowRemote();
         panel.AddPage(PreferenceTab.Library, "管理本地谱面、共享文件夹和联网文件库。",
             Section("本地文件夹"), libraryPath, ownedPath, remote.Space(0, 26),
-            panel.Card("联网文件库", "连接有权访问的 WebDAV 目录，自动下载与队列匹配的 .osz。",
+            panel.Card("联网文件库", "连接或断开 WebDAV 会立即保存并生效，取消外层设置不会撤销。",
                 ActionButton("配置 WebDAV", () => { ConnectLibrary(); ShowRemote(); }, "\uE774")));
 
         var checkUpdates = Switch("启动时检查更新", "发现新版会在左下角提示。下载和重启都需要你确认。", config.CheckUpdates);
@@ -97,7 +111,9 @@ public partial class MainView
                 cleanup.IsChecked != config.Cleanup ||
                 library.Text != config.Library || owned.Text != config.OwnedFolder ||
                 destination.Text != config.Destination || game.Text != config.Game || data.Text != config.DataFolder;
-        void UpdateDraft() => panel.Modified(SettingsChanged() || checkUpdates.IsChecked != config.CheckUpdates || !panel.ValidColor ||
+        void UpdateDraft() => panel.Modified(SettingsChanged() || deletePacks.IsChecked != config.DeleteImportedPacks ||
+            concurrency.SelectedIndex + 1 != config.ConcurrentDownloads ||
+            closeAction.SelectedIndex != (int)config.OnClose || checkUpdates.IsChecked != config.CheckUpdates || !panel.ValidColor ||
             panel.DraftAppearance != config.Appearance || !panel.DraftHidden.SequenceEqual(config.HiddenSidebar));
 
         panel.AddAppearance(config.Appearance, () =>
@@ -113,10 +129,12 @@ public partial class MainView
             UpdateDraft();
         });
         source.SelectionChanged += (_, _) => UpdateDraft();
+        concurrency.SelectionChanged += (_, _) => UpdateDraft();
+        closeAction.SelectionChanged += (_, _) => UpdateDraft();
         token.PasswordChanged += (_, _) => { tokenChanged = true; UpdateDraft(); };
         foreach (var field in new[] { library, owned, destination, game, data })
             field.TextChanged += (_, _) => UpdateDraft();
-        foreach (var flag in new[] { autoScan, covers, autoImport, waitForAll, cleanup, checkUpdates })
+        foreach (var flag in new[] { autoScan, covers, autoImport, waitForAll, deletePacks, cleanup, checkUpdates })
         {
             flag.Checked += (_, _) => UpdateDraft();
             flag.Unchecked += (_, _) => UpdateDraft();
@@ -139,14 +157,20 @@ public partial class MainView
                 return;
             }
             var personalized = vm.Config with { Appearance = panel.DraftAppearance, HiddenSidebar = panel.DraftHidden,
-                CheckUpdates = checkUpdates.IsChecked == true };
+                DeleteImportedPacks = deletePacks.IsChecked == true,
+                OnClose = (CloseAction)closeAction.SelectedIndex, CheckUpdates = checkUpdates.IsChecked == true,
+                ConcurrentDownloads = concurrency.SelectedIndex + 1 };
             if (!SettingsChanged())
             {
-                // Personalization is independent of the library, transfers and game installation.
+                // These settings can change while downloading without rebuilding the library.
                 try { vm.Store.Save("settings", personalized); }
                 catch (Exception ex) { panel.Error(ex.Message); return; }
                 vm.Config = personalized;
                 panel.Finish();
+                bool limitChanged = config.ConcurrentDownloads != personalized.ConcurrentDownloads;
+                if (limitChanged) vm.NotifyDownloadLimitChanged();
+                if (tab is 1 or 4 && (limitChanged || config.DeleteImportedPacks != personalized.DeleteImportedPacks))
+                    Tasks();
                 Say("设置已保存");
                 return;
             }
@@ -204,6 +228,8 @@ public partial class MainView
             if (searchChanged) src = next.Source;
             panel.Finish();
             Say("设置已保存，正在更新索引");
+            if (tab == 7 && (tokenChanged || config.DataFolder != next.DataFolder))
+                Navigate(7);
             if (tab == 0 && searchChanged) _ = vm.Search(vm.Applied with { }, src);
             _ = vm.Scan();
         }

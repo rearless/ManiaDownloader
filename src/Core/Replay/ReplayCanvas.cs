@@ -2,6 +2,8 @@ using SkiaSharp;
 
 namespace Mania;
 
+internal readonly record struct ReplayRegion(ReplayPart Part, ReplayPlacement Position, float Width, float Height);
+
 // A single deterministic frame renderer for interactive seeking and offline encoding.
 internal sealed partial class ReplayCanvas : IDisposable
 {
@@ -18,12 +20,13 @@ internal sealed partial class ReplayCanvas : IDisposable
     readonly double approach;
     readonly ReplaySkin? skin;
     readonly bool showStats;
-    readonly float stageUnit, extraWidth;
+    readonly float stageUnit, stageCenter, stageHalfWidth;
     int transparency;
+    bool outlineText;
     static SKColor FadeBy(SKColor color, int percent) =>
         percent == 0 ? color : color.WithAlpha((byte)((color.Alpha * (100 - percent) + 50) / 100));
     SKColor Overlay(SKColor color) => FadeBy(color, transparency);
-    SKColor LaneFill(SKColor color) => FadeBy(color, film?.LaneTransparency ?? 0);
+    SKColor LaneFill(SKColor color) => FadeBy(color, film.LaneTransparency);
     public IntPtr Pixels => bitmap.GetPixels();
     public int Size => bitmap.ByteCount;
     public int Stride => bitmap.RowBytes;
@@ -31,22 +34,32 @@ internal sealed partial class ReplayCanvas : IDisposable
 
     internal ReplayCanvas(ReplayTimeline timeline, int width, int height, double approach, bool cool,
         ReplaySkin? skin = null, bool? showStats = null)
+        : this(timeline, width, height, new ReplayOptions(Approach: (int)approach, Cool: cool, Skin: skin)
+        {
+            Presentation = new() { Layout = (showStats ?? skin == null) ? ReplayLayout.Analysis : ReplayLayout.Track }
+        }) { }
+
+    internal ReplayCanvas(ReplayTimeline timeline, int width, int height, ReplayOptions options, SKBitmap? cover = null)
     {
         this.timeline = timeline;
-        this.skin = skin;
-        this.showStats = showStats ?? skin == null;
-        if (skin != null)
-        {
-            // A wide skin gets more space before scaling. Both dimensions use the same unit.
-            stageUnit = this.showStats ? Math.Min(632f / 480, 760f / skin.TotalWidth) : Math.Min(720f / 480, 1280f / skin.TotalWidth);
-            extraWidth = this.showStats ? Math.Max(0, skin.TotalWidth * stageUnit - 554) : 0;
-        }
-        this.approach = approach;
-        accent = cool ? Mint : Pink;
+        skin = options.Skin;
+        film = options.Presentation;
+        showStats = film.Shows(ReplayPart.Analysis) && film.HudTransparency < 100;
+        // Leave a separate left margin for live counters when the analysis column is open.
+        float margin = showStats && film.Shows(ReplayPart.Counts | ReplayPart.Standings) ? 238 : 0;
+        float maxWidth = margin > 0 ? 554 : 760;
+        stageUnit = showStats ? 632f / 480 : 720f / 480;
+        if (skin != null) stageUnit = Math.Min(stageUnit, maxWidth / skin.TotalWidth);
+        float stage = skin != null ? skin.TotalWidth * stageUnit : Math.Min(600, 84 * timeline.Chart.Keys) * stageUnit / 1.5f;
+        stageHalfWidth = showStats ? Math.Max(margin > 0 ? 208 : 292, stage / 2 + 15) : 640;
+        stageCenter = showStats ? margin + 38 + stageHalfWidth : 640;
+        approach = options.ApproachMs(timeline.Rate);
+        accent = options.Cool ? Mint : Pink;
         bitmap = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Opaque);
         g = new SKCanvas(bitmap);
         g.Scale(width / 1280f, height / 720f);
         font = new SKFont(face, 24) { Edging = SKFontEdging.Antialias, Subpixel = true };
+        (backdrop, titleBackdrop) = PrepareBackground(options, cover, width, height);
     }
 
     void Rect(float x, float y, float w, float h, SKColor color, float r = 0)
@@ -58,158 +71,158 @@ internal sealed partial class ReplayCanvas : IDisposable
     void Text(string text, float x, float baseline, float size, SKColor color, float maxWidth = 0, SKTextAlign align = SKTextAlign.Left)
     {
         font.Size = size;
-        paint.Color = Overlay(color);
         if (maxWidth > 0 && font.MeasureText(text) > maxWidth)
         {
             int n = (int)font.BreakText(text, maxWidth - font.MeasureText("…"));
             if (n > 0 && char.IsHighSurrogate(text[n - 1])) n--;
             text = text[..n] + "…";
         }
+        if (outlineText)
+        {
+            paint.Style = SKPaintStyle.Stroke;
+            paint.StrokeJoin = SKStrokeJoin.Round;
+            paint.StrokeWidth = 3;
+            paint.Color = Overlay(new(0, 0, 0, 160));
+            g.DrawText(text, x, baseline, align, font, paint);
+            paint.Style = SKPaintStyle.Fill;
+        }
+        paint.Color = Overlay(color);
         g.DrawText(text, x, baseline, align, font, paint);
     }
 
-    void BuiltInStage(double now, int mask, int count)
+    // Record exactly the same geometry that is rendered, including any nested stage/analysis transforms.
+    // The normal playback and video paths don't allocate a hit list.
+    List<ReplayRegion>? regions;
+    IReadOnlyDictionary<ReplayPart, ReplayPlacement> positions = null!;
+    readonly struct Layer(SKCanvas? canvas) : IDisposable
     {
-        var t = timeline;
-        int keys = t.Chart.Keys;
-        const int top = 44, line = 592, bottom = 676;
-        float width = Math.Min(554f / keys, 124), x0 = 330 - width * keys / 2;
-        SKColor Lane(int i) => i == keys / 2 && keys % 2 == 1 ? Gold : Math.Min(i, keys - i - 1) % 2 == 0 ? accent : Blue;
-        double distance = t.Distance(now);
-        float Y(int time) => line - (float)((t.Distance(time) - distance) / (approach * t.Rate) * (line - top));
-        for (int i = 0; i < keys; i++)
-        {
-            bool down = (mask & (1 << i)) != 0;
-            var color = Lane(i);
-            float x = x0 + width * i;
-            Rect(x + 2, top, width - 4, bottom - top, LaneFill(new(14, 14, 23)), 6);
-            if (down) Rect(x + 2, top, width - 4, line - top, color.WithAlpha(37));
-            Rect(x + 4, line + 14, width - 8, 62, down ? color : color.WithAlpha(37), 8);
-            Text((i + 1).ToString(), x + width / 2, line + 54, 22, down ? new(23, 21, 33) : color, 0, SKTextAlign.Center);
-        }
-        for (int j = 1; j < 4; j++) Rect(x0, top + j * (line - top) / 4, width * keys, 1, Line);
-        Rect(x0, line - 2, width * keys, 4, Light);
-        g.Save();
-        g.ClipRect(new SKRect(x0, top, x0 + width * keys, line + 8));
-        for (int i = t.FirstVisible(now - 200 * t.Rate); i < t.Notes.Length; i++)
-        {
-            var item = t.Notes[i];
-            var n = item.Note;
-            float head = Y(n.Time);
-            if (head < top - 8) break;
-            bool hit = item.Press <= now;
-            if (hit && (!n.Hold || now >= n.End && item.Release <= now)) continue;
-            bool held = hit && (item.Release == null || now < item.Release);
-            float x = x0 + width * n.Col;
-            var color = Lane(n.Col);
-            if (held) head = line;
-            if (n.Hold)
-            {
-                float tail = Math.Max(top - 24, Y(n.End));
-                Rect(x + 9, tail, width - 18, Math.Max(0, head - tail), color.WithAlpha(held ? (byte)205 : (byte)119), 5);
-                Rect(x + 5, tail - 6, width - 10, 12, color, 5);
-            }
-            Rect(x + 4, head - 17, width - 8, 19, held ? Light : color, 6);
-        }
-        g.Restore();
-        for (int i = count - 1; i >= 0 && i > count - 20; i--)
-        {
-            var hit = t.Strikes[i];
-            double age = (now - hit.Time) / t.Rate;
-            if (age > 140) break;
-            Rect(x0 + hit.Lane * width + 3, line - 13, width - 6, 24,
-                (hit.Error == null ? new SKColor(255, 80, 90) : Light).WithAlpha((byte)(255 * (1 - age / 140))), 7);
-        }
-
+        public void Dispose() => canvas?.Restore();
     }
 
-    internal void Draw(double elapsed)
+    Layer Place(ReplayPart part, float x, float y, float w, float h)
     {
-        var t = timeline;
-        double now = t.Start + elapsed * t.Rate;
-        int count = t.HitCount(now), mask = t.KeysAt(now);
-        if (film?.Game == true)
-        {
-            DrawGame(elapsed, now, mask, count);
-            g.Flush();
-            return;
-        }
-        g.Clear(showStats ? new SKColor(19, 18, 28) : SKColors.Black);
-        if (showStats) Rect(34, 24, 592 + extraWidth, 672, new(29, 28, 41), 18);
-        if (skin != null) SkinStage(skin, now, mask, count);
-        else if (showStats) BuiltInStage(now, mask, count);
-        else
-        {
-            g.Save();
-            g.Translate(640, 360);
-            g.Scale(720f / 632);
-            g.Translate(-330, -360);
-            BuiltInStage(now, mask, count);
-            g.Restore();
-        }
-        if (!showStats) { g.Flush(); return; }
-
-        // Shrink the statistics as a unit when a wide playfield needs some of their space.
-        // Anchoring to the right keeps the gap between the columns and the text constant.
+        bool placed = positions.TryGetValue(part, out var position);
+        if (!placed && regions == null) return default;
+        var matrix = g.TotalMatrix;
+        float sx = matrix.ScaleX * 1280 / bitmap.Width, sy = matrix.ScaleY * 720 / bitmap.Height;
+        float cx = x + w / 2, cy = y + h / 2;
+        float centerX = cx * sx + matrix.TransX * 1280 / bitmap.Width;
+        float centerY = cy * sy + matrix.TransY * 720 / bitmap.Height;
+        // Combo and judgement follow the stage until individually positioned. A later stage
+        // resize must not also resize a manually placed readout.
+        float inherited = part is ReplayPart.Combo or ReplayPart.Judgement && film.Shows(ReplayPart.Track)
+            && positions.TryGetValue(ReplayPart.Track, out var track) ? track.Scale : 1;
+        if (!placed) position = new(centerX, centerY, inherited);
+        regions?.Add(new(part, position, w * sx / inherited, h * sy / inherited));
+        if (!placed) return default;
         g.Save();
-        if (extraWidth > 0)
-        {
-            g.Translate(1222, 360);
-            g.Scale((548 - extraWidth) / 548);
-            g.Translate(-1222, -360);
-        }
-        var chart = t.Chart;
-        var replay = t.Recording;
-        string mods = replay?.Mods.Length > 0 ? string.Join(" ", replay.Mods) : "NM";
-        Text($"{chart.Keys}K    /    {mods}    /    {t.Rate:0.##}×", 674, 75, 22, accent, 548);
-        Text(chart.Title, 672, 135, 40, Light, 548);
-        Text($"{chart.Artist}   ·   {chart.Diff}", 674, 174, 23, Dim, 548);
-        Rect(674, 206, 548, 2, Line);
-        Text(replay == null ? "自动演示" : t.Player, 674, 256, 28, Light, 282);
-        Text(replay == null ? $"{t.Notes.Length:N0} 个音符" : $"{replay.Header.Score:N0}   /   {replay.Header.Combo:N0}×",
-            1222, 256, 23, Dim, 250, SKTextAlign.Right);
-        if (replay != null)
-        {
-            string[] names = ["MAX", "300", "200", "100", "50", "MISS"];
-            SKColor[] tones = [Mint, Blue, Light, Gold, Pink, new(255, 117, 125)];
-            Text("回放记录", 674, 304, 18, Dim);
-            for (int i = 0; i < 6; i++)
-            {
-                Text(names[i], 674 + i * 93, 342, 19, tones[i]);
-                Text(replay.Header.Counts[i].ToString(), 674 + i * 93, 379, 25, Light, 86);
-            }
-        }
-        else
-        {
-            Text("谱面预览", 674, 313, 20, Dim);
-            Text($"BPM  {chart.Bpm:0.#}     ·     LN  {chart.Ln:0.#}%     ·     OD  {chart.Od:0.#}", 674, 366, 26, Light, 548);
-        }
-        Rect(674, 414, 548, 2, Line);
-        Text("按下偏差  /  估算", 674, 465, 20, Dim);
-        var recent = count == 0 ? (Strike?)null : t.Strikes[count - 1];
-        string offset = recent == null ? "—" : recent.Value.Error is int error ? $"{error:+0;-0;0} ms" : "未命中";
-        Text(offset, 1222, 465, 27, Light, 0, SKTextAlign.Right);
-        Rect(675, 507, 546, 4, Line);
-        Rect(946, 489, 4, 40, Light);
-        for (int i = Math.Max(0, count - 44); i < count; i++)
-        {
-            if (t.Strikes[i].Error is not int d) continue;
-            Rect(946 + Math.Clamp(d, -150, 150) * 1.78f, 496, 4, 26, (d < 0 ? Blue : accent).WithAlpha((byte)(255 - (count - i) * 5)));
-        }
-        Text("早", 674, 549, 17, Dim);
-        Text("晚", 1205, 549, 17, Dim);
-        double played = Math.Clamp(elapsed - t.Intro, 0, t.GameplayLength);
-        Text(ReplayTimeline.Clock(played), 674, 610, 23, Light);
-        Text(ReplayTimeline.Clock(t.GameplayLength), 1222, 610, 23, Dim, 0, SKTextAlign.Right);
-        float peak = Math.Max(1, t.Density.Max());
-        for (int i = 0; i < t.Density.Length; i++)
-        {
-            float h = 4 + t.Density[i] * 42 / peak;
-            Rect(674 + i * 4.57f, 671 - h, 3, h, i < t.Density.Length * played / t.GameplayLength ? accent : Line);
-        }
-        g.Restore();
+        g.Translate(cx + (position.X - centerX) / sx, cy + (position.Y - centerY) / sy);
+        g.Scale(position.Scale / inherited);
+        g.Translate(-cx, -cy);
+        return new(g);
+    }
+
+    internal void Draw(double elapsed, List<ReplayRegion>? hitRegions = null,
+        IReadOnlyDictionary<ReplayPart, ReplayPlacement>? previewPositions = null)
+    {
+        positions = previewPositions ?? film.Positions;
+        regions = hitRegions;
+        regions?.Clear();
+        double now = timeline.Start + elapsed * timeline.Rate;
+        DrawGame(elapsed, now, timeline.KeysAt(now), timeline.HitCount(now));
+        regions = null;
         g.Flush();
     }
+
+    void DrawAnalysis(double elapsed, int count)
+    {
+        var t = timeline;
+        var chart = t.Chart;
+        var replay = t.Recording;
+        bool song = film.Shows(ReplayPart.Song), mods = film.Shows(ReplayPart.Mods), player = film.Shows(ReplayPart.Player);
+        bool record = film.Shows(ReplayPart.Record), offsets = film.Shows(ReplayPart.Offsets), density = film.Shows(ReplayPart.Density);
+        float height = (song ? 104 : 0) + (mods ? 45 : 0) + (player ? 58 : 0) +
+            (record ? 160 : 0) + (offsets ? 156 : 0) + (density ? 110 : 0);
+        float left = stageCenter + stageHalfWidth + 52;
+        float top = film.Shows(ReplayPart.Score | ReplayPart.Accuracy | ReplayPart.Progress | ReplayPart.Health) ? 135 : 28;
+        float bottom = film.Shows(ReplayPart.Rules) ? 644 : 692;
+        float scale = Math.Min(1, Math.Min((1238 - left) / 548, (bottom - top) / height));
+        g.Save();
+        g.Translate(left, top + (bottom - top - height * scale) / 2);
+        g.Scale(scale);
+        float y = 0;
+        if (mods)
+        {
+            using var layer = Place(ReplayPart.Mods, 0, y, 548, 45);
+            Text($"{chart.Keys}K    /    {ModText}    /    {t.Rate:0.##}×", 0, y + 26, 22, accent, 548);
+            y += 45;
+        }
+        if (song)
+        {
+            using var layer = Place(ReplayPart.Song, 0, y, 548, 104);
+            Text(chart.Title, 0, y + 40, 40, Light, 548);
+            Text($"{chart.Artist}   ·   {chart.Diff}", 0, y + 79, 23, HudHeading, 548);
+            y += 104;
+        }
+        if (player)
+        {
+            using var layer = Place(ReplayPart.Player, 0, y, 548, 58);
+            Text(replay == null ? "自动演示" : t.Player, 0, y + 34, 28, Light, 548);
+            y += 58;
+        }
+        if (record)
+        {
+            using var layer = Place(ReplayPart.Record, 0, y, 548, 160);
+            if (y > 0) Rect(0, y, 548, 2, Line);
+            Text(replay == null ? "谱面预览" : "回放记录", 0, y + 38, 20, HudHeading);
+            Right(replay == null ? $"{t.Notes.Length:N0} 个音符" : $"{replay.Header.Score:N0}   /   {replay.Header.Combo:N0}×",
+                548, y + 38, 23, Light, 350);
+            if (replay != null)
+            {
+                for (int i = 0; i < 6; i++)
+                {
+                    Text(Grades[i], i * 93, y + 82, 19, Colors[i]);
+                    Text(replay.Header.Counts[i].ToString(), i * 93, y + 121, 25, Light, 83);
+                }
+            }
+            else Text($"BPM  {chart.Bpm:0.#}     ·     LN  {chart.Ln:0.#}%     ·     OD  {chart.Od:0.#}", 0, y + 104, 26, Light, 548);
+            y += 160;
+        }
+        if (offsets)
+        {
+            using var layer = Place(ReplayPart.Offsets, 0, y, 548, 156);
+            if (y > 0) Rect(0, y, 548, 2, Line);
+            Text("按下偏差  /  估算", 0, y + 44, 20, HudHeading);
+            var recent = count == 0 ? (Strike?)null : t.Strikes[count - 1];
+            string offset = recent == null ? "—" : recent.Value.Error is int error ? $"{error:+0;-0;0} ms" : "未命中";
+            Right(offset, 548, y + 44, 27, Light);
+            Rect(1, y + 86, 546, 4, Line);
+            Rect(272, y + 68, 4, 40, Light);
+            for (int i = Math.Max(0, count - 44); i < count; i++)
+            {
+                if (t.Strikes[i].Error is not int d) continue;
+                Rect(272 + Math.Clamp(d, -150, 150) * 1.78f, y + 75, 4, 26, (d < 0 ? Blue : accent).WithAlpha((byte)(255 - (count - i) * 5)));
+            }
+            Text("早", 0, y + 128, 17, HudHeading);
+            Right("晚", 548, y + 128, 17, HudHeading);
+            y += 156;
+        }
+        if (density)
+        {
+            using var layer = Place(ReplayPart.Density, 0, y, 548, 110);
+            double played = Math.Clamp(elapsed - t.Intro, 0, t.GameplayLength);
+            Text(ReplayTimeline.Clock(played), 0, y + 33, 23, Light);
+            Right(ReplayTimeline.Clock(t.GameplayLength), 548, y + 33, 23, HudHeading);
+            float peak = Math.Max(1, t.Density.Max());
+            for (int i = 0; i < t.Density.Length; i++)
+            {
+                float h = 4 + t.Density[i] * 42 / peak;
+                Rect(i * 4.57f, y + 94 - h, 3, h, i < t.Density.Length * played / t.GameplayLength ? accent : Line);
+            }
+        }
+        g.Restore();
+    }
+
     public void Dispose()
     {
         titleBackdrop?.Dispose();

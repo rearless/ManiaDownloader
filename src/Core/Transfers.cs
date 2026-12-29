@@ -4,46 +4,47 @@ namespace Mania;
 
 public class Job
 {
-    public Job CopyForImport() => (Job)MemberwiseClone();
-    public required Chart Map
+    // Only the queue owner mutates a persisted job. Workers use detached copies.
+    internal int Revision { get; private set; }
+    void Set<T>(ref T current, T value)
     {
-        get; set;
+        if (EqualityComparer<T>.Default.Equals(current, value)) return;
+        current = value;
+        Revision++;
     }
-    public string Id { get; set; } = Guid.NewGuid().ToString("N");
-    public string Source { get; set; } = "";
-    public string Output { get; set; } = "";
-    public string State { get; set; } = "待获取";
-    public string Message { get; set; } = "";
-    public bool ImportWhenReady { get; set; }
-    public string ImportFile { get; set; } = "";
-    public bool Sayo { get; set; }
-    public PackPlan? Pack { get; set; }
+
+    public Job CopyForImport() => (Job)MemberwiseClone();
+    public required Chart Map { get; set => Set(ref field, value); }
+    public string Id { get; init; } = Guid.NewGuid().ToString("N");
+    public string Source { get; set => Set(ref field, value); } = "";
+    public string Output { get; set => Set(ref field, value); } = "";
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public Guid? BrowserBatchId { get; set; }
-    public string SheetFolder { get; set; } = "";
-    public int SheetCount { get; set; }
-    public string MissingAudio { get; set; } = "";
-    public bool NeedsFullPack { get; set; }
+    public DownloadedPack? Download { get; set => Set(ref field, value); }
+    public string State { get; set => Set(ref field, value); } = "待获取";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool HistoryDeleted { get; set => Set(ref field, value); }
+    public string Message { get; set => Set(ref field, value); } = "";
+    public bool ImportWhenReady { get; set => Set(ref field, value); }
+    public string ImportFile { get; set => Set(ref field, value); } = "";
+    public bool Sayo { get; set => Set(ref field, value); }
+    public PackPlan? Pack { get; set => Set(ref field, value); }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? BrowserBatchId { get; set => Set(ref field, value); }
+    public string SheetFolder { get; set => Set(ref field, value); } = "";
+    public int SheetCount { get; set => Set(ref field, value); }
+    public string MissingAudio { get; set => Set(ref field, value); } = "";
+    public bool NeedsFullPack { get; set => Set(ref field, value); }
     [JsonIgnore] public bool WaitingPack => State == "待获取" && NeedsFullPack;
     [JsonIgnore] public bool WaitingAudio => State == "待获取" && MissingAudio != "";
     [JsonIgnore] public string Label => WaitingPack ? "待完整包" : WaitingAudio ? "待音频" : State;
-    public RemotePack? Network { get; set; }
-    public string NetworkRoot { get; set; } = "";
-    public string Validator { get; set; } = "";
-    public int Retries
-    {
-        get; set;
-    }
-    public long Done
-    {
-        get; set;
-    }
-    public long Total
-    {
-        get; set;
-    }
-    public int[] Requested { get; set; } = [];
-    public Dictionary<int, int> RequestedKeys { get; set; } = [];
+    public RemotePack? Network { get; set => Set(ref field, value); }
+    public string NetworkRoot { get; set => Set(ref field, value); } = "";
+    public string Validator { get; set => Set(ref field, value); } = "";
+    public int Retries { get; set => Set(ref field, value); }
+    public long Done { get; set => Set(ref field, value); }
+    public long Total { get; set => Set(ref field, value); }
+    public int[] Requested { get; set => Set(ref field, value); } = [];
+    public Dictionary<int, int> RequestedKeys { get; set => Set(ref field, value); } = [];
     public int KeysFor(int id) => id == Map.Id && Map.Keys > 0 ? Map.Keys : RequestedKeys.GetValueOrDefault(id);
     public IEnumerable<Chart> Modes()
     {
@@ -68,12 +69,19 @@ public class Job
             if (Map.Id == c.Id && Map.Keys <= 0 && c.Keys > 0) Map = Map with { Keys = c.Keys };
             if (c.Keys > 0) keys[c.Id] = c.Keys;
         }
-        Requested = ids.ToArray();
-        RequestedKeys = keys;
+        if (!ids.SequenceEqual(Requested)) Requested = ids.ToArray();
+        if (keys.Count != RequestedKeys.Count || keys.Any(p => RequestedKeys.GetValueOrDefault(p.Key) != p.Value))
+            RequestedKeys = keys;
     }
-    public string When { get; set; } = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
+    public string When { get; set => Set(ref field, value); } = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
     [JsonIgnore] public bool Finished => State is "已保存" or "已发送" or "已确认" or "已跳过" or "已取消";
+    [JsonIgnore] public bool InQueue => !Finished || State == "已保存";
+    [JsonIgnore] public bool InHistory => !HistoryDeleted && (Finished || State == "失败");
     [JsonIgnore] public string Part => Output + "." + Id + ".part";
+    internal DownloadedPack? OriginalForImport(Settings settings, string file) =>
+        settings.DeleteImportedPacks && Pack is not { Browser: true } && Output == file && Download?.Path == file
+            ? Download : null;
+
     internal void MarkDownloaded(string path, bool autoImport)
     {
         if (Pack == null && autoImport) ImportWhenReady = true;
@@ -111,6 +119,7 @@ public static class Transfer
     }
     public static void Resolve(Job j, LibraryIndex index, Settings s)
     {
+        j.HistoryDeleted = false;
         var previous=j.Network;
         j.Network=null;
         j.Sayo=false;
@@ -194,6 +203,21 @@ public static class Transfer
             j.Map.Id > 0 && Missing(j.Map.Id) || j.Requested.Any(Missing))
             throw new InvalidDataException("谱包缺少目标谱面或版本不符");
     }
+    // Search results can include local difficulties without an online ID.
+    // Match those by their scanned content, never by the file name alone.
+    internal static void VerifySelection(Chart[] selected, List<Chart> maps)
+    {
+        foreach (var target in selected)
+        {
+            bool Matches(Chart map) =>
+                (target.Set <= 0 || map.Set == target.Set) &&
+                (target.Keys <= 0 || map.Keys == target.Keys) &&
+                (target.Id > 0 ? map.Id == target.Id :
+                    target.Hash.Length > 0 ? map.Hash == target.Hash : target.Set > 0);
+            if (!maps.Any(Matches) || target.Set > 0 && maps.Any(m => m.Set > 0 && m.Set != target.Set))
+                throw new InvalidDataException("谱包与所选谱面组、难度或键数不匹配，请重新扫描");
+        }
+    }
     static async Task<byte[]> Digest(string path, CancellationToken ct)
     {
         await using var f = File.OpenRead(path);
@@ -252,8 +276,18 @@ public static class Transfer
             throw new InvalidDataException("校验值不同");
         var maps = Archive.Read(j.Part, false, true, ct);
         VerifyTarget(j, maps);
+        await Publish(j, j.Part, ct, hash);
+    }
+    // Only a successful, non-overwriting rename establishes ownership. Reusing an
+    // existing archive or receiving a browser download never grants delete rights.
+    internal static async Task Publish(Job job, string temp, CancellationToken ct, byte[]? digest = null)
+    {
+        var info = new FileInfo(temp);
+        var download = new DownloadedPack(job.Output, info.Length, info.LastWriteTimeUtc.Ticks,
+            Convert.ToHexStringLower(digest ?? await Digest(temp, ct)));
         ct.ThrowIfCancellationRequested();
-        File.Move(j.Part, j.Output, false);
+        File.Move(temp, job.Output, false);
+        job.Download = download;
     }
     public static void Discard(Job j)
     {
@@ -261,7 +295,14 @@ public static class Transfer
             File.Delete(j.Part);
     }
 }
-public record Submission(string File, string[] Hashes, string? JobId, bool Cleanup);
+public record Submission(string File, string[] Hashes, string? JobId, bool Cleanup)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DownloadedPack? Original { get; init; }
+}
+// Selection checks do not imply that a queue job owns the file or may delete it.
+internal readonly record struct ImportItem(string File, string? JobId = null, Chart[]? Selection = null);
+
 public static class Lazer
 {
     public const int BatchSize = 30;
@@ -295,14 +336,21 @@ public static class Lazer
     }
     public static List<Submission> Send(Settings settings, string root, IEnumerable<(string file, string? job)> files, Action<ProcessStartInfo>? launch = null, Func<Chart, bool>? skip = null, Action<string?>? skipped = null,
         IReadOnlyDictionary<string, Job>? targets = null, Action<string, string>? invalid = null)
+        => SendFiles(settings, root, files.Select(f => new ImportItem(f.file, f.job)), launch, skip, skipped, targets,
+            invalid == null ? null : (item, error) => invalid(item.JobId!, error));
+
+    internal static List<Submission> SendFiles(Settings settings, string root, IEnumerable<ImportItem> files,
+        Action<ProcessStartInfo>? launch, Func<Chart, bool>? skip, Action<string?>? skipped,
+        IReadOnlyDictionary<string, Job>? targets, Action<ImportItem, string>? invalid)
     {
         var folder = Path.Combine(root, "import");
         Directory.CreateDirectory(folder);
         var prepared = new List<Submission>();
         try
         {
-            foreach (var (path, id) in files.DistinctBy(f => f.file, StringComparer.OrdinalIgnoreCase))
+            foreach (var item in files.DistinctBy(f => f.File, StringComparer.OrdinalIgnoreCase))
             {
+                var (path, id, selection) = item;
                 var staged = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".osz");
                 try
                 {
@@ -311,22 +359,27 @@ public static class Lazer
                     if (new FileInfo(path).Length > 2L * 1024 * 1024 * 1024)
                         throw new InvalidDataException("谱包超过 2 GiB");
                     File.Copy(path, staged, false);
-                    var maps = Archive.Read(staged, false, true, default);
-                    if (id != null && targets != null)
-                        Transfer.VerifyTarget(targets[id], maps);
+                    var owner = id == null ? null : targets?.GetValueOrDefault(id);
+                    var original = owner?.OriginalForImport(settings, path);
+                    if (original != null && !original.MatchesCopy(staged)) original = null;
+                    HashSet<string>? allCharts = original == null ? null : [];
+                    var maps = Archive.Read(staged, false, true, default, allCharts);
+                    if (owner != null) Transfer.VerifyTarget(owner, maps);
+                    if (selection != null) Transfer.VerifySelection(selection, maps);
                     if (skip != null && maps.All(skip))
                     {
                         File.Delete(staged);
                         skipped?.Invoke(id);
                         continue;
                     }
-                    prepared.Add(new(staged, maps.Select(c => c.Hash).Distinct().ToArray(), id, settings.Cleanup));
+                    prepared.Add(new(staged, allCharts?.ToArray() ?? maps.Select(c => c.Hash).Distinct().ToArray(),
+                        id, settings.Cleanup) { Original = original });
                 }
                 catch (Exception e)
                 {
                     if (File.Exists(staged)) File.Delete(staged);
-                    if (invalid == null || id == null) throw;
-                    invalid(id, e.Message);
+                    if (invalid == null || id == null && selection == null) throw;
+                    invalid(item, e.Message);
                 }
             }
             if (prepared.Count == 0)

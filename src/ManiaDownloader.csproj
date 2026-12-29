@@ -10,13 +10,14 @@
   <RuntimeIdentifier>win-x64</RuntimeIdentifier>
   <SelfContained>true</SelfContained>
   <AssemblyName>ManiaDownloader</AssemblyName>
-  <Version>1.11</Version>
+  <Version>1.12</Version>
   <PublishSingleFile>true</PublishSingleFile>
   <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
   <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
  </PropertyGroup>
  <ItemGroup>
   <InternalsVisibleTo Include="Tests" />
+  <EmbeddedResource Include="mania.ico" LogicalName="mania.ico" />
   <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16"/>
   <PackageReference Include="LZMA-SDK" Version="22.1.1"/>
   <PackageReference Include="SkiaSharp" Version="3.119.4"/>

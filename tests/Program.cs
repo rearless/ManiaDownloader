@@ -20,6 +20,11 @@ void Check(bool test, string label)
     Console.WriteLine($"PASS {++count}  {label}");
 }
 
+if (args.Contains("--replay-judge"))
+{
+    ReplayJudgeTests.Run(store, Check);
+    return;
+}
 if (args.Contains("--update-handoff"))
 {
     await UpdateTests.Handoff(Check);
@@ -34,9 +39,14 @@ if (args.Contains("--onboarding-ui"))
     return;
 }
 // Other window fixtures exercise a returning user with automatic tips turned off.
-if (args.Any(a => a is "--pp-ui" or "--replay-ui" or "--skin-local" or "--preview-ui" or "--music-ui" or "--settings-ui" or "--oauth-ui" or "--close"))
+if (args.Any(a => a is "--pp-ui" or "--replay-ui" or "--skin-local" or "--preview-ui" or "--music-ui" or "--settings-ui" or "--oauth-ui" or "--close" or "--page-actions-ui"))
     store.Save("onboarding", new Onboarding { Entered = true, Automatic = false });
 
+if (args.Contains("--page-actions-ui"))
+{
+    await PageActionTests.Run(store, Check).WaitAsync(TimeSpan.FromSeconds(45));
+    return;
+}
 if (args.Contains("--music-ui"))
 {
     await MusicTests.Window(store, Check).WaitAsync(TimeSpan.FromSeconds(30));
@@ -104,7 +114,7 @@ if (args.Contains("--replay-local"))
     var library = LibraryIndex.Scan(config, store, _ => { }, default);
     int countParsed = 0, paired = 0, audio = 0, rendered = 0, rewound = 0;
     var comparisons = new List<(ReplayRules Rules, int Difference, int Combo, int Score, bool SameTotal)>();
-    int inferred = 0;
+    int inferred = 0, partial = 0;
     var errors = new Dictionary<string,int>();
     foreach (var (path, header) in library.Replays)
     {
@@ -119,6 +129,7 @@ if (args.Contains("--replay-local"))
             var timeline = new ReplayTimeline(source, replay);
             var final = timeline.Judge.Final;
             if (timeline.Judge.InferredTails > 0) inferred++;
+            if (timeline.Judge.FailedAt.HasValue) partial++;
             comparisons.Add((timeline.Judge.Rules, final.Counts.Zip(header.Counts, (a,b) => Math.Abs(a-b)).Sum(),
                 Math.Abs(final.Best - header.Combo), Math.Abs(final.Score - header.Score), final.Judged == header.Counts.Sum()));
             using var surface = new ReplayCanvas(timeline, 640, 360, new ReplayOptions { Presentation = new() });
@@ -138,9 +149,13 @@ if (args.Contains("--replay-local"))
         }
     }
     Console.WriteLine($"library {library.Replays.Length}, parsed {countParsed}, rewound {rewound}, matched {paired}, rendered {rendered}, audio (first 5) {audio}");
-    Console.WriteLine($"Rounded lazer releases reconciled with recorded totals in {inferred} replays");
+    Console.WriteLine($"Rounded lazer releases reconciled with recorded totals in {inferred} replays, stopped at failure in {partial}");
     foreach (var group in comparisons.GroupBy(c => c.Rules))
+    {
         Console.WriteLine($"{group.Key} of {group.Count()} | same total {group.Count(c => c.SameTotal)}, identical counts {group.Count(c => c.Difference == 0)}, within one grade change {group.Count(c => c.Difference <= 2)}, identical combo {group.Count(c => c.Combo == 0)}, identical score {group.Count(c => c.Score == 0)}");
+        Console.WriteLine($"  absolute score error: <=100 {group.Count(c => c.Score <= 100)}, <=1000 {group.Count(c => c.Score <= 1000)}, max {group.Max(c => c.Score)}");
+    }
+    Console.WriteLine($"Compared {comparisons.Count}: identical counts {comparisons.Count(c => c.Difference == 0)}, identical combo {comparisons.Count(c => c.Combo == 0)}, identical score {comparisons.Count(c => c.Score == 0)}");
     foreach (var e in errors.Take(8)) Console.WriteLine(e);
     Check(countParsed > 0 && paired > 0 && audio > 0, "local replay data and lazer resources");
     return;
@@ -189,7 +204,7 @@ if (args.Contains("--sayo") || args.Contains("--official"))
 if (args.Contains("--sayo-sample"))
 {
     var profile = new Store(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManiaDownloader"), readOnly: true);
-    var pending = profile.Read("jobs", new List<Job>()).Where(j => j.State == "待获取" && j.Map.Keys == 7 && j.Map.Id > 0 && j.Map.Set > 0).ToArray();
+    var pending = QueueStore.ReadJobs(profile).Where(j => j.State == "待获取" && j.Map.Keys == 7 && j.Map.Id > 0 && j.Map.Set > 0).ToArray();
     var sample = Enumerable.Range(0, 5).Select(i => pending[i * (pending.Length - 1) / 4]).Distinct().ToArray();
     var settings = new Settings { Destination = Path.Combine(root, "sample"), SayoEnabled = true, DataFolder = Path.Combine(root, "data") };
     var session = new Session(store, _ => throw new Exception("No import expected")) { Config = settings };
@@ -209,7 +224,7 @@ if (args.Contains("--queue"))
 {
     var profile = new Store(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManiaDownloader"), readOnly: true);
     var settings = profile.LoadSettings();
-    var pending = profile.Read("jobs",new List<Job>()).Where(j=>j.State=="待获取").ToList();
+    var pending = QueueStore.ReadJobs(profile).Where(j=>j.State=="待获取").ToList();
     var sayo = settings with { SayoEnabled = true };
     foreach (var job in pending) SayoCharts.Plan(job, sayo);
     Console.WriteLine($"SayoBot plan only | eligible {pending.Count(j=>j.Sayo)} | distinct requested IDs {pending.SelectMany(j=>j.Requested.Append(j.Map.Id)).Where(i=>i>0).Distinct().Count()}");
@@ -290,15 +305,22 @@ if (args.Contains("--updates"))
     await UpdateTests.Run(store, Check);
     return;
 }
+if (args.Contains("--download-queue"))
+{
+    await DownloadQueueTests.Run(store, Check);
+    return;
+}
 await OsuTests.Run(store, Check);
 if (args.Contains("--oauth")) return;
 await UpdateTests.Run(store, Check);
 await PpTests.Run(Check);
 await LocalPpTests.Run(new Store(Path.Combine(root, "local-pp")), Check);
+await DownloadQueueTests.Run(store, Check);
 await Suite.Run(store, Check);
 await PaginationTests.Run(store, Check);
 await PlayerTests.Run(store, Check);
 MusicTests.Core(store, Check);
+ReplayJudgeTests.Run(store, Check);
 await ReplayTests.Core(store, Check);
 if (args.Contains("--live"))
 {

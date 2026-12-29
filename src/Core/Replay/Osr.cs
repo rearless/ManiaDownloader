@@ -5,6 +5,8 @@ internal readonly record struct KeyState(int Time, int Mask);
 
 internal sealed record Osr(ReplayHeader Header, KeyState[] Frames, string[] Mods, double Rate, bool Pitch, bool Lazer, int? Seed, bool Rewound)
 {
+    // Only an explicit failure with a known full map size may shorten a replay.
+    internal int? FailedMapJudgements { get; init; }
     const int MiB = 1024 * 1024;
     static string ReadText(BinaryReader reader, int limit = 4096)
     {
@@ -112,6 +114,7 @@ internal sealed record Osr(ReplayHeader Header, KeyState[] Frames, string[] Mods
         var mods = LegacyMods.Where(m => (header.Mods & (1 << m.Bit)) != 0).Select(m => m.Name).ToList();
         if (mods.Contains("NC")) mods.Remove("DT");
         bool lazer = false, pitch = false;
+        int? failedMapJudgements = null;
         double? speed = null;
         if (r.BaseStream.Length - r.BaseStream.Position >= 12)
         {
@@ -121,6 +124,11 @@ internal sealed record Osr(ReplayHeader Header, KeyState[] Frames, string[] Mods
             {
                 using var json = JsonDocument.Parse(Decode(r, size, 2 * MiB, ct));
                 lazer = true;
+                if (json.RootElement.TryGetProperty("rank", out var rank) && rank.ValueKind == JsonValueKind.String &&
+                    rank.ValueEquals("F") && json.RootElement.TryGetProperty("maximum_statistics", out var maximum) &&
+                    maximum.ValueKind == JsonValueKind.Object && maximum.TryGetProperty("perfect", out var perfect) &&
+                    perfect.ValueKind == JsonValueKind.Number && perfect.TryGetInt32(out int count) && count > 0)
+                    failedMapJudgements = count;
                 if (json.RootElement.TryGetProperty("mods", out var list) && list.ValueKind == JsonValueKind.Array)
                 {
                     mods.Clear();
@@ -143,7 +151,8 @@ internal sealed record Osr(ReplayHeader Header, KeyState[] Frames, string[] Mods
         speed ??= mods.Any(m => m is "DT" or "NC") ? 1.5 : mods.Any(m => m is "HT" or "DC") ? .75 : 1;
         if (speed is < .5 or > 2 || mods.Any(m => m is "WU" or "WD" or "AS" or "DS" or "CO" or "HO" or "IN"))
             throw new InvalidDataException("暂不支持该变速或改谱模组");
-        return new(header, frames.ToArray(), mods.ToArray(), speed.Value, pitch || mods.Contains("NC") || mods.Contains("DC"), lazer, seed, rewound);
+        return new(header, frames.ToArray(), mods.ToArray(), speed.Value, pitch || mods.Contains("NC") || mods.Contains("DC"), lazer, seed, rewound)
+            { FailedMapJudgements = failedMapJudgements };
     }
 
     internal int[] Columns(int keys)

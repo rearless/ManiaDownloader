@@ -80,7 +80,7 @@ static class NetworkTests
                         }
                     }
                     await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\n{extra}Connection: close\r\nContent-Length: {data.Length}\r\n\r\n"));
-                    if(Behavior=="drop") { Behavior=""; await stream.WriteAsync(data.AsMemory(0,150)); }
+                    if(Behavior=="drop" && first.StartsWith("GET /library/11%")) { Behavior=""; await stream.WriteAsync(data.AsMemory(0,150)); }
                     else await stream.WriteAsync(data);
                 }
                 catch(IOException) { }
@@ -142,7 +142,8 @@ static class NetworkTests
         var first=vm.Jobs[0];var saved=vm.Jobs[1];
         check(server.SawRange && first.Retries==1 && File.ReadAllBytes(first.Output).SequenceEqual(server.Packs[11]),
             "interrupted GET automatically retries using Range and If-Range");
-        check(first.State=="已发送" && calls.Single().ArgumentList.Count==1 && saved.State=="已保存" &&
+        check(first.State=="已发送" && first.Download!=null && vm.Sent.Single().Original==first.Download &&
+            calls.Single().ArgumentList.Count==1 && saved.State=="已保存" &&
             File.Exists(saved.Output) && !File.Exists(first.Part),"existing pending queue downloads, verifies and separates save-only from automatic import");
         check(vm.Jobs[2].State=="待获取" && vm.Index.Enrich(Entry(13).Map).Available &&
             !vm.Index.Enrich(Entry(16).Map).Available,"unmatched items retained and remote availability exposed to filters");

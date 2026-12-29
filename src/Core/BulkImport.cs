@@ -28,7 +28,7 @@ public sealed partial class Session
         if (remote && (section != ActiveSource || RemotePage == 0))
             throw new InvalidOperationException("请先成功搜索一次");
         PreparingImport = true;
-        var filter = Applied with { };
+        var filter = FilterForSource(section) with { };
         void Stage(string text)
         {
             PreparationStage = text;
@@ -98,7 +98,7 @@ public sealed partial class Session
             if (items.Count > 0)
             {
                 var planned = Jobs.Select(j => replacements.GetValueOrDefault(j, j)).Concat(added).ToList();
-                Store.Save("jobs", planned);
+                queue.Save(planned, Sent);
                 Jobs = planned;
                 ReviewInbox();
             }
@@ -125,7 +125,8 @@ public sealed partial class Session
 
         // Browser downloads arrive through the inbox, without a queued transfer.
         // Missing files from unrelated searches must not hold up completed downloads.
-        var receiving = Jobs.Where(j => j.State == "待获取" && j.BrowserBatchId.HasValue)
+        // A pause keeps the item in its batch. Only cancellation withdraws it.
+        var receiving = Jobs.Where(j => j.BrowserBatchId.HasValue && j.State is "待获取" or "已暂停")
             .Select(j => j.BrowserBatchId).ToHashSet();
         return ready.Where(j => !receiving.Contains(j.BrowserBatchId))
             .Take(Lazer.FilesPerLaunch(Config.Game, Store.Root)).ToList();

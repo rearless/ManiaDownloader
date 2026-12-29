@@ -116,8 +116,8 @@ static class SettingsUiTests
                         after.SelectedIndex = 1;
                         dialog.UpdateLayout();
                         check(waitForAll.IsVisible && waitForAll.IsChecked == false &&
-                            Tree(dialog).OfType<TextBlock>().Any(t => t.Text.Contains("30 组")),
-                            "choosing import offers the timing switch and explains the default batch size");
+                            Tree(dialog).OfType<TextBlock>().Any(t => t.Text.Contains("30 组") && t.Text.Contains("自动删除")),
+                            "choosing import explains the batch size and automatic deletion");
                         waitForAll.IsChecked = true;
                         await Capture("download-import", dialog);
                         session.Scanning = true; // Hold the queue so this UI test never contacts a mirror.
@@ -150,7 +150,7 @@ static class SettingsUiTests
                         var panel = Open();
                         await Capture("settings");
                         check(!workspace.IsEnabled && panel.Categories.Items.Count == Enum.GetValues<PreferenceTab>().Length &&
-                              Tree(panel.Body).OfType<CheckBox>().Count() == 5, "overlay blocks the workspace and groups the five switches");
+                              Tree(panel.Body).OfType<CheckBox>().Count() == 6, "overlay blocks the workspace and groups the six switches");
                         foreach (var tab in Enum.GetValues<PreferenceTab>().Skip(1))
                         {
                             panel.Select(tab);
@@ -212,6 +212,39 @@ static class SettingsUiTests
                         Click(panel.Save);
                         check(!session.Config.CheckUpdates && !store.LoadSettings().CheckUpdates && !session.Scanning,
                             "disabling startup checks persists without rescanning");
+                        ComboBox CloseChoice() => Tree(panel.Body).OfType<ComboBox>()
+                            .Single(b => AutomationProperties.GetName(b) == "关闭主窗口时");
+                        panel = Open();
+                        check(CloseChoice().SelectedIndex == 0 && !panel.HasChanges, "close defaults to asking");
+                        CloseChoice().SelectedIndex = 1;
+                        check(panel.HasChanges, "close preference marks the draft");
+                        Click(panel.Save);
+                        check(session.Config.OnClose == CloseAction.MinimizeToTray &&
+                            store.LoadSettings().OnClose == CloseAction.MinimizeToTray && !session.Scanning,
+                            "saving close-to-tray persists without a rescan");
+                        panel = Open();
+                        CloseChoice().SelectedIndex = 2;
+                        Escape();
+                        Click(panel.Discard);
+                        check(session.Config.OnClose == CloseAction.MinimizeToTray && store.LoadSettings().OnClose == CloseAction.MinimizeToTray,
+                            "discard keeps the saved close preference");
+                        panel = Open();
+                        panel.Select(PreferenceTab.Online);
+                        var limit = Tree(panel.Body).OfType<ComboBox>().Single(b => AutomationProperties.GetName(b) == "同时下载组数");
+                        check(limit.Items.Count == 6 && limit.SelectedIndex == 2 && !panel.HasChanges,
+                            "parallel download limit defaults to three with six choices");
+                        limit.SelectedIndex = 4;
+                        check(panel.HasChanges, "download limit changes mark the settings draft");
+                        Click(panel.Save);
+                        check(session.Config.ConcurrentDownloads == 5 && store.LoadSettings().ConcurrentDownloads == 5 &&
+                            !session.Scanning, "saving download concurrency alone does not rescan");
+                        panel = Open();
+                        panel.Select(PreferenceTab.Online);
+                        Tree(panel.Body).OfType<ComboBox>().Single().SelectedIndex = 0;
+                        Escape();
+                        Click(panel.Discard);
+                        check(session.Config.ConcurrentDownloads == 5 && store.LoadSettings().ConcurrentDownloads == 5,
+                            "discarding download concurrency keeps saved limit");
                         panel = Open();
                         panel.Select(PreferenceTab.Appearance);
                         var shellBrush = (SolidColorBrush)shell.Background;
@@ -269,6 +302,79 @@ static class SettingsUiTests
                         Click(Sidebar("下载谱包"));
                         await await inspect;
                         session.Jobs.Clear();
+                        Directory.CreateDirectory(original.Destination);
+                        var savedPack = new Job { Map = new Chart { Set = 12, Id = 34, Keys = 4, Title = "Saved" },
+                            State = "已保存", Output = Path.Combine(original.Destination, "12.osz") };
+                        File.WriteAllText(savedPack.Part, "UI fixture");
+                        await Transfer.Publish(savedPack, savedPack.Part, default);
+                        session.Jobs.Add(savedPack);
+                        bool TipContains(string button, string text) => Sidebar(button).ToolTip is string tip && tip.Contains(text);
+                        Click(Sidebar("下载队列"));
+                        check(TipContains("选择 .osz 导入", "保留") && !Shown("删除") && !Shown("清空历史"),
+                            "local archive picker stays on the queue without history actions");
+                        Click(Sidebar("历史记录"));
+                        check(!Shown("导入已保存 (1)") && TipContains("导入", "自动删除") &&
+                            !Shown("选择 .osz 导入") && Shown("删除") && !Shown("清空历史") &&
+                            !Tree(workspace).OfType<Button>().Any(b => b.ToolTip is "上一页" or "下一页"),
+                            "single history record offers only individual actions and no pager");
+                        var secondPack = new Job { Map = new Chart { Set = 13, Id = 35, Keys = 4 }, State = "已保存",
+                            Output = Path.Combine(original.Destination, "13.osz") };
+                        File.Copy(savedPack.Output, secondPack.Output);
+                        session.Jobs.Add(secondPack);
+                        Click(Sidebar("历史记录"));
+                        check(TipContains("导入已保存 (2)", "自动删除") && Shown("清空历史"), "multiple saved records enable batch actions");
+                        panel = Open();
+                        Toggle("导入成功后删除原谱包").IsChecked = false;
+                        Click(panel.Save);
+                        check(!session.Scanning && TipContains("导入已保存 (2)", "保留") && TipContains("导入", "保留"),
+                            "changing only original cleanup updates history without scanning");
+                        session.Jobs.Remove(secondPack);
+                        panel = Open();
+                        Toggle("导入成功后删除原谱包").IsChecked = true;
+                        Click(panel.Save);
+                        async Task HistoryAction(string action, string answer)
+                        {
+                            var respond = window.Dispatcher.InvokeAsync(() =>
+                            {
+                                var dialog = window.OwnedWindows.OfType<Window>().Single();
+                                try
+                                {
+                                    Click(Tree(dialog).OfType<Button>().Single(b => Tree(b).OfType<TextBlock>().Any(t => t.Text == answer)));
+                                }
+                                finally { if (dialog.IsVisible) dialog.Close(); }
+                            }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                            Click(Sidebar(action));
+                            await respond;
+                        }
+                        await HistoryAction("删除", "取消");
+                        check(Shown("导入") && savedPack.InHistory, "canceling history deletion keeps the record");
+                        await HistoryAction("删除", "确认删除");
+                        check(!Shown("导入已保存 (1)") && !Shown("删除") && !Shown("清空历史") &&
+                            Tree(workspace).OfType<TextBlock>().Any(t => t.Text == "暂无历史记录") && File.Exists(savedPack.Output),
+                            "removing the last record updates the empty history and leaves the archive intact");
+                        Click(Sidebar("下载队列"));
+                        check(!Shown("导入已保存 (1)") && Shown("导入"), "a removed saved record is still importable from the queue");
+                        for (int i = 0; i < 42; i++)
+                            session.Jobs.Add(new Job { Map = new Chart { Set = 100 + i, Title = $"History {i}" }, State = "已取消" });
+                        Click(Sidebar("历史记录"));
+                        ScrollViewer TaskList() => Tree(workspace).OfType<ScrollViewer>().Single(s => s.Name == "TaskList");
+                        Button Page(string tip) => Tree(workspace).OfType<Button>().Single(b => b.ToolTip as string == tip);
+                        check(!Page("上一页").IsEnabled && Page("下一页").IsEnabled, "history first page blocks backwards navigation");
+                        Click(Page("下一页"));
+                        check(Page("上一页").IsEnabled && !Page("下一页").IsEnabled, "history last page blocks forward navigation");
+                        Click(Page("上一页"));
+                        window.UpdateLayout();
+                        TaskList().ScrollToVerticalOffset(200);
+                        window.UpdateLayout();
+                        await HistoryAction("删除", "确认删除");
+                        window.UpdateLayout();
+                        check(TaskList().VerticalOffset == 200, "deleting a history row preserves the list scroll position");
+                        await HistoryAction("清空历史", "取消");
+                        check(session.Jobs.Count(j => j.InHistory) == 41, "canceling a clear leaves all pages untouched");
+                        await HistoryAction("清空历史", "确认清空");
+                        check(session.Jobs.Single() == savedPack && !Shown("删除") && !Shown("清空历史"),
+                            "clearing history removes records from every page");
+                        session.Jobs.Clear();
                         Click(Sidebar("谱面搜索"));
                         panel = Open();
                         panel.Select(PreferenceTab.Sidebar);
@@ -288,6 +394,8 @@ static class SettingsUiTests
                         picker.SelectedIndex = 3;
                         Tree(panel.Body).OfType<CheckBox>().First().IsChecked = true;
                         Toggle("全部下载完成后再导入").IsChecked = true;
+                        check(Toggle("导入成功后删除原谱包").IsChecked == true, "new downloads default to cleanup after import");
+                        Toggle("导入成功后删除原谱包").IsChecked = false;
                         panel.Select(PreferenceTab.Account);
                         Tree(panel.Body).OfType<PasswordBox>().Single().Password = "sample";
                         panel.Select(PreferenceTab.Library);
@@ -311,14 +419,16 @@ static class SettingsUiTests
                         Click(panel.Save);
                         while (session.Scanning) await Task.Delay(25);
                         var saved = store.LoadSettings();
-                        check(workspace.IsEnabled && saved.AutoScan && saved.ImportAfterDownloads && saved.Library == library.Text && saved.Token() == "sample" &&
+                        check(!Shown("仅可获取"), "authorized library does not offer redundant availability filtering");
+                        check(workspace.IsEnabled && saved.AutoScan && saved.ImportAfterDownloads && !saved.DeleteImportedPacks &&
+                              saved.Cleanup && saved.Library == library.Text && saved.Token() == "sample" &&
                               saved.Source == "授权文件库" && session.ActiveSource == saved.Source &&
                               saved.PreferredKeys == 4 && saved.ChartSource == ChartRoute.OfficialOnly,
                             "save updates active source, persists all sections and preserves separately committed values");
                         panel = Open();
                         panel.Select(PreferenceTab.Account);
                         check(Tree(panel.Body).OfType<PasswordBox>().Single().Password == "sample", "Tracker key is restored in masked input");
-                        Click(Tree(panel.Body).OfType<Button>().Single(b => Tree(b).OfType<TextBlock>().Any(t => t.Text == "连接 osu! 账号")));
+                        Click(Tree(panel.Body).OfType<Button>().Single(b => Tree(b).OfType<TextBlock>().Any(t => t.Text == "前往账号页")));
                         check(workspace.IsEnabled && Tree(workspace).OfType<TextBlock>().Any(t => t.Text == "用官网成绩安排练习"),
                             "account shortcut dismisses settings and opens the existing account screen");
                         session.Selected.Add("keep");

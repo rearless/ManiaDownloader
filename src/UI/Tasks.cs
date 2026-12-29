@@ -4,10 +4,42 @@ public partial class MainView
 {
     readonly Dictionary<Job, (ProgressBar bar, TextBlock label)> progress = [];
     int taskPage;
+    bool showLastImport;
+    void PauseDownloads()
+    {
+        EndSeries();
+        vm.PauseAll();
+    }
+    void DeleteHistory(IReadOnlyList<Job> records, bool clear = false)
+    {
+        var dialog = Modal(this, clear ? "清空历史记录" : "删除历史记录", 450);
+        dialog.MinHeight = 0;
+        dialog.SizeToContent = SizeToContent.Height;
+        dialog.ResizeMode = ResizeMode.NoResize;
+        var title = clear ? $"清空全部 {records.Count:N0} 条历史记录？" : "删除这条历史记录？";
+        var body = Col(T(title, 19, Light, true));
+        if (!clear)
+        {
+            var job = records[0];
+            var song = string.IsNullOrWhiteSpace(job.Map.Artist) ? job.Map.Title : $"{job.Map.Title}    ·    {job.Map.Artist}";
+            body.Children.Add(T(song, 14, Light).Tip(song).Space(0, 10));
+        }
+        body.Children.Add(Para("只删除历史记录，保留谱包和下载队列。已发送的谱包仍按原设置处理。").Space(0, 10));
+        var confirm = Hot(clear ? "确认清空" : "确认删除", () => dialog.DialogResult = true);
+        body.Children.Add(Dock(new Border(), Row(Flat("取消", dialog.Close), confirm.Space(8))).Space(0, 20));
+        dialog.Content = body.Space(24, 22, 24, 22);
+        if (dialog.ShowDialog() != true) return;
+        ScrollViewer? TaskList() => LogicalTreeHelper.FindLogicalNode(content, "TaskList") as ScrollViewer;
+        int page = taskPage;
+        double offset = TaskList()?.VerticalOffset ?? 0;
+        vm.DeleteHistory(records);
+        if (!clear && taskPage == page && offset > 0) TaskList()?.ScrollToVerticalOffset(offset);
+    }
     void UpdateProgress()
     {
-        foreach (var (j, (p, t)) in progress)
+        foreach (var (job, (p, t)) in progress)
         {
+            var j = vm.ProgressFor(job);
             p.Value = j.Total > 0 ? 100d * j.Done / j.Total : 0;
             p.IsIndeterminate = (j.Sayo || j.Pack != null) && j.Total == 0;
             t.Text = p.IsIndeterminate ? j.Message : $"{p.Value:0}%   {j.Done / 1048576d:0.0} / {j.Total / 1048576d:0.0} MB   {j.Message}";
@@ -20,32 +52,40 @@ public partial class MainView
         progress.Clear();
         var list = Col();
         var tools = Row();
-        tools.Name = "TaskTools";
-        var saved = vm.Jobs.Where(j => j.State == "已保存" && File.Exists(j.Output)).ToList();
-        if (!history)
+        var all = vm.Jobs.Where(j => history ? j.InHistory : j.InQueue).ToList();
+        var saved = all.Where(j => j.State == "已保存" && File.Exists(j.Output)).ToList();
+        all.Reverse();
+        const string preserve = "导入到 lazer，保留原谱包。";
+        if (history && all.Count > 1)
         {
-            tools.Children.Add(Btn("重新匹配", () => _ = vm.Scan(), Soft, Light, "\uE72C"));
-            tools.Children.Add(Flat("全部暂停", ()=>{EndSeries();vm.PauseAll();}));
-            tools.Children.Add(Flat("全部继续", vm.ResumeAll));
-            tools.Children.Add(Flat("本地文件夹",ChooseImportFolder).Tip("选择本地已授权谱包文件夹"));
+            tools.Children.Add(Flat("清空历史", () => DeleteHistory(all, true), "\uE74D").Tip("删除所有页的历史记录，保留谱包和下载队列"));
         }
-        tools.Children.Add(Btn("选择 .osz 导入", ImportDialog).Space(9));
-        if (saved.Count > 0)
-            tools.Children.Add(Hot($"导入已保存 ({saved.Count})", () => _ = vm.Import(saved.Select(j => (j.Output, (string?)j.Id)).ToList())).Space(9));
-        var all = vm.Jobs.Where(j => history ? j.Finished || j.State == "失败" : !j.Finished || j.State == "已保存").Reverse().ToList();
-        if(!history) all=all.OrderBy(j=>j.State switch { "获取中" or "导入中" or "重试中"=>0, "失败"=>1, "待导入" or "排队中"=>2, _=>3 }).ToList();
+        else if (!history)
+        {
+            tools.Children.Add(Btn("重新匹配", () => _ = vm.Scan(), Soft, Light, "\uE72C").EnabledWhen(!vm.Scanning, "正在扫描谱库"));
+            tools.Children.Add(Flat("全部暂停", PauseDownloads).EnabledWhen(seriesJob != null || all.Any(Session.CanPause), "没有可暂停的任务"));
+            tools.Children.Add(Flat("全部继续", vm.ResumeAll).EnabledWhen(all.Any(Session.CanResume), "没有已暂停或失败的任务"));
+            tools.Children.Add(Flat("本地文件夹",ChooseImportFolder).Tip("选择本地已授权谱包文件夹"));
+            tools.Children.Add(Btn("选择 .osz 导入", ImportDialog).Tip(preserve).Space(9));
+            all = all.OrderBy(j=>j.State switch { "获取中" or "导入中" or "重试中"=>0, "失败"=>1, "待导入" or "排队中"=>2, _=>3 }).ToList();
+        }
+        const string remove = "确认 lazer 收录全部难度后，自动删除本软件创建的原谱包。可在「软件设置 → 常规」关闭。";
+        bool WillClean(Job j) => j.OriginalForImport(vm.Config, j.Output) != null;
+        if (saved.Count > 1)
+            tools.Children.Add(Hot($"导入已保存 ({saved.Count})", () => _ = vm.Import(saved.Select(j => (j.Output, (string?)j.Id)).ToList()))
+                .Tip(saved.Any(WillClean) ? remove : preserve).Space(9));
         int pages = Math.Max(1, (all.Count + 39) / 40);
         taskPage = Math.Clamp(taskPage, 0, pages - 1);
-        var pager = Row(T($"共 {all.Count} 组", 13, Muted, true), Flat("", () => { taskPage--; Tasks(); }, "\uE76B"), T($"{taskPage + 1} / {pages}", 12, Muted), Flat("", () => { taskPage++; Tasks(); }, "\uE76C"));
-        var top = Col(heading, Dock(pager, tools).Space(0, 0, 0, 14));
-        if (!history && vm.LastImport is { Groups: > 0 } report)
+        var pager = Row(T($"共 {all.Count} 组", 13, Muted, true));
+        if (pages > 1)
         {
-            int handled = report.Sent + report.Skipped;
-            var gauge = new ProgressBar { Height = 4, Maximum = report.Groups, Value = handled,
-                Foreground = B(Pink), Background = B(Input), BorderThickness = new Thickness(0) };
-            var summary = report.Summary;
-            top.Children.Add(Col(T(summary, 13, Light, true).Tip(summary), gauge.Space(0, 9)).Space(0, 0, 0, 12));
+            pager.Children.Add(Flat("", () => { taskPage--; Tasks(); }, "\uE76B").Tip("上一页").EnabledWhen(taskPage > 0));
+            pager.Children.Add(T($"{taskPage + 1} / {pages}", 12, Muted));
+            pager.Children.Add(Flat("", () => { taskPage++; Tasks(); }, "\uE76C").Tip("下一页").EnabledWhen(taskPage + 1 < pages));
         }
+        var toolbar = Dock(pager, tools);
+        toolbar.Name = "TaskTools";
+        var top = Col(heading, toolbar.Space(0, 0, 0, 14));
         if (!history)
         {
             var acquisition = AcquisitionPanel();
@@ -61,7 +101,7 @@ public partial class MainView
                 top.Children.Add(Dock(transfer, T($"当前队列    谱面文本 {cached:N0} / {expected:N0} 张", 12, Light).Space(14)).Space(0,0,0,10));
             }
         }
-        if (!history && all.Count > 0 && vm.LastImport == null)
+        if (!history && all.Count > 0)
         {
             int done = all.Count(j => j.State is "已保存" or "待导入" or "导入中");
             int waiting = all.Count(j => j.Label == "待获取");
@@ -69,12 +109,22 @@ public partial class MainView
             int packs = all.Count(j => j.WaitingPack);
             int failed = all.Count(j => j.State == "失败");
             var total = new ProgressBar { Height = 5, Maximum = all.Count, Value = done, Foreground = B(Pink), Background = B(Soft), BorderThickness = new Thickness(0) };
-            top.Children.Add(Dock(total, T($"已就绪 {done} / {all.Count}    待获取 {waiting}    待音频 {audio}    待完整包 {packs}    失败 {failed}", 12, Muted).Space(14)).Space(0,0,0,13));
+            top.Children.Add(Dock(total, T($"当前队列    已就绪 {done} / {all.Count}    待获取 {waiting}    待音频 {audio}    待完整包 {packs}    失败 {failed}", 12, Muted).Space(14)).Space(0,0,0,13));
+        }
+        if (!history && vm.LastImport is { Groups: > 0 } report)
+        {
+            var summary = T(report.Summary, 12, Muted).Tip(report.Summary);
+            summary.Visibility = showLastImport ? Visibility.Visible : Visibility.Collapsed;
+            var toggle = Flat("上次全部导入", () =>
+            {
+                showLastImport = !showLastImport;
+                summary.Visibility = showLastImport ? Visibility.Visible : Visibility.Collapsed;
+            }, "\uE81C").Tip("展开或收起上一次批量导入的统计");
+            top.Children.Add(Dock(summary, null, toggle).Space(0, 0, 0, 6));
         }
         if (all.Count == 0)
         {
-            bool submitted = !history && vm.LastImport is { Sent: > 0 };
-            var empty = Col(T(history ? "暂无历史记录" : submitted ? "已发送给 lazer" : "队列为空", 19, Light, true), Para(history ? "已保存、已发送和取消的任务会显示在这里。" : submitted ? "可在历史记录中查看发送状态，导入结果请在游戏中确认。" : "在谱面搜索中点击“全部导入”，或选择部分难度加入队列。").Space(0, 9),
+            var empty = Col(T(history ? "暂无历史记录" : "队列为空", 19, Light, true), Para(history ? "已保存、已发送和取消的任务会显示在这里。" : "在谱面搜索中选择谱面加入队列。已发送的任务可在历史记录中查看。").Space(0, 9),
                 Btn("去选谱", () => Navigate(0)).Space(0, 17));
             empty.HorizontalAlignment = HorizontalAlignment.Center;
             list.Children.Add(empty.Space(0, 85));
@@ -84,7 +134,7 @@ public partial class MainView
             var actions = Row();
             if (!history)
             {
-                if (j.State is "排队中" or "获取中" or "重试中" or "待导入" || j.State == "待获取" && j.Pack is { Browser: true })
+                if (Session.CanPause(j))
                     actions.Children.Add(Flat("暂停", () => vm.Pause(j)));
                 if (j.State == "待获取" && j.Map.Set>0)
                 {
@@ -94,13 +144,13 @@ public partial class MainView
                         actions.Children.Add(Flat("谱面目录", () => OpenSheetFolder(j)));
                     }
                     if(vm.Config.Game!="" && !j.WaitingAudio && !j.WaitingPack)
-                        actions.Children.Add(Btn("在 lazer 打开",()=>ShowOfficial(j.Map,true),Soft,Pink,"\uE768")
+                        actions.Children.Add(Btn("在 lazer 打开",()=>ShowOfficial(DownloadTarget(j),true),Soft,Pink,"\uE768")
                             .Tip("打开游戏内的谱面详情，请在游戏里点下载"));
-                    actions.Children.Add(Flat("官网",()=>ShowOfficial(j.Map,false),"\uE8A7")
+                    actions.Children.Add(Flat("官网",()=>ShowOfficial(DownloadTarget(j),false),"\uE8A7")
                         .Tip("打开 osu! 官方谱面页，在浏览器中登录并选择下载。默认自动接收系统下载目录中的匹配谱包"));
                 }
-                if (j.Map.Set > 0 && j.State is "失败" or "已暂停" or "待获取")
-                    actions.Children.Add(Flat(j.Pack == null ? "下载" : "换源", () => OpenPackDialog([j.Map], previous: j.Pack)));
+                if (CanDownload(j) && j.State != "排队中")
+                    actions.Children.Add(Flat(j.Pack == null ? "下载" : "换源", () => OpenPackDialog([DownloadTarget(j)], previous: j.Pack)));
                 if (j.State is "失败" or "已暂停")
                     actions.Children.Add(Flat(j.State == "失败" ? "重试" : "继续", () => vm.Resume(j)));
                 if (!j.Finished && j.State != "导入中")
@@ -109,10 +159,14 @@ public partial class MainView
             if (j.State is "已保存" or "已确认" or "已发送" && File.Exists(j.Output))
             {
                 actions.Children.Add(Flat("打开目录", () => Open(Path.GetDirectoryName(j.Output)!)));
-                actions.Children.Add(Btn("导入", () => _ = vm.Import([(j.Output, j.Id)])));
+                actions.Children.Add(Btn("导入", () => _ = vm.Import([(j.Output, j.Id)])).Tip(WillClean(j) ? remove : preserve));
             }
+            if (history)
+                actions.Children.Add(Flat("删除", () => DeleteHistory([j]), "\uE74D").Tip("只删除这条历史记录，保留谱包和下载队列").Space(6));
+            var message = j.State == "已暂停" && j.BrowserBatchId.HasValue
+                ? "同批谱包会等此任务继续。无需此组可点「取消」。" : j.Message;
             var text = Col(T($"{j.Map.Title}    ·    {j.Map.Artist}", 15, Light, true).Tip(j.Output),
-                T($"{j.ModeLabel}    {j.When}    /    谱面组 {(j.Map.Set > 0 ? j.Map.Set : "本地")}    {j.Message}", 12, Muted).Space(0, 6).Tip(j.Message));
+                T($"{j.ModeLabel}    {j.When}    /    谱面组 {(j.Map.Set > 0 ? j.Map.Set : "本地")}    {message}", 12, Muted).Space(0, 6).Tip(message));
             if (j.State == "获取中")
             {
                 var p = new ProgressBar { Maximum = 100, Height = 4, Foreground = B(Pink), Background = B(Input), BorderThickness = new Thickness(0) };
@@ -128,6 +182,7 @@ public partial class MainView
         UpdateProgress();
         int deferred = all.Count(j => j.State == "待导入" && vm.ImportAfterDownloads(j));
         var msg = history ? "“已发送”表示已交给游戏。“已确认”表示已识别谱面文件，最终结果请在游戏中查看。" :
+            all.Count == 0 ? "也可以点「选择 .osz 导入」，手动导入本地谱包。" :
             deferred > 0 ? $"已有 {deferred:N0} 组待导入，全部下载完成后会一起发送给 lazer。" :
             all.Any(j => j.Pack != null) ? "谱包按确认下载时的选项处理。下载失败时，可悬停查看原因或点击「换源」。" :
             vm.Config.SayoEnabled && vm.Jobs.Any(j => j.WaitingAudio || j.WaitingPack) ?
@@ -136,6 +191,8 @@ public partial class MainView
                 ? "队列下载结束后，校验通过的谱包会一起发送给 lazer。"
                 : $"全部导入每批最多发送 {Lazer.BatchSize} 组。全部暂停会暂停尚未发送的批次和待匹配的导入任务。" :
             vm.Config.Library == "" && !vm.Config.Remote.Enabled ? "点「下载谱包」批量选择来源，或在单条任务中点「下载」。" : vm.Config.AutoImport ? "获取完成后自动发送给 lazer" : "仅保存文件，稍后可批量导入";
+        if (!history && all.Count(j => j.State == "获取中") is > 0 and var downloading)
+            msg = $"正在下载 {downloading} 组  ·  并发上限 {vm.Config.ConcurrentDownloads} 组    {msg}";
         var tasks = Scroll(list);
         tasks.Name = "TaskList";
         content.Content = Frame(tasks, top, Para(msg).Space(0, 12)).Space(26, 22, 26, 20);

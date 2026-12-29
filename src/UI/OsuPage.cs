@@ -55,9 +55,20 @@ public partial class MainView
         var searchField = new Grid();
         searchField.Children.Add(field);
         searchField.Children.Add(nameHint);
-        void Load() => _ = LoadOsu(body, scrollPage, field.Text.Trim());
+        bool viewingOther = false;
+        Button self = null!;
+        void UpdateSelf() => self.IsEnabled = viewingOther || !string.IsNullOrWhiteSpace(field.Text);
+        void Load()
+        {
+            string query = field.Text.Trim();
+            viewingOther = query.Length > 0;
+            UpdateSelf();
+            _ = LoadOsu(body, scrollPage, query);
+        }
+        self = Flat("查看自己", () => { field.Clear(); Load(); }, "\uE77B");
+        field.TextChanged += (_, _) => UpdateSelf();
         field.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; Load(); } };
-        var controls = Row(Flat("查看自己", () => { field.Clear(); Load(); }, "\uE77B"),
+        var controls = Row(self,
             searchField.Space(8), Hot("查询", Load, "\uE721").Space(7),
             Flat("断开连接", () => _ = DisconnectOsu()).Space(10));
         controls.Name = "OsuActions";
@@ -108,7 +119,7 @@ public partial class MainView
     {
         var avatar = Box(Centered(user.Name[..1].ToUpperInvariant(), 22, Pink), "#48293E", 0, 26);
         avatar.Width = avatar.Height = 52;
-        if (vm.Config.Covers) _ = OsuAvatar(user.Id, avatar, ct);
+        if (vm.Config.Covers) _ = SetAvatar(avatar, OsuAvatar(user.Id, ct), ct);
         var identity = Col(Row(T(user.Name, 21, Light, true), Pill(user.Id == vm.Osu.UserId ? "我的账号" : "公开资料", Pink).Space(12)),
             T($"{user.Country}    ·    ID {user.Id}    ·    osu!mania", 12, Muted).Space(0, 4));
         var head = Dock(identity, Row(Flat("官网资料", () => Open($"https://osu.ppy.sh/users/{user.Id}/mania"), "\uE8A7"),
@@ -122,11 +133,14 @@ public partial class MainView
         return Col(head, metrics.Space(0, 17));
     }
 
-    static async Task OsuAvatar(int id, Border target, CancellationToken ct)
+    internal Func<int, CancellationToken, Task<byte[]>> FetchAvatar { get; init; } =
+        (id, ct) => Net.Fetch($"https://a.ppy.sh/{id}", "", ct, true);
+
+    async Task<ImageBrush?> OsuAvatar(int id, CancellationToken ct)
     {
         try
         {
-            using var stream = new MemoryStream(await Net.Fetch($"https://a.ppy.sh/{id}", "", ct, true));
+            using var stream = new MemoryStream(await FetchAvatar(id, ct));
             ct.ThrowIfCancellationRequested();
             var image = new BitmapImage();
             image.BeginInit();
@@ -135,10 +149,18 @@ public partial class MainView
             image.StreamSource = stream;
             image.EndInit();
             image.Freeze();
-            target.Child = null;
-            target.Background = new ImageBrush(image) { Stretch = Stretch.UniformToFill };
+            var brush = new ImageBrush(image) { Stretch = Stretch.UniformToFill };
+            brush.Freeze();
+            return brush;
         }
-        catch { /* Leave initials when images are unavailable. */ }
+        catch { return null; } // Leave initials when images are unavailable.
+    }
+
+    static async Task SetAvatar(Border target, Task<ImageBrush?> source, CancellationToken ct)
+    {
+        if (await source is not { } brush || ct.IsCancellationRequested) return;
+        target.Child = null;
+        target.Background = brush;
     }
 
     void OfficialSearch(Filter filter)
@@ -218,7 +240,7 @@ public partial class MainView
         if (values != null) actions.Children.Add(values);
         actions.Children.Add(Btn("详情", () => Details(vm.Index.Enrich(map))).Space(14));
         if (map.Set > 0) actions.Children.Add(Btn("", () => OpenPackDialog([vm.Index.Enrich(map)]),
-            Soft, Pink, "\uE896").Space(6).Tip("下载谱面"));
+            Soft, Pink, "\uE896").Space(6).Tip("下载谱面").EnabledWhen(CanDownload(map), "该谱面已安装"));
         return Box(Dock(Col(title,T(label,12,Muted).Tip(label).Space(0,3)), actions,
             Star(map).Space(0,0,14)), Ui.Panel, 12).Space(0,0,0,6);
     }

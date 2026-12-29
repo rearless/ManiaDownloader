@@ -34,7 +34,7 @@ public partial class MainView
         string mod = "全部 Mod";
         PpResults? result;
         CancellationTokenSource? pending;
-        bool[] owned = [];
+        (bool Owned, bool Installed)[] owned = [];
         public FrameworkElement Root { get; }
 
         public PpView(MainView owner)
@@ -152,7 +152,7 @@ public partial class MainView
             synchronize.IsEnabled = !busy;
             tools.IsEnabled = !busy;
             var primary = busy ? Btn("停止查询", Cancel, Soft, Pink, "\uE71A", 36) :
-                Hot("查找 PP 图", () => Submit(), "\uE721").Tip(personal ?
+                Hot(personal && !vm.Osu.Connected ? "连接账号并查找" : "查找 PP 图", () => Submit(), "\uE721").Tip(personal ?
                     "同步官网成绩，结合本地谱库和官网 Ranked 谱面在本机预测。" : "读取 AlphaOSU 已有的推荐。刚打出新成绩时可点右上角「同步 osu! 数据」。");
             var reset = Flat("重置筛选", Reset, "\uE72C");
             reset.IsEnabled = !busy;
@@ -223,8 +223,7 @@ public partial class MainView
                 }
                 player.Text = vm.Osu.Connected ? vm.Osu.Username : "尚未连接";
                 Detach(auto);
-                tools.Content = Row(auto, Btn(vm.Osu.Connected ? "更新成绩" : "连接 osu! 账号",
-                    () => Submit(), Soft, Pink, "\uE72C").Space(16));
+                tools.Content = auto;
             }
             else
             {
@@ -345,7 +344,7 @@ public partial class MainView
         public void CheckLibrary()
         {
             if (personal && report != null && report.Index != vm.Index && !vm.Scanning) RefreshLocal();
-            if (pending == null && result != null && !owned.SequenceEqual(result.Rows.Select(r => vm.Index.Has(r.Map))))
+            if (pending == null && result != null && !owned.SequenceEqual(result.Rows.Select(r => (vm.Index.Has(r.Map), vm.Index.InLazer(r.Map)))))
                 Draw();
         }
 
@@ -368,7 +367,7 @@ public partial class MainView
                     Centered("刚打出新成绩时，点右上角「同步 osu! 数据」更新个人 BP 并重新查找。").Space(0, 7)).Space(0, 65));
                 return;
             }
-            owned = data.Rows.Select(r => vm.Index.Has(r.Map)).ToArray();
+            owned = data.Rows.Select(r => (vm.Index.Has(r.Map), vm.Index.InLazer(r.Map))).ToArray();
             var top = Col();
             if (report != null)
             {
@@ -459,7 +458,7 @@ public partial class MainView
             var left = Row(tick, owner.covers.Make(map, vm.Config.Covers).Space(10, 0, 12));
             var title = T(map.Title, 14, Light, true);
             var labels = Row();
-            if (vm.Index.Has(map)) labels.Children.Add(Pill("已有", Blue));
+            if (vm.Index.Has(map)) labels.Children.Add(Pill(vm.Index.InLazer(map) ? "已安装" : "已有", Blue));
             if (r.LowConfidence) labels.Children.Add(Pill("数据少", Gold).Tip(personal ? r.Explanation : "AlphaOSU 数据不足，预测可能不准确"));
             var caption = $"{map.Diff}    ·    {map.Length}    ·    {Chart.Val(map.Bpm)} BPM    ·    LN {Chart.Val(map.Ln, "%")}";
             if (personal && (map.Main ?? map.Tags.FirstOrDefault()) is string pattern)
@@ -477,7 +476,8 @@ public partial class MainView
             var actions = Row(Icon(favorite ? "取消收藏" : "加入收藏", favorite ? "\uEB52" : "\uEB51",
                     favorite ? Pink : Muted, () => { owner.Favorite(Enriched()); Draw(); }),
                 Icon("谱面详情", "\uE946", Muted, () => owner.Details(Enriched())),
-                Icon("下载谱面", "\uE896", Pink, () => owner.OpenPackDialog([Enriched()])));
+                Icon("下载谱面", "\uE896", Pink, () => owner.OpenPackDialog([Enriched()]))
+                    .EnabledWhen(owner.CanDownload(map), map.Set > 0 ? "该谱面已安装" : "缺少谱面组 ID"));
             var row = Box(Columns(song, r, actions), Ui.Panel, 10, 7).Space(0, 0, 0, 5);
             row.Cursor = Cursors.Hand;
             row.MouseLeftButtonDown += (_, e) =>
@@ -509,9 +509,10 @@ public partial class MainView
                 UpdateSelection();
             });
             pick.IsEnabled = marks.Count > 0;
-            var download = Hot("下载所选", () => owner.OpenPackDialog(data.Rows.Select(r => r.Map)
-                .Where(c => selected.Contains(c.Id)).DistinctBy(c => c.Id).Select(vm.Index.Enrich).ToArray()), "\uE896");
-            download.IsEnabled = selected.Count > 0;
+            var targets = data.Rows.Select(r => r.Map).Where(c => selected.Contains(c.Id) && owner.CanDownload(c))
+                .DistinctBy(c => c.Id).ToArray();
+            var download = Hot("下载所选", () => owner.OpenPackDialog(targets.Select(vm.Index.Enrich).ToArray()), "\uE896")
+                .EnabledWhen(targets.Length > 0, selected.Count == 0 ? "请先选择谱面" : "没有带谱面组 ID 的未安装谱面");
             int count = Math.Max(1, (int)Math.Ceiling(data.Total / (double)PpQuery.PageSize));
             void Page(int target)
             {

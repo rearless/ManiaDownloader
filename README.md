@@ -2,7 +2,7 @@
 
 Mania Downloader 是面向 osu!mania 4K 和 7K 玩家的 **Windows 中文谱面管理器**。按键型、星数和 BPM 找练习曲，试听后批量下载，一次导入 osu! lazer。打完一局，还可以查看按键偏差，把回放导出成 MP4。
 
-**[下载 ManiaDownloader.exe · 1.11 · Windows x64](https://github.com/rearless/ManiaDownloader/releases/download/1.11/ManiaDownloader.exe)**　[更新说明与校验值](https://github.com/rearless/ManiaDownloader/releases/tag/1.11)　[使用手册](docs/GUIDE.md)　[历史版本](https://github.com/rearless/ManiaDownloader/releases)
+**[下载 ManiaDownloader.exe · 1.12 · Windows x64](https://github.com/rearless/ManiaDownloader/releases/download/1.12/ManiaDownloader.exe)**　[更新说明与校验值](https://github.com/rearless/ManiaDownloader/releases/tag/1.12)　[使用手册](docs/GUIDE.md)　[历史版本](https://github.com/rearless/ManiaDownloader/releases)
 
 单文件版双击即可运行，无需安装 .NET。首次启动可选 **暂时跳过**，直接搜索公开目录或浏览本地谱库。按 **F1** 随时查看当前页面的操作引导。
 
@@ -12,7 +12,7 @@ Mania Downloader 是面向 osu!mania 4K 和 7K 玩家的 **Windows 中文谱面�
 
 1. 打开 **谱面搜索**，选 **公开目录**，切换到 **4K** 或 **7K**。填入曲名或星数范围，点 **搜索**。
 2. 点爱心旁的播放键试听，最长 15 秒。勾选喜欢的难度，点 **下载所选**。同一谱面组的多个难度只下载一次。
-3. 选择来源和保存位置。想保留 `.osz` 文件就选 **仅保存谱包**，想直接开打就选 **保存并导入 lazer**。批量下载时还可以勾选 **全部下载完成后再导入**。
+3. 选择来源和保存位置，再选 **仅保存谱包** 或 **下载并导入 lazer**。批量下载时还可以勾选 **全部下载完成后再导入**。确认 lazer 收录全部难度后，软件默认删除自己新下载的 `.osz`。想保留备份，可在 **软件设置 → 常规** 关闭 **导入成功后删除原谱包**。
 
 **已经有谱包了？** 在 **软件设置 → 文件库** 选择存放 `.osz` 的文件夹，切换到 **授权文件库** 就能离线选谱。**全部导入** 会匹配本次搜索的所有可用页面，不受勾选范围限制。[查看下载源和队列说明](docs/GUIDE.md#选择下载源)
 
@@ -27,9 +27,21 @@ Mania Downloader 是面向 osu!mania 4K 和 7K 玩家的 **Windows 中文谱面�
 
 [键型筛选示例](docs/GUIDE.md#按键型选谱) · [连接 osu! 账号](docs/GUIDE.md#连接-osu-官网账号) · [如何看懂 PP 预测](docs/GUIDE.md#查找-pp-图)
 
+## 1.12 新功能
+
+- **并行下载**　默认同时下载 3 组谱包，可在 **软件设置 → 在线谱面** 改为 1～6 组。每组都能单独暂停、继续或取消。[下载与导入](docs/GUIDE.md#选择下载源)
+- **系统托盘**　最小化后，下载、播放和视频导出可以继续。双击托盘图标恢复窗口，右键可暂停全部下载或退出。[托盘菜单](docs/tray.png)
+- **好友聊天**　在侧栏打开 **好友聊天**，按提示单独授权后，即可查看 osu! 好友、收发私信和查看未读提示。[聊天指南](docs/GUIDE.md#好友聊天)
+
+**升级提示**　首次启动 1.12 会自动迁移下载队列，旧版无法读取迁移后的队列。重启后可在 **下载队列** 点 **全部继续** 恢复中断的任务。[从旧版升级](docs/GUIDE.md#从旧版升级)
+
+### 自定义回放画面
+
+在 **回放渲染 → [自定义画面](docs/replay-custom.png)** 勾选想显示的内容。例如点 **只留键道**，再勾选 **连击数字** 和 **判定提示**。直接在预览中拖动元素，拖动选框角点或滚动滚轮即可缩放。字太小时可以点 **[放大编辑](docs/replay-editor.png)**。点 **应用** 后，预览和新导出的视频都使用这套布局。
+
 ## 1.11 回放更新
 
-**本地回放** 列表在曲名旁显示谱面封面和键数。打开回放后，片头会显示原图，即使游玩背景亮度调到 0% 也能看清插图。
+**本地回放** 列表在曲名旁显示谱面封面和键数。勾选 **谱面背景** 后，即使游玩背景亮度为 0%，片头仍会显示原图。
 
 在 **回放渲染** 按 **Ctrl+O** 打开渲染设置。可分别调整音乐和键音音量，选择 stable 或 lazer 计算 ACC，还能边预览边调整背景亮度、卷速以及键道底色、分数与 ACC、连击、判定的透明度。播放条上的音量只影响预览。[查看渲染设置](docs/replay-settings.png)
 
@@ -37,13 +49,13 @@ Mania Downloader 是面向 osu!mania 4K 和 7K 玩家的 **Windows 中文谱面�
 
 ### 跟着自己的皮肤看回放
 
-把 `.osr` 拖进 **回放渲染**，或从右侧列表选择本地记录。程序会匹配录制时的谱面，读取 lazer 的皮肤、卷速和背景暗度。想看一处失误，按空格暂停，按住 **Shift** 再按 **←** 或 **→** 每次跳转 1 秒，再切到 **回放分析** 看按键偏差。
+把 `.osr` 拖进 **回放渲染**，或从右侧列表选择本地记录。程序会匹配录制时的谱面，读取 lazer 的皮肤、卷速和背景暗度。想看一处失误，在 **自定义画面** 勾选 **按下偏差**，按空格暂停，按住 **Shift** 再按 **←** 或 **→** 每次跳转 1 秒。
 
-![合成 4K 回放在经典游戏布局中显示键道、分数和各档判定](docs/replay-game.png)
+![合成 4K 回放显示键道、分数和各档判定](docs/replay-game.png)
 
 选好布局和皮肤后，点 **导出 MP4**。多个视频可以排队导出，每项保留加入时的设置。带声音预览回放和导出视频需要另装 [FFmpeg](https://ffmpeg.org/download.html)，可在程序里点 **指定 FFmpeg** 选择 `ffmpeg.exe`。
 
-回放分数和判定由程序重算，可能与游戏有差异。结算页的 **回放记录** 显示原始成绩。[沉浸回放](docs/replay-immersive.png) · [结算示例](docs/replay-results.png) · [皮肤、计分与导出指南](docs/REPLAY.md)
+回放分数和判定由程序重算，可能与游戏有差异。结算页的 **回放记录** 显示原始成绩。[默认画面](docs/replay-immersive.png) · [结算示例](docs/replay-results.png) · [皮肤、计分与导出指南](docs/REPLAY.md)
 
 ### 把 lazer 收藏夹当歌单
 

@@ -2,9 +2,7 @@ namespace Mania;
 
 internal sealed partial class ReplayPage
 {
-    static readonly string[] LayoutNames = ["经典游戏", "现代游戏", "回放分析", "纯键道", "沉浸回放"];
-    readonly Button fullscreenButton, renderSettings;
-    Button layout = null!;
+    readonly Button fullscreenButton, renderSettings, customize;
     Window? full;
     bool delayed;
     MediaPlayer? hits;
@@ -21,13 +19,6 @@ internal sealed partial class ReplayPage
         if (hits != null) hits.Volume = HitLevel;
     }
 
-    Button LayoutButton()
-    {
-        layout = Choice(LayoutNames[(int)settings.Presentation.Layout], [LayoutNames[^1], .. LayoutNames[..^1]], value =>
-            ChangePresentation(settings.Presentation with { Layout = (ReplayLayout)Array.IndexOf(LayoutNames, value) }));
-        return layout.Tip("切换游戏、分析或纯键道画面。预览和导出同步切换。");
-    }
-
     internal void ChangePresentation(ReplayPresentation next)
     {
         if (operation != null || disposed) return;
@@ -35,14 +26,13 @@ internal sealed partial class ReplayPage
         settings = settings with { Presentation = next };
         vm.Store.Save("replay-presentation-v1", next);
         UpdateVolume();
-        layout.Content = Row(I("\uE70D", 15, Light), T(LayoutNames[(int)next.Layout], 13, Light, true).Space(7));
         if (timeline == null) { NewCanvas(); return; }
         changing = true;
         position.Maximum = PlaybackLength;
         changing = false;
         NewCanvas();
         Seek(time - StartOffset, newLoad);
-        Notify($"{LayoutNames[(int)next.Layout]}   ·   {timeline.Judge.Label} 重算   ·   F11 全屏");
+        Notify($"已更新预览和导出设置   ·   {timeline.Judge.Label} 重算   ·   F11 全屏");
     }
 
     double checkAudioAt;
@@ -178,12 +168,12 @@ internal sealed partial class ReplayPage
         finally { worker = null; operation = null; State(); }
     }
 
-    async void ShowSettings()
+    async void ShowSettings(bool elements = false)
     {
         if (operation != null) return;
         Pause();
         var dialog = new ReplaySettings(settings, timeline, StartOffset + position.Value);
-        if (!dialog.Show(owner) || disposed) return;
+        if (!dialog.Show(owner, elements) || disposed) return;
         var p = dialog.Value;
         var rules = dialog.Rules;
         settings = settings with { Approach = dialog.Approach };

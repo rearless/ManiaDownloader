@@ -45,8 +45,6 @@ internal sealed class ReplayTimeline
         var notes = order == null ? source.Notes : source.Notes.Select(n => n with { Col = order[n.Col] }).ToArray();
         Intro = scenes ? 1800 : 0;
         Start = notes[0].Time - (1400 + Intro) * Rate;
-        Results = (notes.Max(n => n.End) - Start) / Rate + 800;
-        Duration = Results + 1000 + Outro;
         Frames = recording?.Frames ?? Auto(notes, Chart.Keys);
         if (Frames.Any(f => f.Mask >= 1 << Chart.Keys))
             throw new InvalidDataException("回放按键超出谱面列数，暂不支持这种改键模式");
@@ -54,12 +52,16 @@ internal sealed class ReplayTimeline
         Notes = new EventNote[notes.Length];
         Judge = new ReplayJudge(this, notes, rules ?? (recording?.Lazer == true ? ReplayRules.Lazer :
             recording?.Mods.Contains("V2") == true ? ReplayRules.ScoreV2 : ReplayRules.Stable));
+        int end = Judge.FailedAt ?? notes.Max(n => n.End);
+        Results = (end - Start) / Rate + 800;
+        Duration = Results + 1000 + Outro;
         lastEnd = new int[notes.Length];
         List<Strike> hits = new(notes.Length);
         for (int i = 0; i < notes.Length; i++)
         {
             var n = notes[i];
             lastEnd[i] = Math.Max(i > 0 ? lastEnd[i - 1] : 0, n.End);
+            if (Judge.FailedAt is int cutoff && (Notes[i].Press ?? n.Time) > cutoff) continue;
             if (Notes[i].Press is int press)
                 hits.Add(new(press, n.Col, (int)Math.Round((press - n.Time) / Rate)));
             else hits.Add(new(n.Time, n.Col, null));

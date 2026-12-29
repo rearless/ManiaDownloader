@@ -14,8 +14,11 @@
   "Destination": "",
   "AutoImport": false,
   "ImportAfterDownloads": false,
+  "ConcurrentDownloads": 3,
   "Cleanup": true,
+  "DeleteImportedPacks": true,
   "Covers": true,
   "AutoScan": true,
+  "OnClose": "Ask",
   "Source": "公开目录"
 }

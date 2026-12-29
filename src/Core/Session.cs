@@ -8,6 +8,7 @@ public sealed partial class Session
     public LibraryIndex Index = new();
     public List<Chart> Favorites;
     public List<Preset> Presets;
+    readonly QueueStore queue;
     public List<Job> Jobs;
     public List<Submission> Sent;
     public List<Chart> Remote = [];
@@ -23,7 +24,7 @@ public sealed partial class Session
     public event Action? Changed;
     public event Action? ScanProgress;
     public event Action<string>? Alert;
-    CancellationTokenSource? transfer, search;
+    CancellationTokenSource? search;
     bool processing;
     readonly Action<ProcessStartInfo>? launcher;
     internal PackClient PackDownloads { get; init; } = PackClient.Shared;
@@ -40,8 +41,8 @@ public sealed partial class Session
         Presets = Preset.Load(store);
         Applied = new Filter { Keys = Config.PreferredKeys == 4 ? 4 : 7 };
         Favorites = store.Read("favorites", new List<Chart>());
-        Jobs = store.Read("jobs", new List<Job>());
-        Sent = store.Read("sent", new List<Submission>());
+        queue = new QueueStore(store);
+        (Jobs, Sent) = queue.Load();
         foreach (var j in Jobs.Where(j => j.State is "获取中" or "重试中" or "排队中" or "待导入" or "导入中"))
             j.State = "已暂停";
     }
@@ -50,17 +51,54 @@ public sealed partial class Session
         Store.Save("presets", Presets);
         Store.Save("four-presets-v1", true);
     }
+    public Preset ImportPreset(string path)
+    {
+        var preset = Preset.ReadFile(path);
+        var names = Presets.Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        string name = preset.Name;
+        for (int i = 2; names.Contains(name); i++) name = $"{preset.Name} ({i})";
+        preset = preset with { Name = name };
+        Presets.Add(preset);
+        try { SavePresets(); }
+        catch { Presets.RemoveAt(Presets.Count - 1); throw; }
+        return preset;
+    }
     public void RememberKeys(int keys)
     {
         if (keys is not (4 or 7) || Config.PreferredKeys == keys) return;
         Config = Config with { PreferredKeys = keys };
         Store.Save("preferred-keys", keys);
     }
-    public void SaveJobs()
+    public void SaveJobs() => queue.Save(Jobs, Sent);
+    public void DeleteHistory(IEnumerable<Job> records)
     {
-        Store.Save("jobs", Jobs);
-        Store.Save("sent", Sent);
+        var targets = records.Where(j => j.InHistory).ToArray();
+        if (targets.Length == 0) return;
+        foreach (var job in targets) job.HistoryDeleted = true;
+        try { SaveHistoryChanges(); }
+        catch (Exception e)
+        {
+            foreach (var job in targets) job.HistoryDeleted = false;
+            Alert?.Invoke("删除历史记录失败 · " + e.Message);
+            return;
+        }
+        Changed?.Invoke();
     }
+
+    // A manual re-import can still be staging files while the history page is open.
+    readonly HashSet<Job> sendingFromHistory = [];
+
+    // Saved files and retryable failures still belong to the queue. A submission
+    // needs its job until lazer verification and any configured cleanup finish.
+    void SaveHistoryChanges()
+    {
+        var pending = Sent.Select(s => s.JobId).ToHashSet();
+        var remaining = Jobs.Where(j => !j.HistoryDeleted || j.InQueue || pending.Contains(j.Id)
+            || sendingFromHistory.Contains(j)).ToList();
+        queue.Save(remaining, Sent);
+        Jobs = remaining;
+    }
+
     public void CancelSearch() => search?.Cancel();
     public async Task Scan()
     {
@@ -200,6 +238,10 @@ public sealed partial class Session
         "授权文件库" => Index.Maps.Where(c => c.Available),
         _ => Remote
     };
+    public bool SupportsDan(string section) => section == "Mania Tracker" ||
+        section == "我的收藏" && Favorites.Any(c => c.Dan.HasValue);
+    public Filter FilterForSource(string section) => Applied.Dan.Active && !SupportsDan(section)
+        ? Applied with { Dan = new() } : Applied;
     public void Clear()
     {
         Selected.Clear();
@@ -267,6 +309,7 @@ public sealed partial class Session
                 if (plan != null && !prev.Finished && prev.State is "待获取" or "已暂停" or "失败" or "排队中")
                 {
                     prev.Include(group);
+                    if (plan.Browser && prev.Pack is not { Browser: true }) prev.ImportFile = "";
                     prev.Pack = plan;
                     prev.BrowserBatchId = browserBatch;
                     Transfer.Resolve(prev, Index, Config);
@@ -274,12 +317,13 @@ public sealed partial class Session
                     continue;
                 }
                 if (plan != null) { skipped++; continue; }
-                if (!prev.Finished)
+                if (!prev.Finished && prev.State is not ("获取中" or "重试中" or "导入中"))
                 {
                     int count = prev.Requested.Length;
                     prev.Include(group);
                     if (count != prev.Requested.Length && prev.State == "待获取") Transfer.Resolve(prev, Index, Config);
                 }
+                else if (group.Any(m => !prev.Covers(m))) { skipped++; continue; }
                 merged += group.Count();
                 continue;
             }
@@ -301,12 +345,14 @@ public sealed partial class Session
         Changed?.Invoke();
         _ = Pump();
     }
+    internal static bool CanPause(Job j) => j.State is "排队中" or "获取中" or "重试中" or "待导入" ||
+        (j.ImportWhenReady || j.Pack != null) && j.State == "待获取";
+    internal static bool CanResume(Job j) => j.State is "已暂停" or "失败";
     public void PauseAll()
     {
-        transfer?.Cancel();
-        foreach (var job in Jobs.Where(j => j.State is "排队中" or "获取中" or "重试中" or "待导入" ||
-            (j.ImportWhenReady || j.Pack != null) && j.State == "待获取"))
+        foreach (var job in Jobs.Where(CanPause))
         {
+            CancelTransfer(job);
             job.State = "已暂停";
             job.Message = "";
         }
@@ -316,7 +362,7 @@ public sealed partial class Session
     public void ResumeAll()
     {
         ReviewInbox();
-        foreach (var j in Jobs.Where(j => j.State is "已暂停" or "失败"))
+        foreach (var j in Jobs.Where(CanResume))
             Transfer.Resolve(j, Index, Config);
         SaveJobs();
         Changed?.Invoke();
@@ -325,8 +371,9 @@ public sealed partial class Session
     public void Pause(Job j, bool cancel = false)
     {
         if (j.State is "获取中" or "重试中")
-            transfer?.Cancel();
+            CancelTransfer(j);
         if (j.State == "导入中") return;
+        j.HistoryDeleted = false;
         j.State = cancel ? "已取消" : "已暂停";
         if (cancel) { j.ImportWhenReady = false; j.ImportFile = ""; }
         j.Message = "";
@@ -348,142 +395,10 @@ public sealed partial class Session
         Changed?.Invoke();
         _ = Pump();
     }
-    public async Task Pump()
-    {
-        if (processing || Scanning || PreparingImport || shutdown.IsCancellationRequested)
-            return;
-        processing = true;
-        try
-        {
-            // Prefer already downloaded .osz files to starting per-chart requests.
-            if (Config.Inbox != "" && Jobs.Any(j => j.Sayo && j.State == "排队中"))
-                await CheckArrivals();
-            bool justSent = false;
-            while (!Scanning && !PreparingImport && !shutdown.IsCancellationRequested)
-            {
-                var j = Jobs.FirstOrDefault(x => x.State == "排队中");
-                var batch = NextImportBatch(j != null);
-                if (batch.Count > 0)
-                {
-                    if (Importing) { await Task.Delay(200); continue; }
-                    if (justSent) { justSent = false; await Task.Delay(1200); continue; }
-                    await SendImportBatch(batch);
-                    justSent = true;
-                    continue;
-                }
-                if (j == null) break;
-                justSent = false;
-                if (j.ImportWhenReady || j.Pack != null ? j.Modes().All(Index.InLazer) : j.Modes().All(Index.Has))
-                {
-                    j.State = "已跳过";
-                    j.Message = "已在本地谱库";
-                    SaveJobs();
-                    continue;
-                }
-                transfer = new();
-                var ct = transfer.Token;
-                while (!ct.IsCancellationRequested)
-                {
-                    j.State = "获取中";
-                    j.Message = "";
-                    Changed?.Invoke();
-                    try
-                    {
-                        var settings=Config;
-                        if (j.Pack is { Browser: false })
-                            await Task.Run(() => PackDownloads.Download(j, settings, ct), ct);
-                        else if (j.Sayo)
-                        {
-                            var packed = await Task.Run(() => SayoCharts.Download(j, settings, ct), ct);
-                            ct.ThrowIfCancellationRequested();
-                            if (!packed)
-                            {
-                                j.State = "待获取";
-                                j.Message = SayoCharts.Waiting(j);
-                                if (j.SheetCount != j.Requested.Append(j.Map.Id).Distinct().Count()) Transfer.Resolve(j, Index, Config);
-                                break;
-                            }
-                        }
-                        else
-                            await Task.Run(() => j.Network!=null ? WebDav.Download(j,settings,ct) : Transfer.Copy(j, settings, ct), ct);
-                        ct.ThrowIfCancellationRequested();
-                        Index.MarkSaved(j);
-                        j.MarkDownloaded(j.Output, settings.AutoImport);
-                        if (j.Pack is not { Browser: false }) j.Message = "已通过完整性校验";
-                        break;
-                    }
-                    catch (OperationCanceledException) when(ct.IsCancellationRequested) { break; }
-                    catch (MissingPack e)
-                    {
-                        j.State="待获取"; j.Message=e.Message;
-                        if(Index.Remote is { } directory)
-                            Index.Remote=new RemoteCatalog(directory.Folder,directory.Files.Where(p=>p.Key!=j.Map.Set).ToDictionary());
-                        break;
-                    }
-                    catch (LibraryUnavailable e)
-                    {
-                        RemoteIssue=e.Message;
-                        foreach(var waiting in Jobs.Where(x=>x.Network!=null && x.State=="排队中"))
-                            waiting.State="已暂停";
-                        j.State="失败"; j.Message=RemoteIssue;
-                        Alert?.Invoke(RemoteIssue);
-                        break;
-                    }
-                    catch (Exception e)
-                    {
-                        if (ct.IsCancellationRequested)
-                            break;
-                        j.Message = j.Sayo ? SayoCharts.Error(e) : j.Network!=null ? NetworkError(e) : e.Message;
-                        if (j.Retries >= 2 || e is InvalidDataException)
-                        {
-                            j.State = "失败";
-                            if (j.Pack is { Browser: false } plan && e is not InvalidDataException)
-                            {
-                                foreach (var next in Jobs.Where(x => x.Pack == plan && x.State == "排队中"))
-                                    next.State = "已暂停";
-                                Alert?.Invoke("所选下载源连续失败，已暂停同配置任务，可换源后继续");
-                            }
-                            if (j.Sayo && e is not InvalidDataException)
-                            {
-                                foreach (var next in Jobs.Where(x => x.Sayo && x.State == "排队中"))
-                                    next.State = "已暂停";
-                                Alert?.Invoke("谱面下载连续失败，已暂停其他谱面下载任务");
-                            }
-                            if (j.Network!=null && e is not InvalidDataException)
-                            {
-                                RemoteIssue=j.Message;
-                                foreach(var next in Jobs.Where(x=>x.Network!=null && x.State=="排队中"))
-                                    next.State="已暂停";
-                                Alert?.Invoke("联网文件库不可用，其他下载已暂停");
-                            }
-                            break;
-                        }
-                        j.Retries++;
-                        j.State = "重试中";
-                        Changed?.Invoke();
-                        try
-                        {
-                            await Task.Delay(1000 << j.Retries, ct);
-                        }
-                        catch (OperationCanceledException) { break; }
-                    }
-                }
-                if (j.State == "已取消" && j.Output.Length>0 && Transfer.Inside(j.Output,Config.Destination))
-                    Transfer.Discard(j);
-                transfer.Dispose();
-                transfer = null;
-                SaveJobs();
-                Changed?.Invoke();
-            }
-        }
-        catch (Exception e) { Alert?.Invoke(e.Message); }
-        finally
-        {
-            processing = false;
-            Changed?.Invoke();
-        }
-    }
-    public async Task Import(List<(string file, string? id)> files)
+    public Task Import(List<(string file, string? id)> files, int? selectedGroups = null) =>
+        ImportFiles(files.Select(f => new ImportItem(f.file, f.id)).ToList(), selectedGroups);
+
+    internal async Task ImportFiles(List<ImportItem> files, int? selectedGroups)
     {
         if (Importing)
         {
@@ -504,24 +419,34 @@ public sealed partial class Session
             return;
         }
         Importing = true;
-        int skipCount = 0;
+        int skipCount = 0, sentCount = 0;
+        var errors = new List<string>();
         try
         {
-            foreach (var chunk in files.DistinctBy(p => p.file, StringComparer.OrdinalIgnoreCase).Chunk(Lazer.BatchSize))
+            var targets = Jobs.ToDictionary(j => j.Id);
+            foreach (var (_, id, _) in files)
+                if (id != null && targets.TryGetValue(id, out var job) && job.InHistory)
+                    sendingFromHistory.Add(job);
+            foreach (var chunk in files.DistinctBy(p => p.File, StringComparer.OrdinalIgnoreCase).Chunk(Lazer.BatchSize))
             {
                 var skipped = new List<string?>();
-                var sub = await Task.Run(() => Lazer.Send(Config, Store.Root, chunk, launcher, skip: Index.InLazer, skipped: skipped.Add));
+                var sub = await Task.Run(() => Lazer.SendFiles(Config, Store.Root, chunk, launcher, Index.InLazer,
+                    skipped.Add, targets, selectedGroups == null ? null :
+                        (item, reason) => errors.Add($"{Path.GetFileName(item.File)} · {reason}")));
                 foreach (var id in skipped)
                 if (Jobs.Find(j => j.Id == id) is { } old)
                 {
+                    if (!sendingFromHistory.Contains(old)) old.HistoryDeleted = false;
                     old.State = "已确认";
                     old.Message = "游戏内已有，跳过发送";
                 }
                 skipCount += skipped.Count;
+                sentCount += sub.Count;
                 Sent.AddRange(sub);
                 foreach (var s in sub)
                 if (Jobs.Find(j => j.Id == s.JobId) is { } j)
                 {
+                    if (!sendingFromHistory.Contains(j)) j.HistoryDeleted = false;
                     j.State = "已发送";
                     j.Message = "已交给 lazer，等待文件识别";
                 }
@@ -529,29 +454,93 @@ public sealed partial class Session
                 if (files.Count > Lazer.BatchSize)
                     await Task.Delay(1200);
             }
-            Alert?.Invoke(skipCount == 0 ? "已发送给 lazer，导入结果以游戏内显示为准" : $"跳过游戏中已有的 {skipCount} 组，其余已发送");
+            Alert?.Invoke(selectedGroups is int total
+                ? $"选中 {total} 组，已发送 {sentCount} 组，跳过 {total - sentCount} 组" +
+                    (errors.Count > 0 ? $"（其中 {errors.Count} 组校验失败）  {errors[0]}" :
+                        total > sentCount ? "（已安装、文件重复或缺少谱包）" : "")
+                : skipCount == 0 ? "已发送给 lazer，导入结果以游戏内显示为准" : $"跳过游戏中已有的 {skipCount} 组，其余已发送");
         }
         catch (Exception e) { Alert?.Invoke("导入中断 · " + e.Message); }
-        finally { Importing = false; Changed?.Invoke(); }
-    }
-    public void Confirm()
-    {
-        int oldCount = Sent.Count;
-        foreach (var s in Sent.ToArray())
+        finally
         {
-            if (!Lazer.Confirm(Store.Root, Config.DataFolder, s))
-                continue;
-            Sent.Remove(s);
-            if (Jobs.Find(j => j.Id == s.JobId) is { } j)
+            Importing = false;
+            bool removed = sendingFromHistory.Any(j => j.HistoryDeleted);
+            sendingFromHistory.Clear();
+            if (removed)
             {
-                j.State = "已确认";
-                j.Message = "已在 lazer 文件目录识别谱面";
+                try { SaveHistoryChanges(); }
+                catch (Exception e) { Alert?.Invoke("保存历史记录失败 · " + e.Message); }
             }
-        }
-        if (oldCount != Sent.Count)
-        {
-            SaveJobs();
             Changed?.Invoke();
         }
+    }
+    readonly ImportCleanup importCleanup = new();
+    bool confirming;
+    public async Task Confirm()
+    {
+        var ct = shutdown.Token;
+        if (confirming || Sent.Count == 0 || ct.IsCancellationRequested) return;
+        confirming = true;
+        try
+        {
+            var data = Config.DataFolder;
+            var pending = Sent.ToArray();
+            var detected = await Task.Run(() => pending.Where(s => Lazer.Detected(data, s)).ToArray(), ct);
+            if (detected.Length == 0) return;
+            var committed = await Task.Run(() => importCleanup.Check(data, detected, ct), ct);
+            var jobs = Jobs.ToDictionary(j => j.Id);
+            bool changed = false;
+            foreach (var s in detected)
+            {
+                if (ct.IsCancellationRequested || data != Config.DataFolder) break;
+                var job = s.JobId == null ? null : jobs.GetValueOrDefault(s.JobId);
+                void Wait(string reason)
+                {
+                    if (job != null && job.Message != reason) { job.Message = reason; changed = true; }
+                }
+                if (s.Original != null && !committed.Contains(s))
+                {
+                    Wait("等待 lazer 写入谱库，暂时保留原谱包");
+                    continue;
+                }
+                string message = "已在 lazer 文件目录识别谱面";
+                try
+                {
+                    if (s.Original != null && !await Task.Run(() => ImportCleanup.Intact(data, s), ct))
+                    {
+                        Wait("游戏中的谱面内容不一致，已保留原谱包");
+                        continue;
+                    }
+                    if (ct.IsCancellationRequested || Config.DataFolder != data) break;
+                    if (!Lazer.Confirm(Store.Root, data, s)) continue;
+                    if (s.Original is { } original && Config.DeleteImportedPacks && job?.Download == original)
+                    {
+                        var settings = Config;
+                        var target = job.CopyForImport();
+                        bool deleted = await Task.Run(() => original.Delete(settings, target, ct), ct);
+                        message = deleted ? "lazer 已导入，已删除原谱包" : "lazer 已导入，原谱包已变更或无法清理";
+                        if (deleted) job.Download = null;
+                    }
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+                {
+                    Wait("文件暂不可用，稍后重试 · " + e.Message);
+                    continue;
+                }
+                Sent.Remove(s);
+                changed = true;
+                if (job == null) continue;
+                job.State = "已确认";
+                job.Message = message;
+                foreach (var map in job.Modes()) Index.MarkInstalled(map.Set, map.Id, map.Keys);
+            }
+            if (changed && !ct.IsCancellationRequested)
+            {
+                SaveHistoryChanges();
+                Changed?.Invoke();
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        finally { confirming = false; }
     }
 }

@@ -22,8 +22,10 @@ internal readonly record struct LiveScore(int Score, int Combo, int Best, double
 
 internal sealed class ReplayJudge
 {
+    readonly record struct Press(int Down, int? Up, int DownFrame, int UpFrame);
     // A hold tick changes combo only. A dropped hold breaks combo even before its tail is graded.
-    readonly record struct Change(int Time, int Lane, int Grade, int? Error, bool Tail, int Combo, int Boundary = -1);
+    readonly record struct Change(int Time, int Lane, int Grade, int? Error, bool Tail, int Combo,
+        int Boundary = -1, int Frame = -1);
     // Store the interrupted counters at the judgement, rather than easing from
     // the last rendered frame. Pausing, seeking and exporting at any fps agree.
     static double Roll(double from, double to, double elapsed, double duration)
@@ -56,6 +58,7 @@ internal sealed class ReplayJudge
     internal Judgement[] Events { get; }
     internal ReplayRules Rules { get; }
     internal int InferredTails { get; }
+    internal int? FailedAt { get; }
     internal string Label => Rules switch { ReplayRules.Stable => "ScoreV1", ReplayRules.ScoreV2 => "ScoreV2", _ => "lazer" };
     internal LiveScore Final => scores[^1].Value;
     internal ReplayAccuracy DefaultAccuracy => Rules == ReplayRules.Stable ? ReplayAccuracy.Stable : ReplayAccuracy.Lazer;
@@ -79,16 +82,18 @@ internal sealed class ReplayJudge
     internal ReplayJudge(ReplayTimeline t, Note[] notes, ReplayRules rules)
     {
         Rules = rules;
-        bool classic = rules == ReplayRules.Stable, lazer = rules == ReplayRules.Lazer;
+        bool classic = rules == ReplayRules.Stable, lazer = rules == ReplayRules.Lazer, v2 = rules == ReplayRules.ScoreV2;
         var mods = t.Recording?.Mods ?? [];
         double od = (float)Math.Clamp(t.Chart.Od ?? 5, 0, 10);
         double rate = lazer ? Math.Round(t.Rate, 2, MidpointRounding.AwayFromZero) : t.Rate;
         double difficulty = mods.Contains("HR") ? 1.4 : mods.Contains("EZ") ? 1 / 1.4 : 1;
         double W(double ms) => lazer ? Math.Floor(ms * (rate / difficulty)) + .5 : Math.Floor(ms / difficulty * rate);
         double Range(int min) => W(classic ? min + 3f * (10 - (float)od) : min + 3 * (10 - od));
-        double perfect = classic ? 16 : od <= 5 ? 22.4 - od * .6 : 19.4 - (od - 5) * 1.1;
+        // Interpolate from the midpoint as in ManiaHitWindows. Using 1.1 as a
+        // precomputed slope gives 14.999999999999998 at OD 9 before flooring.
+        double perfect = classic ? 16 : 19.4 + (od > 5 ? 13.9 - 19.4 : 19.4 - 22.4) * ((od - 5) / 5);
         double[] windows = [W(perfect), Range(34), Range(67), Range(97), Range(121)];
-        double early = rules == ReplayRules.ScoreV2 ? Math.Floor(188 - 3 * od) : Range(158);
+        double early = v2 ? Math.Floor(188 - 3 * od) : Range(158);
         int late = lazer ? (int)Math.Ceiling(windows[4]) : (int)windows[3];
         int Grade(double delta)
         {
@@ -107,23 +112,24 @@ internal sealed class ReplayJudge
             return 4;
         }
         int Offset(int ms) => (int)Math.Round(ms / t.Rate);
-        var lanes = Enumerable.Range(0, t.Chart.Keys).Select(_ => new Queue<(int Down, int? Up)>()).ToArray();
+        var lanes = Enumerable.Range(0, t.Chart.Keys).Select(_ => new Queue<Press>()).ToArray();
         int[] down = new int[lanes.Length];
         int last = 0;
-        foreach (var f in t.Frames)
+        for (int frame = 0; frame < t.Frames.Length; frame++)
         {
+            var f = t.Frames[frame];
             int changes = last ^ f.Mask;
             for (int lane = 0; lane < lanes.Length; lane++)
             {
                 int bit = 1 << lane;
                 if ((changes & bit) == 0) continue;
-                if ((f.Mask & bit) != 0) down[lane] = f.Time;
-                else lanes[lane].Enqueue((down[lane], f.Time));
+                if ((f.Mask & bit) != 0) down[lane] = frame;
+                else lanes[lane].Enqueue(new(t.Frames[down[lane]].Time, f.Time, down[lane], frame));
             }
             last = f.Mask;
         }
         for (int lane = 0; lane < lanes.Length; lane++)
-            if ((last & (1 << lane)) != 0) lanes[lane].Enqueue((down[lane], null));
+            if ((last & (1 << lane)) != 0) lanes[lane].Enqueue(new(t.Frames[down[lane]].Time, null, down[lane], -1));
 
         List<Change> changesByTime = new(notes.Length);
         int[] next = Enumerable.Repeat(int.MaxValue, lanes.Length).ToArray();
@@ -139,9 +145,12 @@ internal sealed class ReplayJudge
             var n = notes[i];
             var lane = lanes[n.Col];
             while (lane.TryPeek(out var stale) && (stale.Down < n.Time - early || stale.Down < lockedUntil[n.Col])) lane.Dequeue();
-            int expiry = n.Time + late;
-            if (!classic) expiry = Math.Min(expiry, following[i]);
-            bool pressed = lane.TryPeek(out var key) && key.Down < expiry;
+            bool classicHead = classic && n.Hold;
+            int expiry = n.Time + (classicHead ? (int)windows[4] : late);
+            if (v2) expiry = Math.Min(expiry, following[i]);
+            // In lazer the next note locks this note out of input, but only a
+            // successful later hit can bring its automatic miss forward.
+            bool pressed = lane.TryPeek(out var key) && key.Down < expiry && (!lazer || key.Down < following[i]);
             if (pressed) lane.Dequeue();
             int when = pressed ? key.Down : expiry;
             int head = when - n.Time;
@@ -149,8 +158,8 @@ internal sealed class ReplayJudge
             if (classic && !n.Hold && pressed && head < 0) lockedUntil[n.Col] = n.Time;
             int? error = pressed ? Offset(head) : null;
             t.Notes[i] = new(n, pressed ? when : null, pressed ? key.Up : null);
-            bool classicHead = classic && n.Hold;
-            changesByTime.Add(new(when, n.Col, classicHead ? -1 : grade, error, false, (classicHead ? pressed : grade < 5) ? 1 : -1));
+            changesByTime.Add(new(when, n.Col, classicHead ? -1 : grade, error, false,
+                (classicHead ? pressed : grade < 5) ? 1 : -1, Frame: pressed ? key.DownFrame : -1));
             if (!n.Hold) continue;
 
             int deadline = n.End + (classic ? late : (int)Math.Ceiling(1.5 * windows[lazer ? 4 : 3]));
@@ -162,9 +171,10 @@ internal sealed class ReplayJudge
                 continue;
             }
             int? release = null;
+            int? lastDrop = null;
+            int releaseFrame = -1;
             bool hitHead = pressed;
-            // A lazer regrab doesn't consume a press in the next note's window. A
-            // successful hit on the next note forces the preceding tail to miss.
+            bool bodyJudged = false;
             while (true)
             {
                 if (pressed)
@@ -181,39 +191,104 @@ internal sealed class ReplayJudge
                     }
                     if (up >= gate)
                     {
-                        if (classic || up < deadline) release = up;
+                        if (classic || up < deadline)
+                        {
+                            release = up;
+                            if (up < deadline) releaseFrame = key.UpFrame;
+                        }
                         break;
                     }
                     broken = true;
-                    changesByTime.Add(new(up, n.Col, -1, null, false, -1));
+                    lastDrop = up;
+                    // The lazer hold body has a single judgement, even if the
+                    // player grabs and drops the same hold repeatedly.
+                    if (!lazer || !bodyJudged)
+                        changesByTime.Add(new(up, n.Col, -1, null, false, -1, Frame: key.UpFrame));
+                    bodyJudged = true;
                 }
-                if (!lane.TryPeek(out key) || key.Down >= (classic ? deadline : Math.Min(following[i], deadline))) break;
+                if (!lane.TryPeek(out key) || key.Down >= deadline) break;
+                if (v2)
+                {
+                    // Prefer the active head through its 50 window, then reserve
+                    // the next note's early 50 window for that note.
+                    double limit = Math.Min(following[i] - 1, Math.Max(n.Time + windows[4], following[i] - windows[4]));
+                    if (key.Down > limit) break;
+                    // The head can time out before the body has dropped.
+                    if (!pressed && key.Down <= n.Time + windows[4]) broken = false;
+                }
+                // Release lenience does not extend the window for starting a hold.
+                if (lazer && key.Down > n.End + windows[4]) break;
                 if (lazer && key.Down >= following[i] - early)
                 {
-                    if (key.Down >= following[i] - windows[4]) deadline = key.Down;
-                    else if (key.Up is int up && up < deadline && up >= gate) release = up;
+                    // The next note receives this press. If it is an early miss,
+                    // its release may still finish the preceding hold.
+                    if (key.Down < following[i] - windows[4] && key.Up is int up && up < deadline && up >= gate)
+                    {
+                        release = up;
+                        releaseFrame = key.UpFrame;
+                    }
                     break;
                 }
                 lane.Dequeue();
                 pressed = true;
+                if (classic) head = key.Down - n.Time;
             }
             int end = release ?? deadline;
-            int delta = end - n.End;
-            int tailGrade = release == null ? 5 : classic ? ClassicTail(n, head, delta, broken)
+            // ScoreV2 also checks a previously dropped key at timeout. The
+            // judgement stays at the deadline, its offset belongs to the key-up.
+            if (v2) release ??= lastDrop;
+            int delta = (release ?? end) - n.End;
+            // ScoreV1 closes an overdue hold at the 100 deadline, with the
+            // outer 50 penalty. Keep that penalty separate from its timestamp.
+            int tailGrade = release == null ? 5 : classic ? ClassicTail(n, head, end == deadline ? (int)windows[4] : delta, broken)
                 : Math.Max(Grade(delta / 1.5), broken ? 4 : 0);
             int boundary = -1;
             if (lazer && !broken && release != null)
                 for (int j = 0; j < windows.Length; j++)
                     if (Math.Abs(Math.Abs(delta) - 1.5 * windows[j]) < .5) boundary = j;
             changesByTime.Add(new(end, n.Col, tailGrade, release != null ? Offset(delta) : null, true,
-                tailGrade == 5 ? -1 : classic ? 0 : 1, boundary));
+                tailGrade == 5 ? -1 : classic ? 0 : 1, boundary, releaseFrame));
         }
-        var ordered = changesByTime.OrderBy(e => e.Time).ToArray();
-        if (lazer && t.Recording?.Lazer == true)
-            InferredTails = ResolveRoundedReleases(ordered, t.Recording.Header.Counts);
+        if (lazer) ApplyNoteLocks(changesByTime, lanes.Length);
+        // Multiple frames can round to the same millisecond. Deadlines happen
+        // before input, while a miss forced by a hit follows that exact frame.
+        var ordered = changesByTime.OrderBy(e => e.Time).ThenBy(e => e.Frame)
+            .ThenBy(e => e.Frame >= 0 && e.Grade == 5 && e.Error == null).ToArray();
+        int total = ordered.Count(e => e.Grade >= 0);
+        if (lazer && t.Recording is { Lazer: true } replay)
+        {
+            // The failing judgement can be in the middle of a chord. Stop by
+            // event count, not timestamp, but keep the full map's score scale.
+            int played = replay.Header.Counts.Sum();
+            if (replay.FailedMapJudgements == total && played > 0 && played < total)
+            {
+                int lastPlayed = Array.FindIndex(ordered, e => e.Grade >= 0 && --played == 0);
+                FailedAt = ordered[lastPlayed].Time;
+                Array.Resize(ref ordered, lastPlayed + 1);
+            }
+            InferredTails = ResolveRoundedReleases(ordered, replay.Header.Counts);
+        }
         Events = ordered.Where(e => e.Grade >= 0).Select(e => new Judgement(e.Time, e.Lane, e.Grade, e.Error, e.Tail)).ToArray();
         double multiplier = Math.Pow(.5, mods.Count(m => m is "EZ" or "NF" or "HT" or "DC"));
-        scores = Score(ordered, multiplier);
+        scores = Score(ordered, total, multiplier);
+    }
+
+    // Changes are still grouped by source note here. A backwards pass finds
+    // the next successful press in each column without rescanning dense jacks.
+    static void ApplyNoteLocks(List<Change> changes, int columns)
+    {
+        var nextHit = Enumerable.Repeat(-1, columns).ToArray();
+        for (int i = changes.Count - 1; i >= 0; i--)
+        {
+            var e = changes[i];
+            if (!e.Tail && e.Grade is >= 0 and < 5)
+                nextHit[e.Lane] = i;
+            else if (e.Grade == 5 && e.Frame < 0 && nextHit[e.Lane] >= 0)
+            {
+                var hit = changes[nextHit[e.Lane]];
+                if (hit.Time < e.Time) changes[i] = e with { Time = hit.Time, Frame = hit.Frame };
+            }
+        }
     }
 
     // The .osr stores integer milliseconds. Only a real, unbroken release within half
@@ -248,10 +323,9 @@ internal sealed class ReplayJudge
         return inferred.Count;
     }
 
-    Snapshot[] Score(Change[] changes, double multiplier)
+    Snapshot[] Score(Change[] changes, int total, double multiplier)
     {
         bool classic = Rules == ReplayRules.Stable;
-        int total = Events.Length;
         int[] hits = [300, 300, 200, 100, 50, 0], bonusValues = [32, 32, 16, 8, 4, 0], gain = [2, 1, -8, -24, -44, 0];
         int[] counts = new int[6];
         int combo = 0, best = 0, judged = 0;

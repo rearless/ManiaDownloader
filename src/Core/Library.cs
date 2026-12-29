@@ -12,7 +12,8 @@ public static class Archive
             v = (v >> 1) ^ ((v & 1) > 0 ? 0xEDB88320u : 0);
         return v;
     }).ToArray();
-    public static List<Chart> Read(string path, bool owned, bool verify, CancellationToken token)
+    public static List<Chart> Read(string path, bool owned, bool verify, CancellationToken token,
+        HashSet<string>? allCharts = null)
     {
         using var zip = ZipFile.OpenRead(path);
         if (zip.Entries.Count > 20000 || zip.Entries.Sum(e => e.Length) > 3L * 1024 * 1024 * 1024)
@@ -45,8 +46,12 @@ public static class Archive
             }
             if (size != entry.Length || ~crc != entry.Crc32)
                 throw new InvalidDataException("谱包 CRC 校验失败");
-            if (data != null && Analyzer.Parse(data.ToArray(), path, owned, true) is { } c)
-                result.Add(c);
+            if (data == null) continue;
+            var bytes = data.ToArray();
+            var c = Analyzer.Parse(bytes, path, owned, true);
+            if (c != null) result.Add(c);
+            // Mixed-mode packs can include difficulties outside the mania index.
+            allCharts?.Add(c?.Hash ?? Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes)));
         }
         if (verify && result.Count == 0)
             throw new InvalidDataException("找不到可用的 mania 难度");

@@ -31,9 +31,10 @@
 
 ## osu! 账号和官网搜索
 
-登录参考 [OPP 的本机回调设计](https://github.com/osuplusplus/OPP/blob/eef646046fbadef67ea36d9846134b989d7add0c/src-tauri/src/features/account/oauth.rs) 和 [官方授权码流程](https://osu.ppy.sh/docs/index.html#authorization-code-grant)。使用用户自行注册的应用，仅请求 `public identify`。登录期间临时监听 `127.0.0.1:42831`，校验回调路径、Host 和随机 state。取消、超时或收到有效回调后关闭监听。凭据和刷新令牌存入当前 Windows 用户的 DPAPI 加密记录。访问令牌临近过期时自动刷新，遇到 401 最多刷新后重试一次。撤销使用 `DELETE /api/v2/oauth/tokens/current`。官方认证客户端不跟随重定向，账号令牌不会传给镜像、头像服务或 Tracker。
+登录参考 [OPP 的本机回调设计](https://github.com/osuplusplus/OPP/blob/eef646046fbadef67ea36d9846134b989d7add0c/src-tauri/src/features/account/oauth.rs) 和 [官方授权码流程](https://osu.ppy.sh/docs/index.html#authorization-code-grant)。使用用户自行注册的应用，默认仅请求 `public identify`。登录期间临时监听 `127.0.0.1:42831`，校验回调路径、Host 和随机 state。取消、超时或收到有效回调后关闭监听。凭据和刷新令牌存入当前 Windows 用户的 DPAPI 加密记录。访问令牌临近过期时自动刷新，遇到 401 最多刷新后重试一次。撤销使用 `DELETE /api/v2/oauth/tokens/current`。官方认证客户端不跟随重定向，账号令牌不会传给镜像、头像服务或 Tracker。
 
 - [osu! API v2](https://osu.ppy.sh/docs/index.html) 的 `me/mania` 和 `users/{user}/mania` 提供资料，头像从 a.ppy.sh 读取。BP 和近期记录来自 `users/{id}/scores/best` 和 `recent`，各读最多 100 条，近期记录含未通过成绩。查询其他玩家时建议也会切换到该玩家。谱面详情的「我的成绩」和列表的无成绩筛选始终查询登录账号。
+- [官方私信接口](https://osu.ppy.sh/docs/index.html#using-chat)需要单独授权。普通账号须使用本人注册的应用，额外申请 `friends.read`、`chat.read`、`chat.write` 和 `chat.write_manage`。通过 `friends` 读取好友，用 `chat/channels` 打开对应的 PM。通过 `chat/new` 发送首条私信，已有频道通过 `chat/channels/{id}/messages` 收发。使用 [WebSocket](https://osu.ppy.sh/docs/index.html#websocket) 连接 `wss://notify.ppy.sh` 接收通知，只从核实过的好友私聊读取正文。
 - 单谱成绩读取 `beatmaps/{id}/scores/users/{user}`。无成绩筛选查询同一资源的 `/all`，仅把返回空 scores 数组的难度列入结果。404 单独计为未知，网络错误、限流和格式错误会中止本批，可重试。不能由此判定玩家从未玩过。
 - 官网搜索使用 `beatmapsets/search` 的 mania 模式和 cursor_string 分页，[官网搜索参数实现](https://github.com/ppy/osu-web/blob/master/app/Libraries/Search/BeatmapsetSearchRequestParams.php) 中的键数、星数、BPM、时长和 OD 会参与预筛。之后按难度再次执行本地筛选。获取谱包仍走原有选源窗口。
 - 「低于 95%」在两组记录中取通过且准确率严格小于 95% 的成绩，按难度去重，保留最低一次。「练习建议」按键数取 BP 的原始星数中位数，推荐下浮 0.4 星到上浮 0.2 星的区间，没有 BP 时参考近期通过成绩。没有把倍速、模组和个人偏好折算进星数。
@@ -94,7 +95,7 @@
 | Hinai | mirror.hinamizawa.ai | novideo=true |
 | osu! 官网（浏览器） | osu.ppy.sh | 由用户在浏览器选择 |
 
-每批确认后保存下载计划，任务恢复时沿用。自动换源先试首选，再按上表前五行去重，Hinai 仅手动选择。镜像请求只含谱面组 ID、视频选项和常规 HTTP 信息，不发送 Tracker 密钥、WebDAV 密码或浏览器登录信息。各来源请求间隔至少一秒，按 Retry-After 限流。HTTPS 只允许当前镜像域名和其子域内最多四次重定向，端口限 443，小夜另允许 25225。响应头等待 20 秒，无数据等待 15 秒，单次传输最多 3 分钟。二进制响应上限 256 MiB，JSON 字节数组包装响应上限 64 MiB。
+每批确认后保存下载计划，任务恢复时沿用。自动获取队列共用 1～6 个下载名额，默认 3 个。同一谱面组或同一目标路径不会同时写入。自动换源先试首选，再按上表前五行去重，Hinai 仅手动选择。镜像请求只含谱面组 ID、视频选项和常规 HTTP 信息，不发送 Tracker 密钥、WebDAV 密码或浏览器登录信息。各来源请求间隔至少一秒，按 Retry-After 限流。HTTPS 只允许当前镜像域名和其子域内最多四次重定向，端口限 443，小夜另允许 25225。响应头等待 20 秒，无数据等待 15 秒，单次传输最多 3 分钟。二进制响应上限 256 MiB，JSON 字节数组包装响应上限 64 MiB。
 
 仅下载有权获取的谱包。临时文件在目标目录中写入，核对 ZIP 结构、条目 CRC、mania 难度、组 ID 和所选难度后才改名，失败或取消时清理临时文件。镜像不续传。目标文件已经存在时重新验证并复用，校验不通过时保留原件。第三方节点可能限流、需要访问权限或变更接口，不能保证每个来源都收录每张谱面。
 
@@ -110,7 +111,7 @@
 用户选定的[小夜资源站](https://osu.sayobot.cn/home)提供按谱面组查询的服务，可参考[站点帮助](https://osu.sayobot.cn/support)。以下兼容方式来自本版本的接口实测，第三方可能变更返回格式或节点。
 
 - 仅在启用后使用。对正数谱面组 ID 请求 api.sayobot.cn 的 v2/beatmapinfo，按 sid、bid_data.bid、mode、CS 筛选。按曲师、标题、谱师和难度名推算 .osu 文件名，只请求对应的文本。站点可能返回 text/html 类型的 JSON，仍须解析并验证内容。未提供稳定的原始文件名时可能匹配失败。
-- 两个来源各自串行请求，间隔至少一秒。只有小夜的 .osu 请求允许最多三次重定向，只接受 sayobot.cn 子域、443 或实测的 25225 端口与完全相同的 .osu 文件名。无 Cookie，不使用个人密钥。每次连接和读取有超时，响应上限 16 MiB，按限流响应等待。下载后按 [.osu 文件格式](https://osu.ppy.sh/wiki/zh/Client/File_formats/osu_%28file_format%29) 校验 mania 模式、难度、组、键数和音符。
+- 不同谱面组可同时获取，同一来源的请求发起间隔至少一秒。只有小夜的 .osu 请求允许最多三次重定向，只接受 sayobot.cn 子域、443 或实测的 25225 端口与完全相同的 .osu 文件名。无 Cookie，不使用个人密钥。每次连接和读取有超时，响应上限 16 MiB，按限流响应等待。下载后按 [.osu 文件格式](https://osu.ppy.sh/wiki/zh/Client/File_formats/osu_%28file_format%29) 校验 mania 模式、难度、组、键数和音符。
 - **仅 .osu** 模式不请求歌曲、预览、视频或 .osz 整包。只从指定的本地文件夹读取按谱面组 ID 对应的音频。禁止跨目录、文件链接、同名覆盖。按谱面 AudioFilename 原样入包，逐条校验 CRC 与目标难度 ID。未做音频指纹或时轴匹配。没有对应音频时保留待获取资格，界面显示待音频。缺少单独主音轨或 AudioFilename 是 virtual 时，保留谱面文本并等待完整包。
 - 音频只从用户指定的文件夹按编号匹配。支持以谱面组 ID 命名的音频文件、纯数字子目录，以及组 ID 加空格开头的 Songs 子目录。对子目录要求音频原名一致。多个 Songs 目录匹配时不自行选择。FileSystemWatcher 观察文件变化，队列定时检查到变更后按组再匹配。监听事件可能丢失，用户仍可手动重新匹配。
 - 缓存谱面可在队列中单独查看键型分析。扫描本地谱库时，保存目录下的 SayoBot 子目录按谱面文本索引，单独的 .osu 不计入已有谱包。
@@ -121,15 +122,16 @@
 - [osu! API 文档](https://osu.ppy.sh/docs/index.html) 把谱包下载路由标为 lazer 专用，普通第三方 OAuth 不能使用该路由。[Tracker API 文档](https://mania-tracker.com/developers) 中的谱面查询提供元数据，未列出整包下载路由。应用不读取网页登录凭据。
 - [lazer 桌面启动代码](https://github.com/ppy/osu/blob/master/osu.Desktop/Program.cs)、[协议解析](https://github.com/ppy/osu/blob/master/osu.Game/Online/Chat/MessageFormatter.cs) 和 [游戏链接处理](https://github.com/ppy/osu/blob/master/osu.Game/OsuGame.cs) 说明了按难度 ID 或谱面组 ID 打开详情的处理方式。程序用配置的游戏程序打开 osu://b/ 或 osu://s/ 详情页。用户在游戏中决定是否下载。“连续看谱”只在游戏文件中识别到当前组后才继续打开下一组。
 - [官网添加谱面说明](https://osu.ppy.sh/wiki/en/Client/Installation) 介绍了网站的下载方式。本软件仅打开谱面页，接收目录中的 .osz 需经过谱面 ID 与归档检查。
-- WebDAV 使用 [RFC 4918 的目录读取方式](https://www.rfc-editor.org/rfc/rfc4918#section-9.1)，用 Depth 1 的 PROPFIND 获取所选文件夹第一层清单。只对同源同目录下符合命名规则、与任务匹配的文件发 GET。拒绝重定向、网址中携带的登录凭据和查询参数。除本机回环测试外要求 HTTPS。请求按至少 800 毫秒间隔串行发出，遇临时错误限次退避。
+- WebDAV 使用 [RFC 4918 的目录读取方式](https://www.rfc-editor.org/rfc/rfc4918#section-9.1)，用 Depth 1 的 PROPFIND 获取所选文件夹第一层清单。只对同源同目录下符合命名规则、与任务匹配的文件发 GET。拒绝重定向、网址中携带的登录凭据和查询参数。除本机回环测试外要求 HTTPS。请求发起间隔至少 800 毫秒，收到响应头后可并行接收不同谱包，遇临时错误限次退避。
 - 下载限制 2 GiB。中断时保留 .part 和强 ETag。按 [HTTP If-Range](https://www.rfc-editor.org/rfc/rfc9110#section-13.1.5) 请求续传，校验响应范围与总长度。收到完整响应则从头写入。校验 ZIP 条目 CRC、谱面组及请求的难度 ID 后才移入最终目录，同名文件不会覆盖。
 
 ## 本机和文件获取
 
-- [lazer 文件存储说明](https://github.com/ppy/osu/wiki/User-file-storage) 介绍了内容寻址的文件结构。程序在指定仓库的 files 下只读识别 osu file format 文件头，按谱面内容中的 ID、谱面组和 SHA-256 建索引。不会打开或写入 client.realm。文件仓库可能残留旧版本和待清理文件，识别结果与游戏内实际列表可能有差异。
+- [lazer 文件存储说明](https://github.com/ppy/osu/wiki/User-file-storage) 介绍了内容寻址的文件结构。程序在指定仓库的 files 下只读识别 osu file format 文件头，按谱面内容中的 ID、谱面组和 SHA-256 建索引。文件仓库可能残留旧版本和待清理文件，识别结果与游戏内实际列表可能有差异。
 - 若存在兼容版本的 online.db，用 SQLite 的只读、immutable 模式读 beatmap_tags、tags、osu_beatmaps、osu_beatmapsets 的公开标签和日期。它不能证明用户拥有某张谱面。缺少或不兼容时跳过补充。仅在本机查询，按 Beatmap ID 关联。缓存更新后可重扫。
 - ICatalog 只提供元数据。文件模块支持授权 WebDAV 目录、本机、同步盘、映射盘、浏览器下载目录和共享目录。未匹配时保留待获取项。复制时按组去重，优先依据正数 Beatmapset ID。无组 ID 时按包路径合并，无谱面 ID 时按内容哈希去重。不同版本仍须通过所选难度 ID 校验。
-- 使用 [lazer 桌面入口的文件导入机制](https://github.com/ppy/osu/blob/master/osu.Desktop/Program.cs) 向指定的 osu!.exe 传递独立临时副本路径，最多每批 30 个。只在识别到对应谱面哈希后按设置删除应用自己创建的临时文件。程序不替换原包，不向游戏仓库写文件。文件识别无法确认游戏内审核、音频完整性或可玩性。
+- 使用 [lazer 桌面入口的文件导入机制](https://github.com/ppy/osu/blob/master/osu.Desktop/Program.cs) 向指定的 osu!.exe 传递独立临时副本路径。程序不向游戏仓库写文件。游戏识别谱面后，按设置清理临时副本。
+- 清理原包前，软件从 client.realm 的临时只读副本核对所有 .osu 的 SHA-256 是否属于同一个未标记删除的谱面组，再核对 files 中的谱面内容。只删除创建时有记录、路径和修改时间符合记录且内容与发送副本一致的 .osz。检查不包含逐首播放或音频完整性验证。
 - 程序拒绝跨目录压缩项、单谱超过 16 MiB、解压合计超过 3 GiB 或多于 20,000 项的包。队列源包上限 2 GiB。压缩包按流校验，不解压到游戏目录。对服务请求有超时和最大响应限制。公开目录请求间隔至少 780 毫秒，Tracker 至少 1,150 毫秒，封面间隔至少 350 毫秒、并发最多 3。限流和临时繁忙响应按 Retry-After 退避，长时间等待会提示用户。
  
 ## 程序结构

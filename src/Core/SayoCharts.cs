@@ -284,8 +284,7 @@ public static class SayoCharts
                 }
             }
             Transfer.VerifyTarget(j, Archive.Read(tmp, false, true, ct));
-            ct.ThrowIfCancellationRequested();
-            File.Move(tmp, j.Output, false);
+            await Transfer.Publish(j, tmp, ct);
         }
         finally { File.Delete(tmp); }
     }

@@ -44,7 +44,7 @@ public partial class MainView
         var save = Hot("下载无成绩谱面", () =>
         {
             dialog.Close();
-            OpenPackDialog(empty.ToArray());
+            OpenPackDialog(empty.Where(CanDownload).ToArray());
         }, "\uE896");
         async Task Read()
         {
@@ -66,7 +66,7 @@ public partial class MainView
                             empty.Add(chart);
                             var title = Col(T(chart.Title,14,Light,true), T(chart.Diff,12,Muted).Space(0,3));
                             var download = Btn("下载", () => { dialog.Close(); OpenPackDialog([chart]); });
-                            download.IsEnabled = chart.Set > 0;
+                            download.EnabledWhen(CanDownload(chart), chart.Set > 0 ? "该谱面已安装" : "缺少谱面组 ID");
                             list.Children.Add(Box(Dock(title, download, Star(chart).Space(0,0,14)), Ui.Panel, 13).Space(0,0,0,6));
                         }
                     }
@@ -79,7 +79,7 @@ public partial class MainView
             finally
             {
                 next.Visibility = read < page.Length ? Visibility.Visible : Visibility.Collapsed;
-                save.IsEnabled = empty.Any(x => x.Set > 0);
+                save.Tip("下载未安装且无官网成绩的谱面").EnabledWhen(empty.Any(CanDownload), "没有可下载的无成绩谱面");
             }
         }
         next.Click += async (_, _) => await Read();

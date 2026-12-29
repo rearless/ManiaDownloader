@@ -33,20 +33,25 @@ public sealed record PackPlan(string Provider, string Folder, bool Import, bool 
     }
     public void Resolve(Job j, LibraryIndex index)
     {
+        // The inbox may have moved since this file arrived. Keep the exact path
+        // as a candidate until CheckArrivals verifies it again off the UI thread.
+        string received = Browser && Import && j.Output == j.ImportFile ? j.ImportFile : "";
         j.ImportWhenReady = Import;
-        j.ImportFile = j.Source = j.Validator = "";
+        j.ImportFile = received;
+        j.Source = j.Validator = "";
         j.MissingAudio = "";
         j.NeedsFullPack = false;
         j.Done = j.Total = j.Retries = 0;
-        j.Output = Browser ? "" : Path.Combine(Folder, j.Map.Set + ".osz");
-        if (index.InLazer(j.Map) || !Import && index.Has(j.Map) && !File.Exists(j.Output))
+        j.Output = Browser ? received : Path.Combine(Folder, j.Map.Set + ".osz");
+        if (j.Modes().All(index.InLazer) || !Import && j.Modes().All(index.Has) && !File.Exists(j.Output))
         {
             j.State = "已跳过";
             j.Message = "已在本地谱库";
             return;
         }
         j.State = Browser ? "待获取" : "排队中";
-        j.Message = Browser ? "点击官网，在浏览器中保存 .osz" : $"等待下载 · {Names[Provider]}";
+        j.Message = received != "" ? "等待复核已接收的 .osz" :
+            Browser ? "点击官网，在浏览器中保存 .osz" : $"等待下载 · {Names[Provider]}";
     }
 }
 
@@ -59,8 +64,8 @@ internal sealed class PackClient(HttpClient http, TimeSpan interval)
         PooledConnectionLifetime = TimeSpan.FromMinutes(5)
     }), TimeSpan.FromSeconds(1));
     const int Limit = 256 * 1024 * 1024;
-    readonly Dictionary<string, DateTimeOffset> next = new();
-    readonly Dictionary<string, DateTimeOffset> limited = new();
+    readonly Dictionary<string, DownloadThrottle> limits =
+        PackPlan.Names.Keys.ToDictionary(id => id, _ => new DownloadThrottle(interval));
 
     internal static Uri Address(string id, int set, bool video)
     {
@@ -90,9 +95,6 @@ internal sealed class PackClient(HttpClient http, TimeSpan interval)
     async Task Receive(Job job, string id, bool video, FileStream output, CancellationToken ct)
     {
         var url = Address(id, job.Map.Set, video);
-        var wait = next.GetValueOrDefault(id) - DateTimeOffset.UtcNow;
-        if (wait > TimeSpan.Zero) await Task.Delay(wait, ct);
-        next[id] = DateTimeOffset.UtcNow + interval;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromMinutes(3));
         using var idle = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
@@ -113,7 +115,7 @@ internal sealed class PackClient(HttpClient http, TimeSpan interval)
             {
                 var retry = response.Headers.RetryAfter;
                 var delay = retry?.Delta ?? retry?.Date - DateTimeOffset.UtcNow ?? TimeSpan.FromSeconds(30);
-                limited[id] = DateTimeOffset.UtcNow.AddSeconds(Math.Clamp(delay.TotalSeconds, 2, 86400));
+                limits[id].Defer(delay);
             }
             response.EnsureSuccessStatusCode();
             var headers = response.Content.Headers;
@@ -186,22 +188,23 @@ internal sealed class PackClient(HttpClient http, TimeSpan interval)
         var failures = new List<string>();
         bool unavailable = true;
         var sources = plan.Sources().ToArray();
-        // Don't spend every retry on a rate limit. If all permitted sources are
-        // cooling down, wait for the earliest one, with pause/cancel still active.
-        var ready = sources.Min(id => limited.GetValueOrDefault(id));
-        while (ready > DateTimeOffset.UtcNow)
+        // Another worker can receive a 429 while we wait for a start slot.
+        // If no source has been tried, wait for the first one to recover.
+        for (int i = 0; i < sources.Length; i++)
         {
-            job.Message = $"等待下载源恢复 · {ready.ToLocalTime():HH:mm:ss}";
-            var delay = ready - DateTimeOffset.UtcNow;
-            if (delay > TimeSpan.Zero) await Task.Delay(delay, ct);
-        }
-        foreach (var id in sources)
-        {
-            ct.ThrowIfCancellationRequested();
+            var id = sources[i];
             var label = PackPlan.Names[id];
-            if (limited.GetValueOrDefault(id) > DateTimeOffset.UtcNow)
+            job.Message = $"等待下载 · {label}";
+            if (!await limits[id].TryStart(ct))
             {
-                failures.Add($"{label} 暂不可用");
+                if (i == sources.Length - 1 && failures.Count == 0)
+                {
+                    var ready = sources.Min(source => limits[source].RetryAt);
+                    job.Message = $"等待下载源恢复 · {ready.ToLocalTime():HH:mm:ss}";
+                    var delay = ready - DateTimeOffset.UtcNow;
+                    if (delay > TimeSpan.Zero) await Task.Delay(delay, ct);
+                    i = -1;
+                }
                 continue;
             }
             job.Message = failures.Count == 0 ? $"正在下载 · {label}" : $"正在换源 · {label}";
@@ -214,8 +217,7 @@ internal sealed class PackClient(HttpClient http, TimeSpan interval)
                 ct.ThrowIfCancellationRequested();
                 job.Message = $"正在校验 · {label}";
                 Transfer.VerifyTarget(job, Archive.Read(tmp, false, true, ct));
-                ct.ThrowIfCancellationRequested();
-                File.Move(tmp, job.Output, false);
+                await Transfer.Publish(job, tmp, ct);
                 job.Message = $"已校验 · {label}";
                 return;
             }
@@ -223,7 +225,7 @@ internal sealed class PackClient(HttpClient http, TimeSpan interval)
             {
                 ct.ThrowIfCancellationRequested();
                 if (e is OperationCanceledException or HttpRequestException { StatusCode: null })
-                    limited[id] = DateTimeOffset.UtcNow.AddSeconds(15);
+                    limits[id].Defer(TimeSpan.FromSeconds(15));
                 if (e is InvalidDataException or JsonException or UriFormatException ||
                     e is HttpRequestException { StatusCode: HttpStatusCode.NotFound or HttpStatusCode.Gone }) unavailable = false;
                 var reason = e switch

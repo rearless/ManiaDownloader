@@ -13,12 +13,7 @@ internal sealed class ChartClient(HttpClient http, TimeSpan interval)
         ConnectTimeout = TimeSpan.FromSeconds(12), PooledConnectionLifetime = TimeSpan.FromMinutes(5)
     }), TimeSpan.FromSeconds(1));
 
-    sealed class Endpoint
-    {
-        public readonly SemaphoreSlim Gate = new(1, 1);
-        public DateTimeOffset Next, RetryAt;
-    }
-    readonly Endpoint official = new(), sayo = new();
+    readonly DownloadThrottle official = new(interval), sayo = new(interval);
     public const int Limit = 16 * 1024 * 1024;
 
     // When every selected source is cooling down, wait once instead of using up
@@ -55,26 +50,21 @@ internal sealed class ChartClient(HttpClient http, TimeSpan interval)
         catch (JsonException) { throw new IOException("谱面详情响应异常"); }
     }
 
-    async Task<byte[]> Get(Endpoint source, Uri url, string? name, CancellationToken ct)
+    async Task<byte[]> Get(DownloadThrottle source, Uri url, string? name, CancellationToken ct)
     {
         bool metadata = source == sayo && name == null;
         for (int redirects = 0; redirects <= 3; redirects++)
         {
             if (name != null && !SayoCharts.ChartAddress(url, name))
                 throw new InvalidDataException("谱面地址不匹配");
-            await source.Gate.WaitAsync(ct);
+            if (!await source.TryStart(ct))
+                throw new IOException($"暂不可用，{Math.Max(1, Math.Ceiling((source.RetryAt - DateTimeOffset.UtcNow).TotalSeconds))} 秒后可重试");
             try
             {
-                // Skip a rate-limited source immediately so its cooldown cannot block the other one.
-                var now = DateTimeOffset.UtcNow;
-                if (source.RetryAt > now)
-                    throw new IOException($"暂不可用，{Math.Ceiling((source.RetryAt - now).TotalSeconds)} 秒后可重试");
-                if (source.Next > now) await Task.Delay(source.Next - now, ct);
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 timeout.CancelAfter(TimeSpan.FromSeconds(32));
                 using var req = new HttpRequestMessage(HttpMethod.Get, url);
                 req.Headers.UserAgent.ParseAdd(App.UserAgent);
-                source.Next = DateTimeOffset.UtcNow + interval;
                 using var response = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
                 int status = (int)response.StatusCode;
                 if (name != null && status is 301 or 302 or 303 or 307 or 308 && response.Headers.Location is { } location)
@@ -86,7 +76,7 @@ internal sealed class ChartClient(HttpClient http, TimeSpan interval)
                 {
                     var wait = response.Headers.RetryAfter;
                     var seconds = (wait?.Delta ?? (wait?.Date - DateTimeOffset.UtcNow) ?? TimeSpan.FromSeconds(20)).TotalSeconds;
-                    source.RetryAt = DateTimeOffset.UtcNow.AddSeconds(Math.Clamp(seconds, 2, 86400));
+                    source.Defer(TimeSpan.FromSeconds(seconds));
                     throw new IOException($"暂时限流（HTTP {status}）");
                 }
                 if (status is >= 300 and < 500 && status != 408)
@@ -113,10 +103,9 @@ internal sealed class ChartClient(HttpClient http, TimeSpan interval)
             }
             catch (Exception e) when (!ct.IsCancellationRequested && e is HttpRequestException or OperationCanceledException)
             {
-                source.RetryAt = DateTimeOffset.UtcNow.AddSeconds(15);
+                source.Defer(TimeSpan.FromSeconds(15));
                 throw;
             }
-            finally { source.Gate.Release(); }
         }
         throw new InvalidDataException("重定向过多");
     }

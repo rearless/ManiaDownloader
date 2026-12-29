@@ -141,12 +141,12 @@ static class OnboardingTests
                         window.Width = 780;
                         window.Height = 510;
                         foreach (var (page, count) in new[] { ("本地谱库",3), ("我的收藏",3), ("历史记录",2),
-                            ("筛选预设",2), ("我的数据",2), ("osu! 账号",2), ("PP 图推荐",3), ("回放渲染",3), ("软件设置",3) })
+                            ("筛选预设",2), ("我的数据",2), ("osu! 账号",2), ("好友聊天",1), ("PP 图推荐",3), ("回放渲染",3), ("软件设置",3) })
                         {
                             Click(window, page);
                             await Tour(page, count);
                         }
-                        check(Saved().Seen.Count == 11, "all sidebar modules remembered separately");
+                        check(Saved().Seen.Count == 12, "all sidebar modules remembered separately");
                         Press(window, Key.F1);
                         await Layout();
                         Press(window, Key.Escape);

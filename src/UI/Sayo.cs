@@ -43,10 +43,6 @@ public partial class MainView
     {
         var dialog = Modal(this, "批量下载谱面", 626, 505);
         var s = vm.Config;
-        var pending = vm.Jobs.Where(j => (j.State == "待获取" || j.Sayo && j.State is "失败" or "排队中")
-            && !j.WaitingPack && j.Map.Set > 0 && j.Map.Id > 0).ToList();
-        int count = pending.Count;
-        int auto = pending.Count(j => j.ImportWhenReady || s.AutoImport);
         var music = Edit(s.SayoMusic);
         var route = s.ChartSource;
         var selector = new ContentControl();
@@ -57,7 +53,7 @@ public partial class MainView
                 SelectRoute(chartSources.Single(p => p.Value == label).Key));
         }
         SelectRoute(route);
-        var state = Para($"待匹配 {count:N0} 组    ·    其中 {auto:N0} 组将在谱包完整后交给 lazer", Light);
+        var state = Para("", Light);
         var pick = Btn("选择目录", () =>
         {
             var d = new Microsoft.Win32.OpenFolderDialog { Title = "选择你有权使用的本地音频目录" };
@@ -93,10 +89,30 @@ public partial class MainView
         }
         var disable = Flat("停用", () => Apply(false));
         disable.Visibility = s.SayoEnabled ? Visibility.Visible : Visibility.Collapsed;
-        var footer = Dock(disable, Row(Flat("取消", dialog.Close),
-            sayoStart = Hot(count > 0 ? $"开始下载 {count:N0} 组" : "启用自动下载", () => Apply(true), "\uE896").Space(7)));
+        var start = sayoStart = Hot("", () => Apply(true), "\uE896").Space(7);
+        void PreviewCount()
+        {
+            if (active) return;
+            var (count, auto) = vm.PreviewSingleCharts(music.Text.Trim());
+            state.Foreground = B(Light);
+            state.Text = count > 0 ? $"预计下载 {count:N0} 组    ·    其中 {auto:N0} 组将在谱包完整后交给 lazer" :
+                "暂无符合条件的单谱任务。已指定谱包下载源的任务会保留原方式。";
+            var text = count > 0 ? $"开始下载 {count:N0} 组" : s.SayoEnabled ? "保存配置" : "启用自动下载";
+            start.Content = T(text, 13, "#311225", true);
+        }
+        PreviewCount();
+        bool hasMusic = !string.IsNullOrWhiteSpace(music.Text);
+        music.TextChanged += (_, _) =>
+        {
+            bool present = !string.IsNullOrWhiteSpace(music.Text);
+            if (hasMusic == present) return;
+            hasMusic = present;
+            PreviewCount();
+        };
+        var footer = Dock(disable, Row(Flat("取消", dialog.Close), start));
         dialog.Content = Frame(Scroll(fields.Space(0, 0, 6)), null, footer.Space(0, 10)).Space(24, 21, 20, 20);
+        vm.Changed += PreviewCount;
         try { dialog.ShowDialog(); }
-        finally { sayoStart = null; }
+        finally { vm.Changed -= PreviewCount; sayoStart = null; }
     }
 }

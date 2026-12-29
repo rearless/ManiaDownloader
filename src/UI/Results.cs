@@ -19,8 +19,13 @@ public partial class MainView
     {
         filtering = true;
         int serial = ++generation;
-        var f = vm.Applied;
+        var f = vm.FilterForSource(Current);
         var idx = vm.Index;
+        if (order == "游玩次数" && !SupportsPlays)
+        {
+            order = "综合排序";
+            Say("当前来源没有游玩次数，已切换到综合排序");
+        }
         string sort = order;
         var pool = vm.Source(Current).ToArray();
         var found = await Task.Run(() =>
@@ -60,6 +65,7 @@ public partial class MainView
     }
     TextBlock? batchStatus;
     bool CanLoad => tab == 0 && !Local && vm.More;
+    bool SupportsPlays => !Local || Current == "我的收藏" && vm.Favorites.Any(c => c.Plays.HasValue);
     void Render()
     {
         if (!Browser)
@@ -79,7 +85,8 @@ public partial class MainView
         {
             tools.Children.Add(Flat("加载更多", () => _ = vm.Search(vm.Applied, src, true), "\uE710").Space(0, 0, 6));
         }
-        tools.Children.Add(Choice(order, ["综合排序", "来源顺序", "键型优先", "星数从低到高", "星数从高到低", "BPM 从高到低", "游玩次数", "最新发布"], s => { order = s; vm.Page = 0; Recalculate(); }));
+        string[] orders = ["综合排序", "来源顺序", "键型优先", "星数从低到高", "星数从高到低", "BPM 从高到低", "游玩次数", "最新发布"];
+        tools.Children.Add(Choice(order, orders.Where(s => s != "游玩次数" || SupportsPlays), s => { order = s; vm.Page = 0; Recalculate(); }));
         tools.Children.Add(Toggle("", !cards, () => { cards = false; Render(); }, "\uEA37").Space(9).Tip("列表视图"));
         tools.Children.Add(Toggle("", cards, () => { cards = true; Render(); }, "\uECA5").Space(4).Tip("卡片视图"));
         string info = !Local && vm.Searching ? vm.Notice : Local ? vm.Scanning ? vm.ScanStatus : "" : vm.Notice;
@@ -126,8 +133,13 @@ public partial class MainView
                 }
                 tags.ToolTip = TagInfo(c);
             }
+            string availability = vm.Index.InLazer(c) ? "已安装" :
+                vm.Index.SavedPackage(c) != null ? "已存谱包" : c.Available ? "可获取" :
+                c.Path?.EndsWith(".osu", StringComparison.OrdinalIgnoreCase) == true ? "仅 .osu" :
+                c.Owned ? "已有" : c.Analysis != null ? "本地估算" :
+                c.Source == "Mania Tracker" ? "Tracker" : c.Raw.Length > 0 ? "社区标签" : "在线";
             var state = Col(T(c.Status ?? "—", 12, c.Status == "Ranked" ? Green : c.Status == "Loved" ? Pink : Muted, true),
-                T(c.Owned ? "已有" : c.Available ? "可获取" : c.Analysis != null ? "本地估算" : c.Source == "Mania Tracker" ? "Tracker" : c.Raw.Length > 0 ? "社区标签" : "在线", 11, c.Available ? Blue : Muted).Space(0, 2));
+                T(availability, 11, c.Available ? Blue : Muted).Space(0, 2));
             state.VerticalAlignment = VerticalAlignment.Center;
             if (c.Analysis != null && c.Tags.Length > 0)
                 tags.Children.Insert(0, T("≈", 12, Muted, true).Space(0, 0, 3).Tip("包含本地估算标签"));
@@ -236,6 +248,7 @@ public partial class MainView
         g.ClipToBounds = true;
         return g;
     }
+    Action<List<Chart>>? updateActions;
     void Mark()
     {
         foreach (var (row, tick, c, _) in visible)
@@ -245,13 +258,18 @@ public partial class MainView
             tick.Text = on ? "\uE73D" : "\uE739";
             tick.Foreground = B(on ? Pink : Muted);
         }
-        chosen.Text = $"已选 {vm.Selected.Count:N0} 张  /  {Selected().DistinctBy(c => c.SetKey).Count():N0} 组";
+        var selection = Selected().ToList();
+        chosen.Text = $"已选 {selection.Count:N0} 张  /  {selection.DistinctBy(c => c.SetKey).Count():N0} 组";
+        updateActions?.Invoke(selection);
     }
     IEnumerable<Chart> Selected() => vm.Results.Where(c => vm.Selected.Contains(c.Key));
     void BuildBar()
     {
         Detach(quantity);
         Detach(chosen);
+        bool ready = !vm.Searching;
+        bool canPick = ready && (vm.Results.Count > 0 || CanLoad);
+        var clear = Flat("清空", () => { vm.Clear(); Mark(); });
         var select = Row(Flat("本页", () =>
         {
             bool on = pageRows.All(i => vm.Selected.Contains(vm.Results[i].Key));
@@ -259,25 +277,33 @@ public partial class MainView
                 if (on) vm.Selected.Remove(vm.Results[i].Key);
                 else vm.Selected.Add(vm.Results[i].Key);
             Mark();
-        }, "\uE73A"), Flat("全选结果", SelectAll), Flat("清空", () => { vm.Clear(); Mark(); }));
+        }, "\uE73A").EnabledWhen(ready && pageRows.Length > 0), Flat("全选结果", SelectAll).EnabledWhen(canPick), clear);
         var pager = PageControls();
-        var actions = Row(quantity, Flat("选前 N", () => Pick(false)), Btn("随机选", () => Pick(true), Soft, Light, "\uE8B1"));
+        var actions = Row(quantity, Flat("选前 N", () => Pick(false)).EnabledWhen(canPick),
+            Btn("随机选", () => Pick(true), Soft, Light, "\uE8B1").EnabledWhen(canPick));
         importAllButton = Hot("全部导入", ImportEverything, "\uE896")
-            .Tip("导入当前搜索的全部匹配页，按谱面组去重。缺少 .osz 的项目会保留在待获取清单。");
+            .Tip("导入当前搜索的全部匹配页，按谱面组去重。缺少 .osz 的项目会保留在待获取清单。")
+            .EnabledWhen(ready && (CanLoad || vm.Results.Any(c => !vm.Index.InLazer(c))),
+                !ready ? "请等待搜索结束" : vm.Results.Count == 0 ? "没有匹配的谱面" : "匹配的谱面均已安装");
         System.Windows.Automation.AutomationProperties.SetName(importAllButton, "全部导入");
-        var send = Row(Btn("导入所选", ImportSelected, Soft, Light, "", 36).Tip("仅处理已选谱面，未选择时可手动打开 .osz"),
-            Btn("加入队列", () =>
-            {
-                if (vm.Selected.Count == 0)
-                {
-                    Say("请先选择谱面");
-                    return;
-                }
-                vm.Enqueue(Selected().ToArray());
-                Mark();
-            }, Soft, Light, "\uE710", 36).Space(7),
-            Btn("下载所选", () => OpenPackDialog(Selected().ToArray()), "#224049", Aqua, "\uE896", 36)
-                .Tip("选择下载源、保存目录和下载后的操作").Space(7), importAllButton.Space(9));
+        var saved = vm.Jobs.Where(j => !string.IsNullOrEmpty(j.Output)).Reverse().ToLookup(j => j.Map.SetKey);
+        var import = Btn("导入所选", () => ImportSelected(saved), Soft, Light, "", 36);
+        var enqueue = Btn("加入队列", () => { vm.Enqueue(Selected().ToArray()); Mark(); }, Soft, Light, "\uE710", 36);
+        var download = Btn("下载所选", () => OpenPackDialog(Selected().Where(CanDownload).ToArray()), "#224049", Aqua, "\uE896", 36);
+        updateActions = selection =>
+        {
+            clear.IsEnabled = ready && selection.Count > 0;
+            string? reason = !ready ? "请等待搜索结束" : selection.Count == 0 ? "请先选择谱面" :
+                selection.All(vm.Index.InLazer) ? "所选谱面均已安装" : null;
+            import.Tip("核对所选难度和键数，跳过已安装、缺少文件或不匹配的谱面组，保留原件")
+                .EnabledWhen(reason == null && selection.Any(c => ImportFile(c, saved) != null), reason ?? "所选谱面没有可导入的本地 .osz");
+            enqueue.Tip("将未拥有的谱面加入队列")
+                .EnabledWhen(reason == null && selection.Any(c => !vm.Index.Has(c)), reason ?? "所选谱面均已拥有");
+            download.Tip("选择下载源、保存目录和下载后的操作")
+                .EnabledWhen(reason == null && selection.Any(CanDownload), reason ?? "没有带谱面组 ID 的未安装谱面");
+            if (ready && selection.Count > 0 && reason != null) chosen.Text += "  ·  均已安装";
+        };
+        var send = Row(import, enqueue.Space(7), download.Space(7), importAllButton.Space(9));
         var footer = Dock(chosen, T(Tracker != null ? "每页 24 组   ·   Ctrl 跨页多选   ·   Shift 页内连选" : "单击选择    ·    Ctrl 多选    ·    Shift 连选    ·    双击详情", 11, Muted));
         var buttons = Row(select, actions.Space(9));
         var navigation = new Grid();
@@ -341,18 +367,26 @@ public partial class MainView
         else if (CanLoad)
             Say("从已加载结果选择，按谱面组去重");
     }
-    void ImportSelected()
+    string? ImportFile(Chart c, ILookup<string, Job> saved)
     {
-        var paths = Selected().Select(c => vm.Index.Package(c)?.Path ?? vm.Jobs.LastOrDefault(j => j.Map.SetKey == c.SetKey && File.Exists(j.Output))?.Output ?? c.Path).Where(p => p != null && p.EndsWith(".osz", StringComparison.OrdinalIgnoreCase)).Distinct().Select(p => (p!, (string?)null)).ToList();
-        if (paths.Count == 0)
+        if (vm.Index.InLazer(c)) return null;
+        static bool Valid(string? file) => file?.EndsWith(".osz", StringComparison.OrdinalIgnoreCase) == true && File.Exists(file);
+        if (vm.Index.Package(c)?.Path is string authorized && Valid(authorized)) return authorized;
+        if (vm.Index.SavedPackage(c) is string path && Valid(path)) return path;
+        return saved[c.SetKey].FirstOrDefault(j => j.Covers(c) && Valid(j.Output))?.Output ?? (Valid(c.Path) ? c.Path : null);
+    }
+    void ImportSelected(ILookup<string, Job> saved)
+    {
+        var groups = Selected().GroupBy(c => c.SetKey).ToList();
+        var files = new List<ImportItem>();
+        foreach (var group in groups)
         {
-            if (vm.Selected.Count > 0)
-                Say("所选谱面没有可导入的 .osz，请加入待获取清单");
-            else
-                ImportDialog();
-            return;
+            var selected = group.Where(c => !vm.Index.InLazer(c)).ToArray();
+            var path = selected.Select(c => ImportFile(c, saved)).FirstOrDefault(p => p != null);
+            if (path != null) files.Add(new ImportItem(path, Selection: selected));
         }
-        _ = vm.Import(paths);
+        if (files.Count == 0) { Say($"未发送，已跳过 {groups.Count} 组。请检查谱包是否仍在本地"); Mark(); return; }
+        _ = vm.ImportFiles(files, groups.Count);
     }
     void ImportDialog()
     {
@@ -365,8 +399,13 @@ public partial class MainView
         if (vm.Favorites.RemoveAll(m => m.Key == c.Key) == 0)
             vm.Favorites.Insert(0, c);
         vm.Store.Save("favorites", vm.Favorites);
-        if (tab == 3)
+        if (Browser && Current == "我的收藏")
+        {
+            vm.Selected.Remove(c.Key);
+            vm.Anchor = -1;
+            FilterPanel();
             Recalculate();
+        }
         else if (Browser)
         {
             double y = scroll.VerticalOffset;
@@ -441,7 +480,8 @@ public partial class MainView
         items.Children.Add(Para("— 表示来源未提供或暂不可用。" + (c.Source == "Mania Tracker" ? "Tracker 百分比表示强度。" : "")).Space(0, 12));
         if (c.Path != null)
             items.Children.Add(Para(c.Path));
-        var actions = Row(Btn("关闭", d.Close), Btn("加入队列", () => { vm.Enqueue([c]); d.Close(); }).Space(9));
+        var actions = Row(Btn("关闭", d.Close), Btn("加入队列", () => { vm.Enqueue([c]); d.Close(); })
+            .EnabledWhen(!vm.Index.Has(c), "已拥有该谱面").Space(9));
         if (c.Path is string local && File.Exists(local) && c.ReplayMd5.Length == 32)
             actions.Children.Add(Btn("回放预览", () =>
             {
@@ -450,7 +490,8 @@ public partial class MainView
                 ReplayView?.OpenLocal(c);
             }, Soft, Light, "\uE714").Space(9));
         if (c.Id > 0 && vm.Osu.Connected) AddMyScore(d, actions, items, c);
-        if (c.Set > 0) actions.Children.Add(Hot("下载谱面", () => { d.Close(); OpenPackDialog([c]); }, "\uE896").Space(9));
+        if (c.Set > 0) actions.Children.Add(Hot("下载谱面", () => { d.Close(); OpenPackDialog([c]); }, "\uE896")
+            .EnabledWhen(!vm.Index.InLazer(c), "该谱面已安装").Space(9));
         actions.HorizontalAlignment = HorizontalAlignment.Right;
         d.Content = Frame(Scroll(items.Space(0, 0, 10)), null, actions.Space(0, 15)).Space(24, 20, 24, 18);
         d.ShowDialog();

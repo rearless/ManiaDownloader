@@ -67,12 +67,18 @@ public partial class MainView
 
     Button? packButton, packConfirm;
     ComboBox? packSelector;
+    bool CanDownload(Chart map) => map.Set > 0 && !vm.Index.InLazer(map);
+    internal Chart DownloadTarget(Job job) => job.Modes().FirstOrDefault(CanDownload) ?? job.Map;
+    bool CanDownload(Job j) => (j.State is "待获取" or "失败" ||
+        j.Sayo && j.State == "排队中" || j.State == "已暂停" && j.ImportFile == "") && j.Modes().Any(CanDownload);
+
     void DownloadPending()
     {
-        var maps = vm.Jobs.Where(j => j.Map.Set > 0 && (j.State is "待获取" or "失败" || j.Sayo && j.State == "排队中"))
-            .Select(j => j.Map).DistinctBy(c => c.Set).ToArray();
-        var paused = vm.Jobs.Where(j => j.Map.Set > 0 && j.State == "已暂停" && j.ImportFile == "")
-            .Select(j => j.Map).DistinctBy(c => c.Set).ToArray();
+        var eligible = vm.Jobs.Where(CanDownload).ToArray();
+        var maps = eligible.Where(j => j.State != "已暂停")
+            .Select(DownloadTarget).DistinctBy(c => c.Set).ToArray();
+        var paused = eligible.Where(j => j.State == "已暂停")
+            .Select(DownloadTarget).DistinctBy(c => c.Set).ToArray();
         if (maps.Length + paused.Length == 0) { Say("没有待下载的谱包，请先在搜索页选谱"); return; }
         OpenPackDialog(maps, true, paused: paused);
     }
@@ -95,7 +101,7 @@ public partial class MainView
             Box(I("\uE896", 22, Aqua), "#223C46", 13, 10).Space(0, 0, 16));
         header.MouseLeftButtonDown += (_, e) => { if (!e.Handled) dialog.DragMove(); };
         var provider = PackChoice(PackPlan.Names.Values.ToArray(), PackPlan.Names.GetValueOrDefault(last.Provider, "小夜 Sayobot"));
-        var after = PackChoice(["仅保存谱包", "保存并导入 lazer"], last.Import ? "保存并导入 lazer" : "仅保存谱包");
+        var after = PackChoice(["仅保存谱包", "下载并导入 lazer"], last.Import ? "下载并导入 lazer" : "仅保存谱包");
         Border Field(string icon, string label, ComboBox control)
         {
             System.Windows.Automation.AutomationProperties.SetName(control, label);
@@ -151,9 +157,13 @@ public partial class MainView
             hint.Text = browser ? "打开首个谱面集的官网页面。请在浏览器下载到接收目录，其余任务可在队列中逐个点「官网」。" :
                 "仅下载你有权获取的谱包。按谱面集去重，校验所选难度。Hinai 仅在手动选择时使用。";
             if (import)
+            {
                 hint.Text += "\n" + (waitForAll.IsChecked == true
                     ? browser ? "收到本批全部谱包后，再一起导入 lazer。" : "队列下载结束后，再将校验通过的谱包一起导入 lazer。"
                     : browser ? "收到谱包后立即导入 lazer。" : $"每下载满 {Lazer.BatchSize} 组就导入 lazer，剩余谱包在下载结束时导入。");
+                hint.Text += browser || !settings.DeleteImportedPacks ? "导入后保留原谱包。" :
+                    "\n确认导入后自动删除新下载的 .osz，可在「软件设置 → 常规」关闭。";
+            }
             error.Text = "";
         }
         void UpdateSource()
@@ -191,7 +201,7 @@ public partial class MainView
                 {
                     var ids = chosen.Select(c => c.Set).ToHashSet();
                     var next = vm.Jobs.FirstOrDefault(j => j.Pack == plan && j.State == "待获取" && ids.Contains(j.Map.Set));
-                    if (next != null) ShowOfficial(next.Map, false);
+                    if (next != null) ShowOfficial(DownloadTarget(next), false);
                     _ = vm.CheckArrivals();
                 }
             }

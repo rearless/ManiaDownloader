@@ -112,6 +112,26 @@ internal static class FourKeyTests
         check(combined.ModeLabel=="4K + 7K" && !combined.Modes().All(idx.InLazer), "mixed set keeps both requested modes in one job");
         try { Transfer.VerifyTarget(combined,[seven,stream with {Keys=7}]); throw new Exception("wrong mode accepted"); }
         catch (InvalidDataException) { check(true,"wrong key count rejected for secondary difficulty"); }
+        foreach (var (first, other) in new[] { (seven, stream), (stream, seven) })
+        {
+            var plan = new PackPlan("browser", settings.Library, true, false, false);
+            var pending = new Session(new Store(Path.Combine(store.Root, "mixed-" + first.Keys)), _ => throw new Exception("unexpected launch"))
+                { Config = settings };
+            pending.Enqueue([first], plan);
+            pending.Enqueue([other], plan);
+            await pending.Scan();
+            var job = pending.Jobs.Single();
+            check(job.State == "待获取" && job.ModeLabel == "4K + 7K" && pending.NextOfficialJob() == job,
+                $"rescan retains missing 4K when {first.Keys}K was requested first");
+            pending.Pause(job);
+            pending.Index.MarkInstalled(40,401,4);
+            pending.Resume(job);
+            check(job.State == "已跳过" && !job.InQueue, "the full mixed request is skipped only after both modes are installed");
+            pending.StopTransfers();
+        }
+        var saveOnly = new PackPlan("sayobot", settings.Destination, false, false, false);
+        saveOnly.Resolve(combined, idx);
+        check(combined.State == "排队中", "a save-only mirror request still needs the missing mode");
         idx.MarkInstalled(40,401,4);
         check(combined.Modes().All(idx.InLazer), "both modes installed after 4K arrives");
         vm.StopTransfers();

@@ -31,6 +31,7 @@ public partial class MainView
         var account = Row(Flat("使用本机账号",()=>_ = LoadPlayer(""),"\uE77B").Tip("从 lazer 的 game.ini 读取用户名"),
             playerField.Space(6), Hot("查询",()=>_ = LoadPlayer(playerField.Text)).Space(7),
             playerRefresh = Btn("",()=>_ = LoadPlayer(playerOverride),Soft,Pink,"\uE72C",36).Space(7).Tip("重新读取 Tracker 数据"));
+        account.IsEnabled = vm.Config.Secret.Length > 0;
         var host = new Grid();
         account.Name = "TrackerQuery";
         host.Children.Add(heading);
@@ -144,7 +145,9 @@ public partial class MainView
                 Centered(loading ? "Mania Tracker" : playerError,13,Muted).Space(0,10));
             if (!loading)
             {
-                var buttons = Row(Btn("软件设置",()=>SettingsPage(PreferenceTab.Account)),Hot("重试",()=>_ = LoadPlayer(playerField.Text)).Space(8));
+                var buttons = vm.Config.Secret.Length == 0
+                    ? Row(Hot("去填写密钥", () => SettingsPage(PreferenceTab.Account)))
+                    : Row(Btn("软件设置",()=>SettingsPage(PreferenceTab.Account)),Hot("重试",()=>_ = LoadPlayer(playerField.Text)).Space(8));
                 buttons.HorizontalAlignment = HorizontalAlignment.Center;
                 panel.Children.Add(buttons.Space(0,20));
             }

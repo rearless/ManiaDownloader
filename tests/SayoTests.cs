@@ -41,8 +41,10 @@ static class SayoTests
         await Until(() => job.WaitingAudio);
         check(job.SheetCount == 2 && job.Label == "待音频" && !session.Index.Has(job.Map) &&
             launches == 0 && !File.Exists(job.Output), "two cached charts, pending audio, no submission");
-        check(store.LoadSettings().SayoEnabled && store.Read("jobs", new List<Job>()).Single().WaitingAudio,
+        check(store.LoadSettings().SayoEnabled && QueueStore.ReadJobs(store).Single().WaitingAudio,
             "SayoBot opt-in and waiting status persisted");
+        check(session.PreviewSingleCharts("").Count == 0 && session.PreviewSingleCharts(music).Count == 1 && job.WaitingAudio,
+            "waiting for audio is not counted again unless a music folder is provided");
         var enabled = session.Config with { SayoMusic = music };
         Transfer.Resolve(job, session.Index, enabled);
         async Task Reject(string label)
@@ -70,7 +72,8 @@ static class SayoTests
         job.State = "待获取";
         await session.ConfigureSayo(true, music);
         await Until(() => job.State is "已发送" or "失败");
-        check(launches == 1 && job.State == "已发送" && session.Index.Has(job.Map), "re-match local audio and send just one verified set through injected launcher");
+        check(launches == 1 && job.State == "已发送" && session.Index.Has(job.Map) &&
+            session.Sent.Single().Original?.Path == job.Output, "only the generated archive is tracked for cleanup, not the supplied audio");
         using (var zip = ZipFile.OpenRead(job.Output))
         {
             using var wav = zip.GetEntry("song.wav")!.Open();

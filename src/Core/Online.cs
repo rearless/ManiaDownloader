@@ -253,8 +253,9 @@ public class TrackerCatalog(string key) : ICatalog
         return c with { Main = name, MainFromSearch = true, Tags = new[] { name }.Union(c.Tags).ToArray() };
     }
     internal static bool NeedsFourDetails(Filter f) =>
-        f.Strength.Active || f.Role == "次要键型" || f.Exclude.Any(PrimaryNames.Contains) ||
-        FourMainQuery(f) == null && (f.Role == "主键型" || f.Include.Any(PrimaryNames.Contains));
+        f.Strength.Active || f.Exclude.Any(PrimaryNames.Contains) ||
+        f.Include.Length > 0 && (f.Role == "次要键型" ||
+            FourMainQuery(f) == null && (f.Role == "主键型" || f.Include.Any(PrimaryNames.Contains)));
 
     static readonly Dictionary<(int set,int id), (long stamp,JsonElement data)> chartCache = [];
     internal static async Task LoadFourDetails(List<Chart> maps, string key, CancellationToken token)

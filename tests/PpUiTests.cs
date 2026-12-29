@@ -92,7 +92,7 @@ static class PpUiTests
                     try
                     {
                         Click("PP 图推荐");
-                        check(Field("osu! 玩家名").IsReadOnly && Has(shell, "连接 osu! 账号") && local.Reads == 0,
+                        check(Field("osu! 玩家名").IsReadOnly && Has(shell, "连接账号并查找") && !Has(shell, "查找 PP 图") && local.Reads == 0,
                             "local PP opens without network or credentials");
                         Click("我的收藏");
                         await OsuTests.SignIn(session.Osu);
@@ -115,12 +115,12 @@ static class PpUiTests
                         window.Width = 780;
                         window.Height = 510;
                         await Capture("local-pp-small");
-                        var update = ButtonFor("更新成绩");
-                        check(update.TranslatePoint(new Point(update.ActualWidth, 0), shell).X <= shell.ActualWidth &&
+                        var update = ButtonFor("查找 PP 图");
+                        check(!Has(shell, "更新成绩") && update.TranslatePoint(new Point(update.ActualWidth, 0), shell).X <= shell.ActualWidth &&
                             ButtonFor("下载谱面").ActualHeight > 0, "compact local PP header and results fit");
                         window.Width = 1340;
                         window.Height = 872;
-                        Click("更新成绩");
+                        Click("查找 PP 图");
                         await Wait("成绩无变化");
                         check(local.Reads == 3 && local.Searches == 1, "manual refresh reuses catalog");
                         Click("AlphaOSU");

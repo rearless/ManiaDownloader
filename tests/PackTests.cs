@@ -17,7 +17,7 @@ static class PackTests
             ct.ThrowIfCancellationRequested();
             if (request.Method != HttpMethod.Get || request.Headers.Authorization != null || request.Headers.Contains("Cookie"))
                 throw new Exception("unexpected credentials or method");
-            Calls.Add(request.RequestUri!);
+            lock (Calls) Calls.Add(request.RequestUri!);
             return Task.FromResult(Reply(request.RequestUri!));
         }
     }
@@ -48,6 +48,24 @@ static class PackTests
             return job;
         }
         var archive = Pack(71, 701, 702);
+        var selectionStore = new Store(Path.Combine(store.Root, "selection"));
+        var good = Path.Combine(selectionStore.Root, "matching.osz");
+        var changed = Path.Combine(selectionStore.Root, "changed.osz");
+        File.WriteAllBytes(good, archive);
+        File.WriteAllBytes(changed, Pack(73, 703));
+        var selectionCalls = new List<int>();
+        var selection = new Session(selectionStore, p => selectionCalls.Add(p.ArgumentList.Count)) { Config = settings };
+        string summary = "";
+        selection.Alert += text => summary = text;
+        await selection.ImportFiles([
+            new(changed, Selection: [map with { Set = 72, Id = 703 }]),
+            new(good, Selection: [map, second])
+        ], 2);
+        check(selectionCalls.SequenceEqual([1]) && selection.Sent.Single() is { JobId: null, Original: null } sent &&
+            Archive.Read(sent.File, false, true, default).All(c => c.Set == 71) && File.Exists(good) && File.Exists(changed) &&
+            summary.Contains("已发送 1 组，跳过 1 组") && summary.Contains("changed.osz"),
+            "a wrong set with the expected difficulty ID is skipped without blocking valid selections or claiming either original");
+        selection.StopTransfers();
         HttpResponseMessage Bytes(byte[] data) => new() { Content = new ByteArrayContent(data) };
         var server = new Server { Reply = _ => Bytes(archive) };
         using var http = new HttpClient(server);
@@ -77,7 +95,8 @@ static class PackTests
         server.Calls.Clear();
         var reused = Target(Plan("sayobot"));
         await client.Download(reused, settings, default);
-        check(server.Calls.Count == 0 && reused.Message.Contains("复用"), "valid existing file reused without a network call");
+        check(server.Calls.Count == 0 && reused.Message.Contains("复用") && reused.Download == null,
+            "valid existing file reused without a network call or cleanup rights");
         File.WriteAllText(reused.Output, "do not replace");
         try { await client.Download(reused, settings, default); throw new Exception("overwritten"); }
         catch (InvalidDataException) { check(File.ReadAllText(reused.Output) == "do not replace", "invalid existing file never overwritten"); }
@@ -163,6 +182,7 @@ static class PackTests
         await Wait(another, another.Jobs.Single(), "已发送");
         check(launches == 1 && another.Sent.Count == 1 && File.Exists(another.Jobs.Single().Output),
             "explicit import overrides global save-only with an injected launcher");
+        await ImportCleanupTests.Run(another, archive, check);
         var browser = Plan("browser", "browser");
         Directory.CreateDirectory(browser.Folder);
         int count = server.Calls.Count;
@@ -209,8 +229,13 @@ static class PackTests
                 { Config = settings with { ImportAfterDownloads = !defer }, PackDownloads = client };
             var plan = Plan(defer ? "together" : "regular") with { Import = true, ImportAfterDownloads = defer };
             batch.Enqueue(maps, plan);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            while (batch.Importing || batch.Sent.Count != 31 || batch.Jobs.Last().State != "失败")
+                await Task.Delay(25, timeout.Token);
             await Wait(batch, batch.Jobs[30], "已发送");
-            check(defer ? events.SequenceEqual([(32, 31)]) : events.SequenceEqual([(30, 30), (32, 1)]),
+            // Several requests can already be in flight when the 30th successful package is ready.
+            check(defer ? events.SequenceEqual([(32, 31)]) :
+                events is [(>= 30 and <= 32, 30), (32, 1)],
                 defer ? "deferred batch launches once after the final download, excluding a failed verification"
                       : "regular batch still launches after 30 and sends the remainder at queue end");
             var reopened = new Session(batchStore);
@@ -240,7 +265,9 @@ static class PackTests
             "pause all holds the 30 completed automatic imports without starting lazer");
         auto.ResumeAll();
         await Wait(auto, auto.Jobs.Last(), "已发送");
-        check(autoCalls.SequenceEqual([31]) && auto.Sent.Count == 31, "automatic imports resume together after the last copy");
+        check(autoCalls.SequenceEqual([31]) && auto.Sent.Count == 31 &&
+            auto.Sent.All(s => s.Original != null && Transfer.Inside(s.Original.Path, auto.Config.Destination)),
+            "automatic imports resume together and only destination copies are eligible for cleanup");
         auto.StopTransfers();
 
         var inboxCalls = new List<int>();
@@ -260,15 +287,63 @@ static class PackTests
                     "first browser arrival waits for the other selected package");
         }
         await Wait(inbox, inbox.Jobs[1], "已发送");
-        check(inboxCalls.SequenceEqual([2]), "browser downloads import together without waiting for an unrelated batch");
+        check(inboxCalls.SequenceEqual([2]) && inbox.Sent.All(s => s.Original == null),
+            "browser downloads import together without waiting for an unrelated batch or scheduling originals for deletion");
         var third = Path.Combine(browser.Folder, "102.osz");
         File.WriteAllBytes(third, Pack(102, 1020));
         File.SetLastWriteTimeUtc(third, DateTime.UtcNow.AddMinutes(-1));
         await inbox.CheckArrivals();
+        inbox.Pause(inbox.Jobs[3]);
+        await inbox.Pump();
+        check(inbox.Jobs[2].State == "待导入" && inbox.Jobs[3].State == "已暂停" && inboxCalls.SequenceEqual([2]),
+            "pausing the last missing browser download holds the batch");
         inbox.Pause(inbox.Jobs[3], cancel: true);
         await Wait(inbox, inbox.Jobs[2], "已发送");
         check(inboxCalls.SequenceEqual([2, 1]), "cancelling the last missing browser download releases the remaining file");
         inbox.StopTransfers();
+
+        foreach (bool replace in new[] { false, true })
+        {
+            var batchStore = new Store(Path.Combine(store.Root, "resume-browser-" + replace));
+            var oldFolder = Directory.CreateDirectory(Path.Combine(batchStore.Root, "first")).FullName;
+            var newFolder = Directory.CreateDirectory(Path.Combine(batchStore.Root, "next")).FullName;
+            var calls = new List<int>();
+            Session Open() => new(batchStore, p => calls.Add(p.ArgumentList.Count));
+            var session = Open();
+            session.Config = settings;
+            session.Enqueue(maps.Take(2), together with { Folder = oldFolder });
+            string Arrive(string folder, int set)
+            {
+                var file = Path.Combine(folder, set + ".osz");
+                File.WriteAllBytes(file, Pack(set, set * 10));
+                File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddMinutes(-1));
+                return file;
+            }
+            string first = Arrive(oldFolder, 100);
+            await session.CheckArrivals();
+            check(session.Jobs[0].ImportFile == first && calls.Count == 0, "browser file is verified before pause");
+            session.PauseAll();
+            session.ChooseInbox(newFolder);
+            session.StopTransfers();
+            session = Open();
+            if (replace) File.WriteAllBytes(first, Pack(100, 999));
+            string last = Arrive(newFolder, 101);
+            session.ResumeAll();
+            await session.CheckArrivals();
+            if (replace)
+            {
+                check(session.Jobs[0].State == "待获取" && session.Jobs[1].State == "待导入" && calls.Count == 0,
+                    "a replaced browser archive cannot release a deferred batch");
+                Arrive(newFolder, 100);
+                await session.CheckArrivals();
+            }
+            await Wait(session, session.Jobs[0], "已发送");
+            check(calls.SequenceEqual([2]) && session.Sent.All(s => s.Original == null) &&
+                session.Jobs[0].Output == (replace ? Path.Combine(newFolder, "100.osz") : first) &&
+                session.Jobs[1].Output == last && File.Exists(first) && File.Exists(last),
+                $"resumed browser batch spans inbox changes and preserves originals (replacement={replace})");
+            session.StopTransfers();
+        }
         vm.StopTransfers();
         another.StopTransfers();
     }

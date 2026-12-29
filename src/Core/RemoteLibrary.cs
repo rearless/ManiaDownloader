@@ -221,8 +221,7 @@ public static class WebDav
                 }
                 var maps=Archive.Read(j.Part,false,true,ct);
                 Transfer.VerifyTarget(j,maps);
-                ct.ThrowIfCancellationRequested();
-                File.Move(j.Part,j.Output,false);
+                await Transfer.Publish(j, j.Part, ct);
                 j.Validator="";
                 return;
             }

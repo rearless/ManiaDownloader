@@ -33,8 +33,8 @@ public sealed partial class Session
     public bool BusyFiles => Scanning || PreparingImport || Importing || Jobs.Any(j=>j.State is "获取中" or "重试中");
     public void StopTransfers()
     {
+        foreach (var job in active.Keys.ToArray()) CancelTransfer(job);
         shutdown.Cancel();
-        transfer?.Cancel();
         gameWatcher?.Dispose();
         gameWatcher=null;
         musicWatcher?.Dispose();
@@ -62,6 +62,24 @@ public sealed partial class Session
         _=Pump();
     }
 
+    static bool RecheckSingleChart(Job j, bool enabled) => j.Pack == null &&
+        (j.State == "待获取" || j.Sayo && (j.State == "排队中" || enabled && j.State == "失败"));
+
+    internal (int Count, int Automatic) PreviewSingleCharts(string music)
+    {
+        var settings = Config with { SayoEnabled = true, SayoMusic = music };
+        int count = 0, automatic = 0;
+        foreach (var job in Jobs.Where(j => RecheckSingleChart(j, true)))
+        {
+            var copy = job.CopyForImport();
+            Transfer.Resolve(copy, Index, settings);
+            if (!copy.Sayo || copy.State != "排队中") continue;
+            count++;
+            if (copy.ImportWhenReady || settings.AutoImport) automatic++;
+        }
+        return (count, automatic);
+    }
+
     public async Task ConfigureSayo(bool enabled, string music, ChartRoute? route = null)
     {
         if (BusyFiles) throw new InvalidOperationException("请等扫描结束，或先暂停当前下载");
@@ -79,12 +97,8 @@ public sealed partial class Session
         Store.Save("settings", updated);
         Config = updated;
         WatchMusic();
-        foreach (var j in Jobs.Where(j => j.State == "待获取" ||
-            j.Sayo && (j.State == "排队中" || enabled && j.State == "失败")))
-        {
-            if (enabled && j.WaitingAudio) j.MissingAudio = "";
+        foreach (var j in Jobs.Where(j => RecheckSingleChart(j, enabled)))
             Transfer.Resolve(j, Index, Config);
-        }
         SaveJobs();
         Changed?.Invoke();
         _ = Pump();
@@ -207,28 +221,37 @@ public sealed partial class Session
     static bool CanReceivePack(Job job) => job.Map.Set > 0 &&
         (job.State == "待获取" || job.Sayo && job.State is "排队中" or "失败");
 
+    static bool RecheckBrowserFile(Job job) =>
+        job.Pack is { Browser: true, Import: true } && job.ImportFile != "" && job.ImportFile == job.Output;
+
+    static bool UsableArchive(FileInfo file) => file.Exists && file.Length is > 0 and <= 2147483648L &&
+        !file.Attributes.HasFlag(FileAttributes.ReparsePoint) && file.Extension.Equals(".osz", StringComparison.OrdinalIgnoreCase);
+
     // Called on the UI timer and before starting chart downloads. Keep a snapshot
     // of requested IDs so the worker never reads a partially updated selection.
     public async Task CheckArrivals()
     {
         if(readingInbox || Scanning || PreparingImport || shutdown.IsCancellationRequested)return;
-        var waiting=Jobs.Where(CanReceivePack).Select(j=>j.Map.Set).ToHashSet();
-        if(waiting.Count==0){gameCandidates.Clear();musicChanged.Clear();return;}
+        var eligibleJobs = Jobs.Where(CanReceivePack).ToArray();
+        if(eligibleJobs.Length==0){gameCandidates.Clear();musicChanged.Clear();return;}
         var arrivals = new HashSet<int>();
         if (Config.SayoEnabled && Config.SayoMusic != "")
             foreach (var entry in musicChanged.Where(x => Environment.TickCount64 - x.Value > 2000))
                 if (musicChanged.TryRemove(entry)) arrivals.Add(entry.Key);
         string inbox=Config.Inbox;
-        if(inbox=="" && gameCandidates.IsEmpty && arrivals.Count==0)return;
+        if(inbox=="" && gameCandidates.IsEmpty && arrivals.Count==0 && !eligibleJobs.Any(RecheckBrowserFile))return;
         if(inbox!=inboxRoot){ReviewInbox();inboxRoot=inbox;}
         var known=inboxSeen;
-        var targets=Jobs.Where(CanReceivePack).Select(j=>j.CopyForImport()).ToLookup(j=>j.Map.Set);
+        var pending=eligibleJobs.Select(j=>j.CopyForImport()).ToArray();
+        var targets=pending.ToLookup(j=>j.Map.Set);
+        var data=Config.DataFolder;
         var game=gameRoot;
         var ct=shutdown.Token;
         readingInbox=true;
         try
         {
             var files=new Dictionary<string,string>();
+            var invalidated = new HashSet<string>();
             var installed=new List<(int set,int id,int keys)>();
             var seen=new Dictionary<string,(long size,long stamp)>(StringComparer.OrdinalIgnoreCase);
             await Task.Run(()=>
@@ -239,31 +262,52 @@ public sealed partial class Session
                     if(!gameCandidates.TryRemove(row.Key,out _))continue;
                     try
                     {
-                        if(Transfer.Inside(row.Key,game) && ReadNewMap(row.Key) is { } m && waiting.Contains(m.set))
+                        if(Transfer.Inside(row.Key,game) && ReadNewMap(row.Key) is { } m && targets.Contains(m.set))
                             installed.Add(m);
                     }
                     catch(IOException) { }
                     catch(UnauthorizedAccessException) { }
                 }
-                if(inbox=="")return;
+                // Reopen only the previously accepted file, never its old directory.
+                // An invalid candidate must not hide a replacement in the new inbox.
+                foreach (var target in pending.Where(RecheckBrowserFile))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    string path = target.ImportFile;
+                    try
+                    {
+                        if (!UsableArchive(new FileInfo(path)) || Transfer.Inside(path, data))
+                        {
+                            invalidated.Add(target.Id);
+                            continue;
+                        }
+                        using var locked = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                        Transfer.VerifyTarget(target, Archive.Read(path, false, true, ct));
+                        files.Add(target.Id, path);
+                    }
+                    catch (InvalidDataException) { invalidated.Add(target.Id); }
+                    catch (IOException) { } // A temporarily locked file can be retried on the next tick.
+                    catch (UnauthorizedAccessException) { }
+                }
+                if(inbox=="" || files.Count == pending.Length)return;
                 foreach(var file in Directory.EnumerateFiles(inbox,"*.osz",SearchOption.TopDirectoryOnly))
                 {
                     ct.ThrowIfCancellationRequested();
                     try
                     {
                         var info=new FileInfo(file);
-                        if(info.Attributes.HasFlag(FileAttributes.ReparsePoint) || info.Length is <=0 or >2147483648L)continue;
+                        if(!UsableArchive(info))continue;
                         var signature=(info.Length,info.LastWriteTimeUtc.Ticks);
                         if(known.TryGetValue(file,out var old) && signature==old)continue;
                         int id=WebDav.SetFromName(info.Name);
-                        if(id>0 && !waiting.Contains(id))continue;
+                        if(id>0 && (!targets.Contains(id) || targets[id].All(t => files.ContainsKey(t.Id))))continue;
                         if(DateTime.UtcNow-info.LastWriteTimeUtc<TimeSpan.FromSeconds(1))continue;
                         using var locked=File.Open(file,FileMode.Open,FileAccess.Read,FileShare.Read);
                         // An OPP or browser directory can contain several revisions of a set.
                         // A stale or damaged archive must not hide another matching file.
                         var charts=Archive.Read(file,false,id>0,ct);
                         var ids=charts.Select(c=>c.Set).Where(i=>i>0).Distinct().ToArray();
-                        if(ids.Length==1 && waiting.Contains(ids[0]) && (id<=0 || id==ids[0]))
+                        if(ids.Length==1 && targets.Contains(ids[0]) && (id<=0 || id==ids[0]))
                         {
                             if(id<=0) charts=Archive.Read(file,false,true,ct);
                             foreach(var target in targets[ids[0]])
@@ -284,9 +328,10 @@ public sealed partial class Session
                     catch(UnauthorizedAccessException) { }
                 }
             },ct);
-            if(ct.IsCancellationRequested || Scanning || PreparingImport || Config.Inbox!=inbox || gameRoot!=game)return;
+            if(ct.IsCancellationRequested || Scanning || PreparingImport || Config.Inbox!=inbox ||
+                Config.DataFolder!=data || gameRoot!=game)return;
             InboxIssue="";
-            if(known!=inboxSeen) files.Clear();
+            if(known!=inboxSeen) { files.Clear(); invalidated.Clear(); }
             else
             {
                 // If a queued chart started downloading while we checked the ZIP,
@@ -296,7 +341,7 @@ public sealed partial class Session
                     if(!eligible.Contains(entry.Key))seen.Remove(entry.Value);
                 foreach(var entry in seen)inboxSeen[entry.Key]=entry.Value;
             }
-            if(files.Count==0 && installed.Count==0 && arrivals.Count==0)return;
+            if(files.Count==0 && installed.Count==0 && arrivals.Count==0 && invalidated.Count==0)return;
             foreach (var hit in installed) Index.MarkInstalled(hit.set, hit.id, hit.keys);
             bool changed=false;
             foreach(var j in Jobs.Where(CanReceivePack))
@@ -327,6 +372,11 @@ public sealed partial class Session
                     j.Retries=0;
                     j.MissingAudio="";
                     j.NeedsFullPack=false;
+                }
+                else if (invalidated.Contains(j.Id))
+                {
+                    j.ImportFile = j.Output = "";
+                    j.Message = "原接收文件不存在或不匹配，等待重新接收 .osz";
                 }
                 else if (j.WaitingAudio && arrivals.Contains(j.Map.Set) && Config.SayoEnabled && Config.SayoMusic != "")
                     Transfer.Resolve(j, Index, Config);

@@ -59,7 +59,7 @@ public partial class MainView
         seriesJob=vm.NextOfficialJob();
         if(tab==1)Tasks();
         if(seriesJob==null){Say("没有更多待获取谱面");return;}
-        ShowOfficial(seriesJob.Map,true,true);
+        ShowOfficial(DownloadTarget(seriesJob),true,true);
     }
     void FollowOfficial()
     {
@@ -167,7 +167,7 @@ public partial class MainView
         else if (!vm.Scanning && !enabled) summary = "下载谱包   ·   6 个镜像与 osu! 官网";
         var actions=Row();
         if(inbox!="")actions.Children.Add(Flat("停止接收",()=>vm.ChooseInbox("")));
-        if(vm.Config.Game!="" && (seriesJob!=null || vm.Jobs.Any(x=>x.State=="待获取")))
+        if(vm.Config.Game!="" && (seriesJob!=null || vm.NextOfficialJob() != null))
         {
             if(seriesJob!=null)summary="连续看谱中   ·   "+seriesJob.Map.Title;
             actions.Children.Add(Btn(seriesJob==null?"连续看谱":"停止连续",()=>{if(seriesJob==null)NextOfficial();else EndSeries();},
@@ -178,7 +178,8 @@ public partial class MainView
         actions.Children.Add(networkButton=Btn("联网文件库",ConnectLibrary,Soft,Pink,"\uE753").Space(7));
         actions.Children.Add(sayoButton=Btn("仅 .osu",OpenSayo,Soft,Light).Tip("下载谱面文本并匹配本地音频").Space(7));
         actions.Children.Add(packButton=Btn("下载谱包",DownloadPending,Aqua,"#112C35","\uE896",36)
-            .Tip("为待获取、失败和排队中的单谱任务选择谱包下载源").Space(7));
+            .Tip("为待获取、失败、已暂停和排队中的单谱任务选择谱包下载源")
+            .EnabledWhen(vm.Jobs.Any(CanDownload), "暂无需要下载的谱包").Space(7));
         string second=inbox=="" ? vm.Config.SayoEnabled ? "谱面目录   ·   " + SayoCharts.Root(vm.Config) : "可接收 OPP 或浏览器保存的完整 .osz。" :
             vm.InboxIssue!="" ? vm.InboxIssue : "接收 .osz   ·   "+inbox;
         var lines=Col(T(summary,13,Light,true).Tip(summary),T(second,11.5,Muted).Tip(second).Space(0,5));

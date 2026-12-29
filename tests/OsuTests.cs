@@ -12,10 +12,15 @@ static class OsuTests
         public bool RejectNext, RejectRefresh, Throttled, Empty = true;
         public string ProfileKey = "", SearchQuery = "";
         public int Lifetime = 3600;
+        public string? RefreshedScope;
+        public Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? Chat;
         public Func<Uri,string?>? Fixture;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var uri = request.RequestUri!;
+            if (Chat != null && uri.Host == "notify.ppy.sh" && uri.Scheme is "https" or "wss" &&
+                request.Headers.Authorization?.ToString() == $"Bearer access-{Tokens}")
+                return await Chat(request, ct);
             if (uri.GetLeftPart(UriPartial.Authority) != "https://osu.ppy.sh") throw new Exception("Unexpected API origin");
             var path = uri.AbsolutePath;
             var query = HttpUtility.ParseQueryString(uri.Query);
@@ -34,6 +39,7 @@ static class OsuTests
                 else if (args["grant_type"] == "refresh_token" && args["refresh_token"] == $"refresh-{Tokens}")
                 {
                     Refreshes++;
+                    RefreshedScope = args["scope"];
                     if (RejectRefresh) return new(HttpStatusCode.BadRequest);
                 }
                 else throw new Exception("Unexpected grant");
@@ -44,6 +50,8 @@ static class OsuTests
                 !request.Headers.Contains("x-api-version")) throw new Exception("Missing access token");
             if (RejectNext) { RejectNext = false; return new(HttpStatusCode.Unauthorized); }
             if (Throttled) return new(HttpStatusCode.TooManyRequests);
+            if (Chat != null && (path == "/api/v2/friends" || path.StartsWith("/api/v2/chat/")))
+                return await Chat(request, ct);
             if (Fixture?.Invoke(uri) is string body) return Json(body);
             if (path == "/api/v2/oauth/tokens/current" && request.Method == HttpMethod.Delete)
             {
@@ -96,21 +104,22 @@ static class OsuTests
         }
     }
 
-    internal static async Task SignIn(OsuAccount account, bool deny = false, bool wrongFirst = false)
+    internal static async Task SignIn(OsuAccount account, bool deny = false, bool wrongFirst = false, bool chat = false)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(9));
         using var browser = new HttpClient(new HttpClientHandler { UseProxy = false });
         string? state = null;
-        var login = account.Login(23, "test-only-secret", url =>
+        string scope = chat ? "public identify friends.read chat.read chat.write chat.write_manage" : "public identify";
+        var login = account.Login(23, chat && account.Connected ? "" : "test-only-secret", url =>
         {
             var uri = new Uri(url);
             var query = HttpUtility.ParseQueryString(uri.Query);
             if (uri.GetLeftPart(UriPartial.Path) != "https://osu.ppy.sh/oauth/authorize" ||
-                query["client_id"] != "23" || query["response_type"] != "code" || query["scope"] != "public identify" ||
+                query["client_id"] != "23" || query["response_type"] != "code" || query["scope"] != scope ||
                 query["redirect_uri"] != OsuCallback.Redirect || url.Contains("secret") || query["state"]?.Length != 64)
                 throw new Exception("Unexpected browser URL");
             state = query["state"];
-        }, timeout.Token);
+        }, timeout.Token, chat);
         if (state == null) { await login; throw new Exception("Browser was not opened"); }
         if (wrongFirst)
         {
@@ -195,5 +204,6 @@ static class OsuTests
         server.Throttled = true;
         try { await account.Profile("", default); throw new Exception("429 ignored"); }
         catch (IOException) { check(!await account.Logout() && !account.Connected, "rate limited logout still clears local credential"); }
+        await ChatTests.Run(store, check);
     }
 }

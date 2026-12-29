@@ -10,7 +10,8 @@ internal static class OsuCallback
     const int Port = 42831;
     public const string Redirect = "http://127.0.0.1:42831/oauth/callback";
     public const string Scopes = "public identify";
-    public static async Task<string> Receive(int client, Action<string> open, CancellationToken ct)
+    public const string ChatScopes = Scopes + " friends.read chat.read chat.write chat.write_manage";
+    public static async Task<string> Receive(int client, Action<string> open, CancellationToken ct, bool chat)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromMinutes(5));
@@ -22,7 +23,7 @@ internal static class OsuCallback
         open(Fields.Url("https://osu.ppy.sh/oauth/authorize", new()
         {
             ["client_id"] = client.ToString(CultureInfo.InvariantCulture),
-            ["redirect_uri"] = Redirect, ["response_type"] = "code", ["scope"] = Scopes, ["state"] = state
+            ["redirect_uri"] = Redirect, ["response_type"] = "code", ["scope"] = chat ? ChatScopes : Scopes, ["state"] = state
         }));
         try
         {

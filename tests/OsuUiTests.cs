@@ -2,6 +2,7 @@ using System.IO;
 using System.Net.Http;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -9,18 +10,44 @@ using Mania;
 
 static class OsuUiTests
 {
+    sealed class EmptyFirstPage : ICatalog
+    {
+        public readonly TaskCompletionSource<Batch> Response = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task<Batch> Page(Filter filter, int page, CancellationToken token) => Response.Task.WaitAsync(token);
+    }
     static IEnumerable<DependencyObject> Tree(DependencyObject root)
     {
         yield return root;
         foreach (var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>())
             foreach (var x in Tree(child)) yield return x;
     }
-    static bool Has(DependencyObject d, string title) => Tree(d).OfType<TextBlock>().Any(x => x.Text.Contains(title));
+    static bool Has(DependencyObject d, string title) => Tree(d).OfType<TextBlock>().Any(x =>
+        x.Text.Contains(title) || (x.Text.Length == 0 && x.Inlines.OfType<System.Windows.Documents.Run>().Any(r => r.Text.Contains(title))));
     static void Click(DependencyObject root, string text)
     {
         var b = Tree(root).OfType<Button>().First(x => Tree(x).OfType<TextBlock>().Any(t => t.Text == text));
         if (!b.IsEnabled) throw new Exception("Disabled button " + text);
         b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    }
+    // Local PNGs exercise the same decoder as the avatar service without requesting real players.
+    static byte[] AvatarPng(int id)
+    {
+        var art = new DrawingVisual();
+        using (var pen = art.RenderOpen())
+        {
+            var sky = Color.FromRgb((byte)(id * 61), (byte)(id * 83), (byte)(id * 37));
+            pen.DrawRectangle(new LinearGradientBrush(sky, Colors.MidnightBlue, 80), null, new Rect(0, 0, 96, 96));
+            pen.DrawEllipse(Brushes.LemonChiffon, null, new Point(28 + id * 17 % 40, 27 + id * 9 % 18), 15, 15);
+            pen.DrawEllipse(new SolidColorBrush(sky), null, new Point(14, 104), 72, 51);
+            pen.DrawEllipse(Brushes.MidnightBlue, null, new Point(82, 103), 70, 44);
+        }
+        var bitmap = new RenderTargetBitmap(96, 96, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(art);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var data = new MemoryStream();
+        encoder.Save(data);
+        return data.ToArray();
     }
     public static Task Run(Store store, Action<bool, string> check)
     {
@@ -38,8 +65,16 @@ static class OsuUiTests
                     Source = "本地谱库", Covers = false, AutoScan = false, DataFolder = Path.Combine(store.Root, "empty"),
                     Destination = Path.Combine(store.Root, "sink")
                 }};
+                var avatarRequests = new List<int>();
                 var window = new MainView(session, null)
                 {
+                    FetchAvatar = async (id, ct) =>
+                    {
+                        avatarRequests.Add(id);
+                        await Task.Delay(15, ct);
+                        if (id == 115) throw new IOException("Avatar unavailable");
+                        return AvatarPng(id);
+                    },
                     ShowActivated = false, ShowInTaskbar = false, Opacity = 0, Width = 1310, Height = 864
                 };
                 void Capture(Window owner, string name)
@@ -61,10 +96,18 @@ static class OsuUiTests
                     using var output = File.Create(Path.Combine(store.Root, name + ".png"));
                     encoder.Save(output);
                 }
-                async Task Wait(Window owner, string text)
+                async Task Wait(Window owner, string text, int seconds = 5)
                 {
-                    using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                    while (!Has(owner, text)) await Task.Delay(50, stop.Token);
+                    using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
+                    while (!Has(owner, text))
+                    {
+                        if (stop.IsCancellationRequested)
+                        {
+                            Capture(owner, "oauth-timeout");
+                            throw new TimeoutException("Missing " + text);
+                        }
+                        await Task.Delay(50);
+                    }
                     await Task.Delay(90);
                 }
                 async Task Dialog(string button, Func<Window,Task> test)
@@ -101,6 +144,12 @@ static class OsuUiTests
                         await Wait(window, "Daybreak");
                         Capture(window, "osu-profile");
                         check(Has(window,"DemoPlayer") && Has(window, "Blue Horizon"), "official profile and best plays rendered");
+                        var self = Tree(window).OfType<Button>().Single(b => Has(b, "查看自己"));
+                        var playerName = Tree(window).OfType<TextBox>().Single(t => t.ToolTip is string tip && tip.Contains("留空查询自己"));
+                        check(!self.IsEnabled, "already viewing own profile");
+                        playerName.Text = "Test";
+                        check(self.IsEnabled, "own profile action available after entering another player");
+                        playerName.Clear();
                         await Dialog("下载谱面", d =>
                         {
                             check(Has(d, "Daybreak") && Tree(d).OfType<ComboBox>().Any(b => b.Items.Count == 7),
@@ -129,8 +178,104 @@ static class OsuUiTests
                             await Wait(d, "Daybreak");
                             check(Has(d,"已核对 1 / 1"), "official search and confirmed empty scores");
                         });
+                        var catalog = new EmptyFirstPage();
+                        var search = session.Search(session.Applied, OsuAccount.Source, catalogOverride: catalog);
+                        await Wait(window, "正在查询谱面");
+                        bool Enabled(string label) => Tree(window).OfType<Button>()
+                            .Single(b => Tree(b).OfType<TextBlock>().Any(t => t.Text.StartsWith(label))).IsEnabled;
+                        check(!Enabled("高级筛选") && !Enabled("全选结果") && !Enabled("全部导入"), "search disables actions until the current page arrives");
+                        catalog.Response.SetResult(new([], true));
+                        await search;
+                        await Wait(window, "继续查找");
+                        check(Enabled("高级筛选") && !Enabled("本页") && Enabled("全选结果") && Enabled("全部导入"),
+                            "empty first page preserves actions that can fetch later pages");
+                        Click(window, "好友聊天");
+                        await Wait(window, "授权好友聊天");
+                        session.Config.Covers = true;
+                        var chat = new ChatTests.ChatServer { FailFriends = true };
+                        server.Chat = chat.Respond;
+                        await Dialog("授权好友聊天", async d =>
+                        {
+                            check(Has(d, "密钥留空") && Has(d, "chat.write_manage"), "chat upgrade explains permissions and key reuse");
+                            await OsuTests.SignIn(account, chat: true);
+                            d.DialogResult = true;
+                        });
+                        await Wait(window, "重新授权");
+                        chat.FailFriends = false;
+                        Click(window, "重试");
+                        await Wait(window, "已连接实时私信");
+                        chat.Notify(18, 13, 9150005004);
+                        chat.Notify(17, 11, 9150005005);
+                        for (int i = 0; i < 80 && !Tree(window).OfType<TextBlock>().Any(t => t.Text == "新"); i++)
+                            await Task.Delay(50);
+                        check(Tree(window).OfType<TextBlock>().Count(t => t.Text == "新") == 1, "only verified PM events flag an unread friend");
+                        var list = Tree(window).OfType<ScrollViewer>().Single(view => view.CanContentScroll && Has(view, "Zeta115"));
+                        Border FriendIcon(string name) => Tree(Tree(list).OfType<Button>().Single(b => Has(b, name)))
+                            .OfType<Border>().Single(b => b.Width == 34);
+                        var day = FriendIcon("Daybreak");
+                        check(day.Background is ImageBrush { Stretch: Stretch.UniformToFill } && day.Child == null &&
+                            day.CornerRadius.TopLeft == 17 && FriendIcon("Echo").Background != day.Background &&
+                            !avatarRequests.Contains(115), "visible friend rows load distinct round avatars, offscreen rows wait");
+                        var boxes = Tree(window).OfType<TextBox>().ToArray();
+                        var filter = boxes.Single(t => t.IsEnabled);
+                        var input = boxes.Single(t => !t.IsEnabled);
+                        filter.Text = "day";
+                        check(!Has(window, "WinterLight"), "friend filter narrows the list");
+                        Click(window, "Daybreak");
+                        await Wait(window, "你上次发的那首");
+                        filter.Clear();
+                        input.Text = "好，等你！";
+                        check(avatarRequests.Count(id => id == 11) == 1 && FriendIcon("Daybreak").Background == day.Background &&
+                            Tree(window).OfType<Border>().Any(b => b.Width == 42 && b.Background == day.Background),
+                            "filtering, selecting and the chat header reuse the same player's avatar");
+                        Capture(window, "osu-chat");
+                        list.ScrollToEnd();
+                        for (int i = 0; i < 40 && FriendIcon("Zeta114").Background is not ImageBrush; i++) await Task.Delay(50);
+                        check(FriendIcon("Zeta114").Background is ImageBrush && avatarRequests.Contains(115) &&
+                            FriendIcon("Zeta115").Child is TextBlock { Text: "Z" }, "scrolling loads new avatars and failed images keep initials");
+                        list.ScrollToTop();
+                        Click(window, "WinterLight");
+                        await Wait(window, "向 WinterLight");
+                        check(input.Text == "" && !Has(window, "你上次发的那首") && !Enabled("发送"), "switching friends isolates messages and drafts");
+                        input.Text = "这是另一份草稿";
+                        Click(window, "Daybreak");
+                        await Wait(window, "你上次发的那首");
+                        check(input.Text == "好，等你！" && chat.Sent == 0, "returning restores the original private draft without sending");
+                        chat.Reply = true;
+                        chat.Notify(17, 11, 9150005006);
+                        await Wait(window, "房间开好了");
+                        chat.Reject = true;
+                        Click(window, "发送");
+                        await Wait(window, "已保留原文");
+                        check(input.Text == "好，等你！" && chat.Sent == 1, "failed private message preserved with no automatic retry");
+                        chat.Reject = false;
+                        var enter = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!, 0, Key.Enter)
+                            { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                        for (int i = 0; i < 40 && Keyboard.Modifiers != ModifierKeys.None; i++) await Task.Delay(50);
+                        input.RaiseEvent(enter);
+                        check(enter.Handled && !Enabled("发送"), "Enter submits once and immediately disables another send");
+                        await Wait(window, "好，等你！");
+                        check(input.Text == "" && chat.Sent == 2 && chat.Last == "好，等你！", "successful PM shows the server response and clears composer");
+                        window.Width = 780;
+                        window.Height = 510;
+                        chat.OfflineReply = true;
+                        chat.Disconnect();
+                        await Wait(window, "定时刷新中");
+                        await Wait(window, "补收消息", 9);
+                        input.Text = new string('测', 451);
+                        await Task.Delay(160);
+                        Capture(window, "chat-small");
+                        var runs = Tree(window).OfType<TextBlock>().SelectMany(t => t.Inlines.OfType<System.Windows.Documents.Run>()).ToArray();
+                        check(!Enabled("发送") && input.ActualWidth > 200 && input.ActualHeight <= 104,
+                            $"oversized message disabled, composer fits at minimum size ({input.ActualWidth} x {input.ActualHeight})");
+                        check(runs.Count(r => r.Text == "好，等你！") == 1, "socket disconnect falls back to polling and deduplicates echoes");
+                        check(Tree(window).OfType<TextBlock>().Any(t => t.ActualHeight > 60 &&
+                                t.Inlines.OfType<System.Windows.Documents.Run>().Any(r => r.Text.StartsWith("补收消息"))),
+                            "long incoming message wraps at minimum window size");
+                        session.Config.Covers = false;
                         Click(window, "osu! 账号");
                         await Wait(window, "DemoPlayer");
+                        check(chat.Closed && !Has(window, "房间开好了"), "leaving chat closes the notification stream and removes the private log");
                         await Dialog("断开连接", d => { Click(d, "断开连接"); return Task.CompletedTask; });
                         await Wait(window, "用官网成绩安排练习");
                         check(!account.Connected && server.Revocations == 1, "disconnect during load cancels requests and clears profile");

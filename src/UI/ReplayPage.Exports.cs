@@ -12,13 +12,14 @@ internal sealed partial class ReplayPage
     readonly List<VideoJob> exports = [];
     readonly TextBlock writing = T("", 12, Pink, true);
     DockPanel exportStatus = null!;
+    Button clearWaiting = null!;
     CancellationTokenSource? encoding;
     Task? encoderTask;
 
     DockPanel ExportStatus()
     {
-        exportStatus = Dock(writing, Row(Flat("取消当前", () => encoding?.Cancel()),
-            Flat("清空等待", ClearWaiting))).Space(0, 4);
+        clearWaiting = Flat("清空等待", ClearWaiting);
+        exportStatus = Dock(writing, Row(Flat("取消当前", () => encoding?.Cancel()), clearWaiting)).Space(0, 4);
         exportStatus.Visibility = Visibility.Collapsed;
         return exportStatus;
     }
@@ -33,6 +34,7 @@ internal sealed partial class ReplayPage
         }
         var job = new VideoJob(path, ffmpeg, timeline, settings, wave, effects);
         exports.Add(job);
+        clearWaiting.IsEnabled = exports.Count > 1;
         if (exports.Count == 1) _ = ProcessExports();
         else Notify($"已加入队列，前面还有 {exports.Count - 1} 段视频。");
         return job.Done.Task;
@@ -41,6 +43,7 @@ internal sealed partial class ReplayPage
     void RemoveJob(VideoJob job)
     {
         exports.Remove(job);
+        if (!disposed) clearWaiting.IsEnabled = exports.Count > 1;
         var skin = job.Options.Skin;
         if (skin != null && skin != settings.Skin && !exports.Any(q => q.Options.Skin == skin)) skin.Dispose();
         if (job.Audio != wave && !exports.Any(q => q.Audio == job.Audio)) ReplaySource.RemoveTemp(job.Audio);

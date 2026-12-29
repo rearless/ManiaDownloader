@@ -14,7 +14,7 @@ internal sealed partial class ReplayPage : Grid, IDisposable
     readonly Slider position = new() { Name = "ReplayPosition", Minimum = 0, Maximum = 1, IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center };
     readonly Slider previewVolume = new() { Name = "PreviewVolume" };
     readonly Button play, export, cancel, track, chart, browse, clear, mute, filter, locate, folder, speed;
-    readonly StackPanel options;
+    readonly WrapPanel options;
     readonly DockPanel viewer;
     readonly Button wideButton;
     bool wide;
@@ -55,16 +55,19 @@ internal sealed partial class ReplayPage : Grid, IDisposable
         browse = Hot("打开回放", SelectReplay, "\uE8E5");
         chart = Btn("打开谱面", SelectChart, Soft, Light, "\uE8B7");
         clear = Flat("取消配对", () => { pending = null; Notify("已取消配对"); State(); });
-        var header = Dock(Row(T("回放渲染", 23, Light, true), LayoutButton().Space(16),
-                renderSettings = Flat("渲染设置", ShowSettings, "\uE713").Space(6)),
+        customize = Btn("自定义画面", () => ShowSettings(true), Soft, Light, "\uE9E9")
+            .Tip("选择键道、成绩和分析图等内容，预览与导出使用同一套设置。");
+        var header = Dock(Row(T("回放渲染", 23, Light, true), customize.Space(16),
+                renderSettings = Flat("渲染设置", () => ShowSettings(), "\uE713").Space(6)),
             Row(clear, chart.Space(8), browse.Space(10))).Space(0, 0, 0, 16);
         SetColumnSpan(header, 2);
         Children.Add(header);
 
         var icon = I("\uE714", 36, Pink);
         icon.HorizontalAlignment = HorizontalAlignment.Center;
-        empty = Col(icon, T("拖入 .osr 回放", 21, Light, true).Space(0, 13), T("也可以选择右侧记录，或打开 .osu / .osz 自动演示", 13, Muted).Space(0, 8),
-            Hot("选择回放", SelectReplay, "\uE8E5").Space(0, 22));
+        empty = Col(icon, T("拖入 .osr 回放", 21, Light, true).Space(0, 13),
+            T("或点击右上角「打开回放」、选择右侧记录", 13, Muted).Space(0, 8),
+            T("打开 .osu / .osz 可自动演示谱面", 13, Muted).Space(0, 6));
         foreach (FrameworkElement child in empty.Children) child.HorizontalAlignment = HorizontalAlignment.Center;
         empty.VerticalAlignment = VerticalAlignment.Center;
         var screen = new Grid();
@@ -94,11 +97,12 @@ internal sealed partial class ReplayPage : Grid, IDisposable
             settings = settings with { Approach = value switch { "标准下落" => 650, "快速下落" => 450, "慢速下落" => 950, _ => 0 } };
             ChangePresentation(settings.Presentation with { ScrollSpeed = 0 });
         }).Tip("可跟随本机 lazer、选择下落速度，或在渲染设置中自定义卷速。");
-        options = Row(
-            speed,
-            SkinButton().Space(6),
-            Pick(["720p", "1080p", "1440p", "2160p"], i => settings = settings with { Height = new[] { 720, 1080, 1440, 2160 }[i] }).Space(6),
-            Pick(["60 fps", "30 fps", "120 fps", "144 fps", "240 fps"], i => settings = settings with { Fps = new[] { 60, 30, 120, 144, 240 }[i] }).Space(6));
+        var resolution = Pick(["720p", "1080p", "1440p", "2160p"], i => settings = settings with { Height = new[] { 720, 1080, 1440, 2160 }[i] });
+        var frameRate = Pick(["60 fps", "30 fps", "120 fps", "144 fps", "240 fps"], i => settings = settings with { Fps = new[] { 60, 30, 120, 144, 240 }[i] });
+        frameRate.MinWidth = 96;
+        options = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+        options.Children.Add(Row(speed, SkinButton().Space(6)).Space(0, 2, 6, 2));
+        options.Children.Add(Row(resolution, frameRate.Space(6)).Space(0, 2, 0, 2));
         export = Hot("导出 MP4", Save, "\uE74E");
         cancel = Btn("取消", () => operation?.Cancel());
         folder = Flat("打开目录", ShowFolder, "\uE8B7");
@@ -252,7 +256,7 @@ internal sealed partial class ReplayPage : Grid, IDisposable
         sound.Text = !loaded ? "" : effects != null ? wave == null ? "仅键音" : "音乐和键音" : wave == null ? "无音频" : "已配音频";
         play.IsEnabled = position.IsEnabled = loaded && idle;
         fullscreenButton.IsEnabled = wideButton.IsEnabled = loaded && idle;
-        layout.IsEnabled = renderSettings.IsEnabled = idle;
+        customize.IsEnabled = renderSettings.IsEnabled = idle;
         options.IsEnabled = idle;
         skinPanel.IsEnabled = idle;
         export.IsEnabled = idle && loaded && ffmpeg != null;
@@ -379,7 +383,7 @@ internal sealed partial class ReplayPage : Grid, IDisposable
             NewCanvas();
             Seek(timeline.Intro - StartOffset + 1100, true);
             string notice = wave != null ? $"{data.Judge.Label} 重算   ·   空格播放   ·   F11 全屏" +
-                (settings.Presentation.Game && settings.Presentation.Scenes ? "   ·   End 跳至结算" : "") :
+                (settings.Presentation.Shows(ReplayPart.Results) ? "   ·   End 跳至结算" : "") :
                 error != null ? $"音频不可用，可重新选择  {error}" :
                 ffmpeg == null ? "未找到 FFmpeg，当前为静音预览" :
                 effects != null ? "当前只有键音。可点「选音频」添加音乐。" : "没有找到音频，可手选本地音频或导出静音视频";
@@ -563,14 +567,14 @@ internal sealed partial class ReplayPage : Grid, IDisposable
         else if (e.Key is Key.Left or Key.Right) Seek(position.Value + (e.Key == Key.Left ? -1 : 1) *
             (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 1000 : 5000));
         else if (e.Key == Key.Home) Seek(timeline.Intro - StartOffset);
-        else if (e.Key == Key.End) Seek(settings.Presentation.Game && settings.Presentation.Scenes ? timeline.Results + 550 : PlaybackLength);
+        else if (e.Key == Key.End) Seek(settings.Presentation.Shows(ReplayPart.Results) ? timeline.Results - StartOffset + 550 : PlaybackLength);
         else if (e.Key == Key.F11) { if (!e.IsRepeat) Fullscreen(); }
         else if (full == null && (e.Key == Key.Tab && Keyboard.Modifiers == ModifierKeys.Shift || e.Key == Key.Escape && wide))
         {
             if (!e.IsRepeat) ToggleWide();
         }
-        else if (e.Key == Key.Tab && settings.Presentation.Game && Keyboard.Modifiers == ModifierKeys.None && !e.IsRepeat)
-            ChangePresentation(settings.Presentation with { Standings = !settings.Presentation.Standings });
+        else if (e.Key == Key.Tab && Keyboard.Modifiers == ModifierKeys.None && !e.IsRepeat)
+            ChangePresentation(settings.Presentation with { Parts = settings.Presentation.Parts ^ ReplayPart.Standings });
         else return;
         e.Handled = true;
     }

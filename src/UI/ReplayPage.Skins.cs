@@ -192,7 +192,7 @@ internal sealed partial class ReplayPage
             skinRows.Children.Add(Para(readingSkins != null ? "正在读取本机皮肤…" : skinError ??
                 (query == "" ? "未找到带有 mania 贴图的皮肤。请在 lazer 安装皮肤后点击刷新。" : "没有匹配的皮肤。")).Space(6, 6, 6));
         skinStatus.Text = timeline == null ? "选好后点「完成」，再打开回放。软件会记住选择。" :
-            $"当前 {keys}K。顶部选「纯键道」可隐藏成绩栏。导出沿用预览布局。";
+            $"当前 {keys}K。点「自定义画面」可单独开关按键、特效和成绩。";
     }
 
     async Task<ReplaySkin> DecodeSkin(LazerSkin? skin, int keys, CancellationToken ct, string[]? paths = null)
