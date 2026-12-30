@@ -81,6 +81,10 @@ static class ReplayJudgeTests
         using var partial = new ReplaySource(new Chart { Keys = 4, Od = 5, ReplayMd5 = failed.Header.Md5 }, chart, null);
         var stop = new ReplayTimeline(partial, failed);
         var complete = new ReplayTimeline(partial, Read("A", 12));
+        var finalMiss = new ReplayTimeline(partial with { Notes = chart[..10] }, Read("F", 10));
+        check(ReplayCover.Grade(stop, stop.Judge.Final.Accuracy) == "F" &&
+            ReplayCover.Grade(finalMiss, finalMiss.Judge.Final.Accuracy) == "F" && ReplayCover.Grade(complete, .95) == "S",
+            "covers distinguish partial and last-note lazer failures from a passing result");
         check(stop.Judge.Final.Judged == 10 && stop.Judge.Final.Miss == 1 &&
               stop.Judge.Final.Counts.SequenceEqual(failed.Header.Counts) && stop.Judge.Events.Length == 10,
             "failed lazer replays stop at the recorded judgement even between simultaneous misses");

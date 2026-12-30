@@ -32,7 +32,7 @@ public partial class MainView
     void CheckUnplayed(IEnumerable<Chart> selection)
     {
         var page = selection.Where(c => c.Id > 0).DistinctBy(c => c.Id).ToArray();
-        var dialog = Modal(this, "查无成绩谱面", 740, 635);
+        var dialog = Modal(this, "本页暂无官网成绩的谱面", 740, 635);
         using var stop = new CancellationTokenSource();
         var ct = stop.Token;
         var status = T("", 13, Pink, true);
@@ -83,11 +83,10 @@ public partial class MainView
             }
         }
         next.Click += async (_, _) => await Read();
-        dialog.Content = Frame(Scroll(list), Col(T("本页暂无官网成绩的谱面", 20, Light, true), note.Space(0,8),
-            status.Space(0,12,0,15)), Dock(next, Row(Flat("关闭", dialog.Close), save.Space(8))).Space(0,15)).Space(22,20,22,18);
         next.HorizontalAlignment = HorizontalAlignment.Left;
         dialog.Closed += (_, _) => stop.Cancel();
         dialog.Loaded += async (_, _) => await Read();
-        dialog.ShowDialog();
+        dialog.ShowModal(Frame(Scroll(list), Col(note, status.Space(0,12,0,15))),
+            Dock(next, Row(Flat("关闭", dialog.Close), save.Space(8))));
     }
 }

@@ -91,6 +91,7 @@ static class PpUiTests
                 {
                     try
                     {
+                        Click("更多功能");
                         Click("PP 图推荐");
                         check(Field("osu! 玩家名").IsReadOnly && Has(shell, "连接账号并查找") && !Has(shell, "查找 PP 图") && local.Reads == 0,
                             "local PP opens without network or credentials");

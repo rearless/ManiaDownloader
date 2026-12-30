@@ -88,7 +88,7 @@ public partial class MainView
         }
         var points=new PointCollection(idx.Select(i=>PointAt(i,Math.Clamp(axes[i].Value!.Value/max,0,1)*78)));
         c.Children.Add(new Polygon {Points=points,Stroke=B(Pink),StrokeThickness=2,
-            Fill=Gradient("#72FF74AC","#23587EFA",90)});
+            Fill=Gradient("#72FF7889","#23587EFA",90)});
         foreach(int i in idx)
         {
             var vertex=points[i];
@@ -122,7 +122,7 @@ public partial class MainView
             duration>0 ? left+(right-left)*(p.time-first).TotalSeconds/duration : (left+right)/2,
             bottom-(bottom-top)*(p.value-min)/(max-min))));
         var area=new PointCollection(line) {new(line[^1].X,bottom),new(line[0].X,bottom)};
-        c.Children.Add(new Polygon{Points=area,Fill=Gradient("#67FF74AC","#03FF74AC",90)});
+        c.Children.Add(new Polygon{Points=area,Fill=Gradient("#67FF7889","#03FF7889",90)});
         c.Children.Add(new Polyline{Points=line,Stroke=B(Pink),StrokeThickness=2,StrokeLineJoin=PenLineJoin.Round});
         if(duration>0)
         {

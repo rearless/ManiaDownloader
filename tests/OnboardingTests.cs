@@ -88,7 +88,7 @@ static class OnboardingTests
                     for (int i = 1; i <= count; i++)
                     {
                         await Layout();
-                        if (page == "谱面搜索" || page == "软件设置" || page == "回放渲染")
+                        if (page == "谱面搜索" || page == "谱面筛选" || page == "软件设置" || page == "回放录制")
                             await Capture(page + i);
                         var area = guide.Highlight;
                         var card = guide.Children.OfType<Border>().Single();
@@ -116,19 +116,58 @@ static class OnboardingTests
                         check(Has(window, "暂时跳过") && !Saved().Entered && session.ActiveSource == "", "cancel returns to welcome");
                         Click(window, "暂时跳过");
                         await Layout();
-                        check(session.ActiveSource == "本地谱库" && Saved().Entered && !session.Osu.Connected, "guest can start searching");
+                        check(session.ActiveSource == "" && Saved().Entered && !session.Osu.Connected && Guide() == null &&
+                            Has(window, "谱面筛选") && !Has(window, "Daybreak") && !Has(window, "数据源") &&
+                            Tree(window).OfType<TextBox>().Count() == 1, "guest lands on the single official search field without loading charts");
+                        await Capture("search");
+                        Press(window, Key.F1);
+                        await Tour("谱面搜索", 1);
+                        Click(window, "谱面筛选");
+                        await Layout();
                         Press(window, Key.A);
                         check(session.Selected.Count == 0 && !((Grid)window.Content).Children[0].IsHitTestVisible,
                             "page interaction is blocked during the tour");
                         Click(Guide()!, "下一步");
                         Click(Guide()!, "上一步");
-                        await Tour("谱面搜索", 4);
-                        check(session.Results.Count == songs.Length && ((Grid)window.Content).Children[0].IsHitTestVisible,
+                        await Tour("谱面筛选", 4);
+                        check(session.ActiveSource == "本地谱库" && session.Results.Count == songs.Length && ((Grid)window.Content).Children[0].IsHitTestVisible,
                             "results finished loading behind the guide and remain interactive");
-                        Click(window, "谱面搜索");
+                        Click(window, "谱面筛选");
                         await Layout();
                         check(Guide() == null, "completed module stays quiet");
-                        await Capture("search");
+                        await Capture("filters");
+                        var deck = Tree(window).OfType<Border>().Single(b => b.Name == "PreviewDeck");
+                        void QuickFilters() => Tree(window).OfType<Button>().Single(b => b.Name == "QuickFilters")
+                            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        TextBox StarMin() => Tree(window).OfType<TextBox>().Single(b => Equals(b.ToolTip, "最低星数"));
+                        QuickFilters();
+                        await Layout();
+                        StarMin().Text = "3.5";
+                        await Capture("filters-quick");
+                        QuickFilters();
+                        await Layout();
+                        check(!Has(window, "排除已有") && Has(window, "星数 / 键型  •"), "collapsed quick filters indicate a pending range");
+                        QuickFilters();
+                        await Layout();
+                        check(StarMin().Text == "3.5" && Has(window, "排除已有"), "quick filter edits survive expanding and collapsing");
+                        StarMin().Clear();
+                        QuickFilters();
+                        window.Width = 780;
+                        window.Height = 510;
+                        await Layout();
+                        await Capture("filters-small");
+                        check(!deck.IsVisible && Has(window, "Daybreak"), "compact window keeps the song table and hides the preview panel");
+                        window.Width = 1320;
+                        window.Height = 850;
+                        await Layout();
+                        check(deck.IsVisible && Has(deck, "Daybreak"), "widening the window restores the focused preview");
+                        var secondary = Tree(window).OfType<StackPanel>().Single(b => b.Name == "SecondaryNavigation");
+                        check(!secondary.IsVisible, "secondary links are initially collapsed");
+                        Click(window, "更多功能");
+                        await Capture("expanded");
+                        check(secondary.IsVisible && Has(secondary, "本地谱库"), "expanding the navigation reveals the library");
+                        Click(window, "更多功能");
+                        await Layout();
                         Press(window, Key.F1);
                         await Layout();
                         Press(window, Key.Right);
@@ -140,13 +179,16 @@ static class OnboardingTests
                         await Tour("下载队列", 3);
                         window.Width = 780;
                         window.Height = 510;
+                        Click(window, "更多功能");
+                        await Layout();
+                        check(Tree(window).OfType<Button>().Any(b => b.IsVisible && Has(b, "本地谱库")), "secondary navigation expands at minimum size");
                         foreach (var (page, count) in new[] { ("本地谱库",3), ("我的收藏",3), ("历史记录",2),
-                            ("筛选预设",2), ("我的数据",2), ("osu! 账号",2), ("好友聊天",1), ("PP 图推荐",3), ("回放渲染",3), ("软件设置",3) })
+                            ("筛选预设",2), ("我的数据",2), ("osu! 账号",2), ("好友聊天",1), ("PP 图推荐",3), ("回放录制",3), ("软件设置",3) })
                         {
                             Click(window, page);
                             await Tour(page, count);
                         }
-                        check(Saved().Seen.Count == 12, "all sidebar modules remembered separately");
+                        check(Saved().Seen.Count == 13, "all sidebar modules remembered separately");
                         Press(window, Key.F1);
                         await Layout();
                         Press(window, Key.Escape);
@@ -186,18 +228,19 @@ static class OnboardingTests
                         Click(window, "连接 osu! 账号");
                         await await login;
                         await Layout();
-                        check(account.Connected && Has(window, "谱面搜索") &&
-                            Tree(Guide()!).OfType<TextBlock>().Any(t => t.Text.Contains(account.Username)),
-                            "successful connection enters search and confirms the linked player");
+                        check(account.Connected && Has(window, "谱面搜索") && Guide() == null &&
+                            Has(window, "在 osu! 官网搜索谱面") && !Has(window, "没有匹配的谱面"),
+                            "successful connection enters the empty official search page");
                         await Capture("search-light");
-                        Click(Guide()!, "跳过此页");
+                        Click(window, "更多功能");
+                        await Layout();
                         Click(window, "osu! 账号");
                         await Tour("osu! 账号", 2);
                         await CloseWorkspace();
                         window = Create(new Session(fresh) { Config = light });
                         window.Show();
                         await Layout();
-                        check(Guide() == null && Has(window, "谱面搜索"), "skipped guide does not return on restart");
+                        check(Guide() == null && Has(window, "谱面搜索"), "restarting opens the search field without an automatic guide");
                         Press(window, Key.F1);
                         await Layout();
                         Tree(Guide()!).OfType<CheckBox>().Single().IsChecked = false;
@@ -209,6 +252,8 @@ static class OnboardingTests
                         await Layout();
                         Tree(Guide()!).OfType<CheckBox>().Single().IsChecked = true;
                         Press(window, Key.Escape);
+                        Click(window, "更多功能");
+                        await Layout();
                         Click(window, "历史记录");
                         await Layout();
                         check(Guide() != null, "assistance can be enabled again from any module");

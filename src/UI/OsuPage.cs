@@ -40,7 +40,7 @@ public partial class MainView
                 links.Children.Add(Box(Dock(Para(description), null,
                     Row(I(icon, 18, Pink), caption.Space(14))), Ui.Panel, 17).Space(0, 0, 0, 7));
             }
-            Entry("官方谱面搜索", "在「谱面搜索」切换到 osu! 官网，按键数、星数或歌曲名筛选。", "\uE721");
+            Entry("官方谱面搜索", "在「谱面搜索」输入关键词，按回车搜索 osu! 官网。", "\uE721");
             Entry("个人成绩", "在谱面详情查看自己的成绩，也可以逐张核对本页哪些难度没有官网成绩。", "\uE9D9");
             Entry("练习建议", "按键数分析最佳成绩和近期表现，挑出准确率低于 95% 的难度。", "\uE8D6");
             links.Children.Add(Para("使用公开目录、镜像下载和本地谱库无需登录。Tracker 个人实力仍在「我的数据」中查看。").Space(0, 12));
@@ -123,7 +123,7 @@ public partial class MainView
         var identity = Col(Row(T(user.Name, 21, Light, true), Pill(user.Id == vm.Osu.UserId ? "我的账号" : "公开资料", Pink).Space(12)),
             T($"{user.Country}    ·    ID {user.Id}    ·    osu!mania", 12, Muted).Space(0, 4));
         var head = Dock(identity, Row(Flat("官网资料", () => Open($"https://osu.ppy.sh/users/{user.Id}/mania"), "\uE8A7"),
-            Btn("官网搜谱", () => OfficialSearch(new Filter()), Soft, Light, "\uE721").Space(9)), avatar.Space(0,0,14));
+            Btn("官网搜谱", () => Navigate(SearchPage), Soft, Light, "\uE721").Space(9)), avatar.Space(0,0,14));
         var metrics = new UniformGrid { Columns = 4 };
         string Rank(int v) => v > 0 ? $"#{v:N0}" : "—";
         metrics.Children.Add(Metric("表现分", user.Pp?.ToString("N0") ?? "—", "Performance Points", Pink).Space(0,0,8));
@@ -163,7 +163,7 @@ public partial class MainView
         target.Background = brush;
     }
 
-    void OfficialSearch(Filter filter)
+    void FilterOfficialMaps(Filter filter)
     {
         if (vm.Searching) { Say("请先停止正在进行的搜索。"); return; }
         src = OsuAccount.Source;
@@ -171,7 +171,7 @@ public partial class MainView
         keyword.Text = filter.Query;
         loStar = null!;
         selectedPreset = -1;
-        Navigate(0, false);
+        Navigate(FilterPage, false);
         Run();
     }
 
@@ -255,7 +255,7 @@ public partial class MainView
         var desc = Col(T($"{plan.Keys}K     ★ {plan.Stars.Min:0.00} – {plan.Stars.Max:0.00}", 18, Pink, true),
             Para($"参考 {plan.Count} 张 {plan.Basis} 谱面的原始星数中位数，向下 0.4 星到向上 0.2 星。未计算模组加成。").Space(0, 5));
         var filter = new Filter { Keys = plan.Keys, Stars = plan.Stars };
-        var search = Btn("按此范围搜谱", () => OfficialSearch(filter), Soft, Light, "\uE721");
+        var search = Btn("按此范围搜谱", () => FilterOfficialMaps(filter), Soft, Light, "\uE721");
         var recommend = Btn("官网推荐", () => { }, Soft, Pink);
         rows.Children.Add(Dock(desc, Row(recommend, search.Space(8)).Space(14)).Space(0, 20));
         string pattern = plan.Patterns.Length > 0 ? "建议加强    " + string.Join("   ·   ", plan.Patterns)

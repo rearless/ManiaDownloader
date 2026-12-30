@@ -65,9 +65,8 @@ public partial class MainView
             try { Clipboard.SetText(OsuCallback.Redirect); status.Text = "已复制回调地址。"; }
             catch (ExternalException) { address.Focus(); address.SelectAll(); status.Text = "请按 Ctrl+C 复制。"; }
         }, Soft, Light, "\uE8C8");
-        var form = Col(T(title, 22, Light, true),
-            Para(reuse ? $"继续使用 {vm.Osu.Username} 的应用时，密钥留空，直接点「在浏览器中授权」。" :
-                "使用自己在 osu! 官网创建的 OAuth 应用。").Space(0, 4),
+        var form = Col(Para(reuse ? $"继续使用 {vm.Osu.Username} 的应用时，密钥留空，直接点「在浏览器中授权」。" :
+                "使用自己在 osu! 官网创建的 OAuth 应用。"),
             Dock(T("1   创建 OAuth 应用", 15, Light, true), settings).Space(0, 18),
             Para("在账号设置中找到 OAuth，点击「新建 OAuth 应用」。名称可填 Mania Downloader，回调地址请完整复制下方内容。").Space(0, 7),
             Dock(address, copy.Space(8)).Space(0, 10),
@@ -76,20 +75,17 @@ public partial class MainView
                 Col(T("Client ID", 12, Muted), id.Space(0, 6)).Space(0, 0, 12)).Space(0, 12),
             Para((chat ? "除 public 和 identify 外，还将请求 friends.read、chat.read、chat.write 和 chat.write_manage，用于读取好友、打开私聊和收发消息。请用创建应用的账号授权。" :
                 "只请求 public 和 identify 权限。") + "密钥和令牌由当前 Windows 账号加密保存。请勿向他人发送密钥，osu! 密码只在官网填写。").Space(0, 13));
-        dialog.Content = Frame(Scroll(form), null, Col(status.Space(0, 7),
-            Dock(new Border(), Row(Flat("取消", dialog.Close), submit.Space(10))).Space(0, 12))).Space(24, 20, 24, 18);
-        return dialog.ShowDialog() == true;
+        return dialog.ShowModal(Scroll(form), Col(status,
+            Dock(new Border(), Row(Flat("取消", dialog.Close), submit.Space(10))).Space(0, 12)));
     }
 
     bool loggingOut;
     async Task DisconnectOsu()
     {
         if (loggingOut) return;
-        var dialog = Modal(this, "断开 osu! 账号", 466, 280);
-        dialog.Content = Frame(Col(T("断开与 osu! 的连接？", 19, Light, true),
-            Para("将清除本机的客户端密钥、登录令牌和推荐用的个人成绩缓存，并尝试在官网撤销当前授权。下次连接时需要重新填写密钥。").Space(0, 13)),
-            null, Dock(new Border(), Row(Flat("取消", dialog.Close), Hot("断开连接", () => dialog.DialogResult = true).Space(8)))).Space(24,24,24,22);
-        if (dialog.ShowDialog() != true) return;
+        if (!ConfirmAction(this, "断开与 osu! 的连接？",
+            Para("将清除本机的客户端密钥、登录令牌和推荐用的个人成绩缓存，并尝试在官网撤销当前授权。下次连接时需要重新填写密钥。"),
+            "断开连接")) return;
         StopOsu();
         ppView?.ForgetAccount();
         if (vm.ActiveSource == OsuAccount.Source) vm.CancelSearch();

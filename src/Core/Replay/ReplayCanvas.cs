@@ -59,7 +59,8 @@ internal sealed partial class ReplayCanvas : IDisposable
         g = new SKCanvas(bitmap);
         g.Scale(width / 1280f, height / 720f);
         font = new SKFont(face, 24) { Edging = SKFontEdging.Antialias, Subpixel = true };
-        (backdrop, titleBackdrop) = PrepareBackground(options, cover, width, height);
+        gameDim = (byte)Math.Round(255 * (100 - options.Brightness) / 100d);
+        (backdrop, sceneBackdrop) = PrepareBackground(options, cover, width, height);
     }
 
     void Rect(float x, float y, float w, float h, SKColor color, float r = 0)
@@ -225,7 +226,9 @@ internal sealed partial class ReplayCanvas : IDisposable
 
     public void Dispose()
     {
-        titleBackdrop?.Dispose();
+        sceneBackdrop?.Dispose();
+        displayFont?.Dispose();
+        captionFont?.Dispose();
         backdrop?.Dispose();
         g.Dispose();
         bitmap.Dispose();

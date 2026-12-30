@@ -32,6 +32,7 @@ static class SettingsUiTests
             try
             {
                 var app = new Application();
+                check(store.LoadSettings().Appearance == new Appearance(), "fresh profile matches the reset palette and motion settings");
                 var original = new Settings
                 {
                     Source = "本地谱库", AutoScan = false, PreferredKeys = 4,
@@ -143,6 +144,12 @@ static class SettingsUiTests
                         await Capture("launch-small");
                         var launch = Sidebar("启动游戏");
                         var pos = launch.TranslatePoint(new Point(), shell);
+                        var settings = Sidebar("软件设置");
+                        var searchBox = (FrameworkElement)LogicalTreeHelper.FindLogicalNode(workspace, "OfficialSearchBar");
+                        check(settings.TranslatePoint(new Point(0, settings.ActualHeight), shell).Y <= pos.Y &&
+                              searchBox.IsVisible && searchBox.ActualWidth >= 500 &&
+                              searchBox.TranslatePoint(new Point(0, searchBox.ActualHeight / 2), shell).Y / shell.ActualHeight is >= .5 and <= .62,
+                            "compact layout fits the sidebar and keeps the search field below the title");
                         check(launch.IsVisible && launch.ActualHeight >= 36 && pos.Y > 0 &&
                               pos.Y + launch.ActualHeight <= shell.ActualHeight, "launch remains visible in a compact window");
                         window.Width = 1340;
@@ -249,8 +256,8 @@ static class SettingsUiTests
                         panel.Select(PreferenceTab.Appearance);
                         var shellBrush = (SolidColorBrush)shell.Background;
                         var primary = (SolidColorBrush)Sidebar("启动游戏").Background;
-                        check(shellBrush.Color == Color.FromRgb(23,22,30) && primary.Color == Color.FromRgb(255,116,172),
-                            "original Mania colors are the default");
+                        check(shellBrush.Color == Color.FromRgb(20,22,29) && primary.Color == Color.FromRgb(255,120,137),
+                            "dark background and coral are the default");
                         Option("浅色").IsChecked = true;
                         Option("晴空蓝").IsChecked = true;
                         Toggle("减少动效").IsChecked = true;
@@ -265,17 +272,18 @@ static class SettingsUiTests
                             panel.Discard.IsVisible, "light confirmation keeps the selected theme");
                         Click(panel.Cancel);
                         panel.Select(PreferenceTab.Sidebar);
+                        Toggle("谱面筛选").IsChecked = false;
                         Toggle("我的收藏").IsChecked = false;
                         Toggle("启动游戏").IsChecked = false;
-                        check(!Shown("我的收藏") && !Shown("启动游戏") && Shown("谱面搜索") && Shown("软件设置"),
+                        check(!Shown("谱面筛选") && !Shown("我的收藏") && !Shown("启动游戏") && Shown("谱面搜索") && Shown("软件设置"),
                             "sidebar preview hides only chosen shortcuts and keeps access to settings");
                         Click(Action("全部显示"));
                         check(Shown("我的收藏") && Shown("启动游戏"), "show all restores navigation and launch button");
-                        Toggle("回放渲染").IsChecked = false;
+                        Toggle("回放录制").IsChecked = false;
                         Escape();
                         Click(panel.Discard);
-                        check(Shown("回放渲染") && shellBrush.Color == Color.FromRgb(23,22,30) &&
-                            primary.Color == Color.FromRgb(255,116,172) && Ui.MotionEnabled == SystemParameters.ClientAreaAnimation,
+                        check(Shown("回放录制") && shellBrush.Color == Color.FromRgb(20,22,29) &&
+                            primary.Color == Color.FromRgb(255,120,137) && Ui.MotionEnabled == SystemParameters.ClientAreaAnimation,
                             "discard fully rolls back palette, motion and navigation");
                         panel = Open();
                         panel.Select(PreferenceTab.Appearance);
@@ -375,7 +383,7 @@ static class SettingsUiTests
                         check(session.Jobs.Single() == savedPack && !Shown("删除") && !Shown("清空历史"),
                             "clearing history removes records from every page");
                         session.Jobs.Clear();
-                        Click(Sidebar("谱面搜索"));
+                        Click(Sidebar("谱面筛选"));
                         panel = Open();
                         panel.Select(PreferenceTab.Sidebar);
                         check(Toggle("我的收藏").IsChecked == false && panel.DraftAppearance == preferences.Appearance,
@@ -385,7 +393,7 @@ static class SettingsUiTests
                         Click(Action("恢复默认"));
                         Click(panel.Save);
                         check(Shown("我的数据") && Shown("我的收藏") && store.LoadSettings().Appearance == new Appearance() &&
-                            primary.Color == Color.FromRgb(255,116,172), "reset restores default dark pink and all sidebar entries");
+                            primary.Color == Color.FromRgb(255,120,137), "reset restores default dark coral and all sidebar entries");
                         panel = Open();
                         var picker = Tree(panel.Body).OfType<ListBox>().Single();
                         picker.SelectedIndex = -1;
@@ -398,6 +406,10 @@ static class SettingsUiTests
                         Toggle("导入成功后删除原谱包").IsChecked = false;
                         panel.Select(PreferenceTab.Account);
                         Tree(panel.Body).OfType<PasswordBox>().Single().Password = "sample";
+                        check(Toggle("提前查询谱面").IsChecked == true, "Tracker first-batch prefetch can be disabled in account settings");
+                        Toggle("提前查询谱面").IsChecked = false;
+                        check(Toggle("启动时预加载首批谱面").IsChecked == false, "startup requests require a separate opt-in");
+                        Toggle("启动时预加载首批谱面").IsChecked = true;
                         panel.Select(PreferenceTab.Library);
                         var library = Tree(panel.Body).OfType<TextBox>().First();
                         library.Text = "bad-path";
@@ -421,13 +433,15 @@ static class SettingsUiTests
                         var saved = store.LoadSettings();
                         check(!Shown("仅可获取"), "authorized library does not offer redundant availability filtering");
                         check(workspace.IsEnabled && saved.AutoScan && saved.ImportAfterDownloads && !saved.DeleteImportedPacks &&
-                              saved.Cleanup && saved.Library == library.Text && saved.Token() == "sample" &&
+                              saved.Cleanup && saved.Library == library.Text && saved.Token() == "sample" && !saved.PrefetchTracker && saved.PrefetchTrackerOnStartup &&
                               saved.Source == "授权文件库" && session.ActiveSource == saved.Source &&
                               saved.PreferredKeys == 4 && saved.ChartSource == ChartRoute.OfficialOnly,
                             "save updates active source, persists all sections and preserves separately committed values");
                         panel = Open();
                         panel.Select(PreferenceTab.Account);
                         check(Tree(panel.Body).OfType<PasswordBox>().Single().Password == "sample", "Tracker key is restored in masked input");
+                        check(Toggle("启动时预加载首批谱面").IsChecked == true && Toggle("提前查询谱面").IsChecked == false,
+                            "startup and draft query options are saved separately");
                         Click(Tree(panel.Body).OfType<Button>().Single(b => Tree(b).OfType<TextBlock>().Any(t => t.Text == "前往账号页")));
                         check(workspace.IsEnabled && Tree(workspace).OfType<TextBlock>().Any(t => t.Text == "用官网成绩安排练习"),
                             "account shortcut dismisses settings and opens the existing account screen");

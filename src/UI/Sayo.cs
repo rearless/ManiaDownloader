@@ -41,7 +41,7 @@ public partial class MainView
     };
     void OpenSayo()
     {
-        var dialog = Modal(this, "批量下载谱面", 626, 505);
+        var dialog = Modal(this, "下载 .osu 谱面文本", 626, 505);
         var s = vm.Config;
         var music = Edit(s.SayoMusic);
         var route = s.ChartSource;
@@ -61,8 +61,7 @@ public partial class MainView
             if (d.ShowDialog(dialog) == true) music.Text = d.FolderName;
         });
         var clear = Flat("清空", () => music.Text = "");
-        var fields = Col(T("下载 .osu 谱面文本", 20, Light, true),
-            Para("仅下载谱面，不含音乐。启用后也会处理新任务，优先匹配已有 .osz。").Space(0, 8),
+        var fields = Col(Para("仅下载谱面，不含音乐。启用后也会处理新任务，优先匹配已有 .osz。"),
             Row(T("下载源", 13, Light, true), selector.Space(14)).Space(0, 14),
             Para("官网按难度 ID 获取，小夜按谱面文件名查找。切换来源会复用已校验的缓存。").Space(0, 7),
             Box(state, Input, 12).Space(0, 14),
@@ -110,9 +109,8 @@ public partial class MainView
             PreviewCount();
         };
         var footer = Dock(disable, Row(Flat("取消", dialog.Close), start));
-        dialog.Content = Frame(Scroll(fields.Space(0, 0, 6)), null, footer.Space(0, 10)).Space(24, 21, 20, 20);
         vm.Changed += PreviewCount;
-        try { dialog.ShowDialog(); }
+        try { dialog.ShowModal(Scroll(fields.Space(0, 0, 6)), footer); }
         finally { vm.Changed -= PreviewCount; sayoStart = null; }
     }
 }

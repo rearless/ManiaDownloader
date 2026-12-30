@@ -20,12 +20,12 @@ git push --atomic origin main "refs/tags/$tag"
 
 ## Windows 单文件版
 
-[1.12 单文件版](https://github.com/rearless/ManiaDownloader/releases/tag/1.12) 沿用 [1.11](https://github.com/rearless/ManiaDownloader/releases/tag/1.11) 的纯数字标签格式，提供 `ManiaDownloader.exe` 和软件读取的 `ManiaDownloader-update.json`。只需下载 EXE。
+[1.13 单文件版](https://github.com/rearless/ManiaDownloader/releases/tag/1.13) 沿用 [1.12](https://github.com/rearless/ManiaDownloader/releases/tag/1.12) 的纯数字标签格式。Windows x64 用户只需下载 [ManiaDownloader.exe](https://github.com/rearless/ManiaDownloader/releases/download/1.13/ManiaDownloader.exe)。软件会自动读取更新清单。
 
-1. 递增项目版本，提交源码与文档。在干净的工作区执行 `./build.ps1 -PackTest`，核对 `dist/<版本号>/ManiaDownloader.exe` 的产品版本、大小和 SHA-256。
+1. 递增项目版本，同步更新首页的下载链接和版本说明，提交源码与文档。在干净的工作区执行 `./build.ps1 -PackTest`，核对 `dist/<版本号>/ManiaDownloader.exe` 的产品版本、大小和 SHA-256。
 2. 用 `$tag = & ./version.ps1` 取得版本号。按上方的标签和推送命令发布到同一提交，**不要加 v 前缀**。这样不会触发 ZIP 构建。
-3. 创建草稿 Release，上传 EXE 和下方说明的更新清单。将 EXE 的 SHA-256 写进发布说明，核对附件大小与校验值后再发布。
-
+3. 创建草稿 Release，上传 `ManiaDownloader.exe` 和 `ManiaDownloader-update.json`。清单的 `assets` 数组只列出 EXE，大小以字节为单位，`digest` 为 `sha256:` 加 64 位十六进制校验值。
+4. 将 EXE 的 SHA-256 写进发布说明。核对两份附件与本地文件一致后，将正式版设为 Latest。验证首页下载链接，以及 [最新版本接口](https://api.github.com/repos/rearless/ManiaDownloader/releases/latest) 和 [备用清单](https://github.com/rearless/ManiaDownloader/releases/latest/download/ManiaDownloader-update.json) 指向同一份 EXE。
 
 [1.9.1 单文件版](https://github.com/rearless/ManiaDownloader/releases/tag/1.9.1) 使用不带 `v` 前缀的标签，避免触发 ZIP 发布流程。该版本由 `./build.ps1` 构建，发布附件只有 `dist/1.9.1/ManiaDownloader.exe`。下载后可用 `Get-FileHash .\ManiaDownloader.exe -Algorithm SHA256` 核对发布页上的校验值。
 

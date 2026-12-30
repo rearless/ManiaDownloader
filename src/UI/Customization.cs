@@ -7,7 +7,7 @@ public partial class SettingsPanel
 {
     static readonly (string Name, string Color)[] swatches =
     [
-        ("樱花粉", Pink), ("紫罗兰", "#BC99FF"), ("晴空蓝", "#80B6FF"),
+        ("珊瑚粉", Pink), ("紫罗兰", "#BC99FF"), ("晴空蓝", "#80B6FF"),
         ("湖水青", "#5AD5E2"), ("薄荷绿", "#64DBA8"), ("杏橙", "#FFAA70")
     ];
 
@@ -43,7 +43,7 @@ public partial class SettingsPanel
         CustomColor.CharacterCasing = CharacterCasing.Upper;
         CustomColor.FontFamily = new FontFamily("Consolas");
         CustomColor.FontSize = 15;
-        CustomColor.ToolTip = "十六进制颜色，例如 #FF74AC";
+        CustomColor.ToolTip = "十六进制颜色，例如 #FF7889";
         AutomationProperties.SetName(CustomColor, "自定义主题色");
 
         bool updating = false;
@@ -57,7 +57,7 @@ public partial class SettingsPanel
                     ValidColor ? CustomColor.Text : DraftAppearance.Accent, reduce.IsChecked == true);
                 foreach (var item in colors.Children.OfType<RadioButton>())
                     item.IsChecked = ValidColor && (string)item.Tag == DraftAppearance.Accent;
-                note.Text = ValidColor ? "输入六位色值，软件会自动调整明暗以保证文字清晰。" : "请输入 # 和六位十六进制数字，例如 #FF74AC。";
+                note.Text = ValidColor ? "输入六位色值，软件会自动调整明暗以保证文字清晰。" : "请输入 # 和六位十六进制数字，例如 #FF7889。";
                 note.Foreground = B(ValidColor ? Muted : "#FF91A6");
                 CustomColor.BorderBrush = B(ValidColor ? Line : "#FF91A6");
                 changed();

@@ -57,8 +57,8 @@ internal sealed partial class ReplayPage : Grid, IDisposable
         clear = Flat("取消配对", () => { pending = null; Notify("已取消配对"); State(); });
         customize = Btn("自定义画面", () => ShowSettings(true), Soft, Light, "\uE9E9")
             .Tip("选择键道、成绩和分析图等内容，预览与导出使用同一套设置。");
-        var header = Dock(Row(T("回放渲染", 23, Light, true), customize.Space(16),
-                renderSettings = Flat("渲染设置", () => ShowSettings(), "\uE713").Space(6)),
+        var header = Dock(Row(T("回放录制", 23, Light, true), customize.Space(16),
+                renderSettings = Flat("录制设置", () => ShowSettings(), "\uE713").Space(6)),
             Row(clear, chart.Space(8), browse.Space(10))).Space(0, 0, 0, 16);
         SetColumnSpan(header, 2);
         Children.Add(header);
@@ -82,7 +82,7 @@ internal sealed partial class ReplayPage : Grid, IDisposable
             if (muted && value > 0) ToggleMute();
         });
         volume.Width = 122;
-        volume.ToolTip = "仅调整预览音量。导出音量可在「渲染设置」中调整。";
+        volume.ToolTip = "仅调整预览音量。导出音量可在「录制设置」中调整。";
         position.ValueChanged += (_, _) => { if (!changing && timeline != null) Seek(position.Value); };
         fullscreenButton = Flat("全屏", Fullscreen, "\uE740").Tip("F11 全屏预览，Esc 返回");
         wideButton = Flat("宽屏", ToggleWide, "\uE7F4").Tip("Shift+Tab 隐藏或恢复右侧列表");
@@ -96,14 +96,14 @@ internal sealed partial class ReplayPage : Grid, IDisposable
             if (value == "自定义卷速…") { ShowSettings(); return; }
             settings = settings with { Approach = value switch { "标准下落" => 650, "快速下落" => 450, "慢速下落" => 950, _ => 0 } };
             ChangePresentation(settings.Presentation with { ScrollSpeed = 0 });
-        }).Tip("可跟随本机 lazer、选择下落速度，或在渲染设置中自定义卷速。");
+        }).Tip("可跟随本机 lazer、选择下落速度，或在录制设置中自定义卷速。");
         var resolution = Pick(["720p", "1080p", "1440p", "2160p"], i => settings = settings with { Height = new[] { 720, 1080, 1440, 2160 }[i] });
         var frameRate = Pick(["60 fps", "30 fps", "120 fps", "144 fps", "240 fps"], i => settings = settings with { Fps = new[] { 60, 30, 120, 144, 240 }[i] });
         frameRate.MinWidth = 96;
         options = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
         options.Children.Add(Row(speed, SkinButton().Space(6)).Space(0, 2, 6, 2));
         options.Children.Add(Row(resolution, frameRate.Space(6)).Space(0, 2, 0, 2));
-        export = Hot("导出 MP4", Save, "\uE74E");
+        export = Hot("导出录制", Save, "\uE74E").Tip("选择封面风格，导出 MP4 和 16:9、4:3 两张封面。");
         cancel = Btn("取消", () => operation?.Cancel());
         folder = Flat("打开目录", ShowFolder, "\uE8B7");
         message.TextWrapping = TextWrapping.Wrap;
@@ -294,8 +294,7 @@ internal sealed partial class ReplayPage : Grid, IDisposable
                 T($"{candidate.Keys}K", 13, Pink, true).Space(0, 0, 14));
             rows.Children.Add(pick.Tip(candidate.Title + "  /  " + candidate.Diff).Space(0, 0, 6, 6));
         }
-        dialog.Content = Frame(Scroll(rows), T("选择要演示的难度", 18, Light, true).Space(0, 0, 0, 14)).Space(20, 18, 14, 14);
-        dialog.ShowDialog();
+        dialog.ShowModal(Scroll(rows));
         return selectedMd5;
     }
 
@@ -579,21 +578,11 @@ internal sealed partial class ReplayPage : Grid, IDisposable
         e.Handled = true;
     }
 
-    async void Save()
-    {
-        if (timeline == null || ffmpeg == null || operation != null) return;
-        var name = $"{timeline.Chart.Title} - {timeline.Player}";
-        var dialog = new SaveFileDialog
-        {
-            Title = "导出回放视频", Filter = "MP4 视频|*.mp4", DefaultExt = ".mp4", OverwritePrompt = true,
-            FileName = string.Concat(name.Take(100).Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c))
-        };
-        if (dialog.ShowDialog(owner) == true) await ExportTo(dialog.FileName);
-    }
     void ShowFolder()
     {
-        if (output != null && Path.GetDirectoryName(output) is string dir && Directory.Exists(dir))
-            Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true });
+        if (Directory.Exists(output))
+            Process.Start(new ProcessStartInfo(output) { UseShellExecute = true });
+        else Notify("找不到录制文件夹，可能已移动或删除。", true);
     }
     public void Dispose()
     {

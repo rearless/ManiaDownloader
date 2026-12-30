@@ -16,67 +16,109 @@ public static class Net
     {
         Timeout = TimeSpan.FromSeconds(28)
     };
-    static readonly SemaphoreSlim search = new(1), covers = new(1);
-    static DateTime next, coverTime;
-    // Tracker charges one request per difficulty in a detail batch. Gate this
-    // separately so an unrelated public search never waits on Tracker's quota.
-    static readonly SemaphoreSlim trackerBudget = new(1);
-    static readonly Queue<long> trackerTimes = new();
-    static async Task ReserveTracker(int cost, CancellationToken ct)
+    static readonly RequestGate search = new(), covers = new(), tracker = new();
+    internal static int TrackerWaitSeconds => tracker.WaitSeconds;
+    internal static bool CanPrefetchTracker => tracker.CanPrefetch;
+    internal static bool CanPrepareTracker => tracker.CanPrepare;
+
+    // Check spacing, Retry-After and the rolling budget together at send time.
+    // A waiting request must see any new backoff from an earlier response.
+    internal sealed class RequestGate
     {
-        if (cost is < 1 or > 50) throw new ArgumentOutOfRangeException(nameof(cost));
-        await trackerBudget.WaitAsync(ct);
-        try
+        const int Budget = 58, WindowMs = 61000;
+        readonly Queue<long> charges = new();
+        readonly SemaphoreSlim turn = new(1);
+        long next, serialUntil;
+        public bool CanPrefetch { get { lock (charges) return Environment.TickCount64 >= serialUntil; } }
+        // Leave room for explicit requests when speculative searches are active.
+        public bool CanPrepare
         {
-            while (true)
+            get
             {
-                long now = Environment.TickCount64;
-                while (trackerTimes.TryPeek(out var oldest) && now - oldest >= 61000) trackerTimes.Dequeue();
-                if (trackerTimes.Count + cost <= 58)
+                lock (charges)
                 {
-                    for (int i = 0; i < cost; i++) trackerTimes.Enqueue(now);
-                    return;
+                    long now = Environment.TickCount64;
+                    return now >= serialUntil && charges.Count(t => now - t < WindowMs) < Budget - 8;
                 }
-                await Task.Delay((int)(61000 - (now - trackerTimes.Peek())), ct);
             }
         }
-        finally { trackerBudget.Release(); }
-    }
-    public static async Task<byte[]> Fetch(string url, string key, CancellationToken ct, bool image = false, int cost = 1)
-    {
-        var gate = image ? covers : search;
-        for (int i = 0; ; i++)
+        public int WaitSeconds
         {
-            if (key.Length > 0) await ReserveTracker(cost, ct);
-            await gate.WaitAsync(ct);
-            Task<HttpResponseMessage> task;
+            get
+            {
+                lock (charges)
+                {
+                    long slot = charges.Count == Budget ? Math.Max(next, charges.Peek() + WindowMs) : next;
+                    return (int)Math.Max(0, (slot - Environment.TickCount64 + 999) / 1000);
+                }
+            }
+        }
+
+        public void BackOff(long until)
+        {
+            lock (charges)
+            {
+                next = Math.Max(next, until);
+                // Give a busy Tracker a minute of serial requests after retry.
+                serialUntil = Math.Max(serialUntil, until + WindowMs);
+            }
+        }
+
+        internal long DelayOrReserve(long now, int spacing, int cost)
+        {
+            lock (charges)
+            {
+                while (charges.TryPeek(out long oldest) && now - oldest >= WindowMs) charges.Dequeue();
+                if (now < next) return next - now;
+                if (charges.Count + cost > Budget) return charges.Peek() + WindowMs - now;
+                for (int i = 0; i < cost; i++) charges.Enqueue(now);
+                next = now + spacing;
+                return 0;
+            }
+        }
+
+        public async Task Wait(int spacing, int cost, CancellationToken ct)
+        {
+            await turn.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                var delay = (image ? coverTime : next) - DateTime.UtcNow;
-                if (delay > TimeSpan.Zero)
-                    await Task.Delay(delay, ct);
-                var req = new HttpRequestMessage(HttpMethod.Get, url);
-                req.Headers.UserAgent.ParseAdd(App.UserAgent);
-                if (key != "")
-                    req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-                if (image)
-                    coverTime = DateTime.UtcNow.AddMilliseconds(350);
-                else
-                    next = DateTime.UtcNow.AddMilliseconds(key == "" ? 780 : 1150);
-                task = http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+                while (true)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    long ms = DelayOrReserve(Environment.TickCount64, spacing, cost);
+                    if (ms == 0) return;
+                    await Task.Delay((int)Math.Min(ms, int.MaxValue), ct).ConfigureAwait(false);
+                }
             }
-            finally { gate.Release(); }
-            using var response = await task;
+            finally { turn.Release(); }
+        }
+    }
+    public static async Task<byte[]> Fetch(string url, string key, CancellationToken ct, bool image = false, int cost = 1,
+        bool trackerSearch = false, Action<ReadOnlyMemory<byte>>? onPause = null, bool retry = true)
+    {
+        var gate = key.Length > 0 ? tracker : image ? covers : search;
+        int spacing = image ? 350 : trackerSearch ? 500 : key == "" ? 780 : 1150;
+        if (key.Length > 0 && (cost is < 1 or > 50)) throw new ArgumentOutOfRangeException(nameof(cost));
+        for (int i = 0; ; i++)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            if (trackerSearch)
+            {
+                req.Version = HttpVersion.Version20;
+                req.VersionPolicy = HttpVersionPolicy.RequestVersionOrLower;
+            }
+            req.Headers.UserAgent.ParseAdd(App.UserAgent);
+            if (key != "")
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+            await gate.Wait(spacing, key == "" ? 0 : cost, ct).ConfigureAwait(false);
+            using var response = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
             {
                 var wait = response.Headers.RetryAfter?.Delta ?? (response.Headers.RetryAfter?.Date - DateTimeOffset.UtcNow) ?? TimeSpan.FromSeconds(10);
                 if (wait < TimeSpan.FromSeconds(1))
                     wait = TimeSpan.FromSeconds(1);
-                if (image)
-                    coverTime = DateTime.UtcNow + wait;
-                else
-                    next = DateTime.UtcNow + wait;
-                if (i >= 1 || wait.TotalSeconds > (key.Length > 0 ? 65 : 30))
+                gate.BackOff(Environment.TickCount64 + (long)Math.Ceiling(wait.TotalMilliseconds));
+                if (!retry || i >= 1 || wait.TotalSeconds > (key.Length > 0 ? 65 : 30))
                     throw new IOException($"服务限流，请在 {Math.Ceiling(wait.TotalSeconds)} 秒后再试");
                 await Task.Delay(wait, ct);
                 continue;
@@ -87,16 +129,37 @@ public static class Net
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(22000);
             using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
-            using var ms = new MemoryStream();
-            var b = new byte[32768];
+            return await ReadBody(stream, image ? 3000000 : 12000000, timeout.Token, onPause);
+        }
+    }
+
+    internal static async Task<byte[]> ReadBody(Stream stream, int limit, CancellationToken ct,
+        Action<ReadOnlyMemory<byte>>? onPause)
+    {
+        using var ms = new MemoryStream();
+        var b = new byte[32768];
+        long nextProbe = 2048;
+        while (true)
+        {
+            var read = stream.ReadAsync(b, ct);
             int n;
-            while ((n = await stream.ReadAsync(b, timeout.Token)) > 0)
+            if (onPause != null && !read.IsCompleted && ms.Length >= nextProbe && ms.Length <= 262144)
             {
-                if (ms.Length + n > (image ? 3000000 : 12000000))
-                    throw new IOException("响应超出大小限制");
-                ms.Write(b, 0, n);
+                // Don't delay a fast response. Inspect complete groups only if
+                // the next network read is already taking a noticeable time.
+                var pending = read.AsTask();
+                await Task.WhenAny(pending, Task.Delay(45, ct)).ConfigureAwait(false);
+                if (!pending.IsCompleted && !ct.IsCancellationRequested)
+                {
+                    nextProbe = ms.Length * 2;
+                    onPause(ms.GetBuffer().AsMemory(0, (int)ms.Length));
+                }
+                n = await pending.ConfigureAwait(false);
             }
-            return ms.ToArray();
+            else n = await read.ConfigureAwait(false);
+            if (n == 0) return ms.ToArray();
+            if (ms.Length + n > limit) throw new IOException("响应超出大小限制");
+            ms.Write(b, 0, n);
         }
     }
 }
@@ -200,12 +263,13 @@ public class DirectCatalog : ICatalog
         };
     }
 }
-public class TrackerCatalog(string key) : ICatalog
+public partial class TrackerCatalog(string key, bool retry = true) : ICatalog
 {
-    public async Task<Batch> Page(Filter f, int page, CancellationToken token)
+    internal Func<string, string, CancellationToken, Action<ReadOnlyMemory<byte>>?, Task<byte[]>> FetchPage { get; init; } =
+        (url, secret, ct, onPause) => Net.Fetch(url, secret, ct, trackerSearch: true, onPause: onPause, retry: retry);
+
+    internal static string SearchUrl(Filter f, int page)
     {
-        if (key == "")
-            throw new InvalidOperationException("先在软件设置中填入个人 Mania Tracker 密钥");
         Dictionary<string, string> args = new()
         {
             ["page"] = (page + 1).ToString(),
@@ -228,17 +292,52 @@ public class TrackerCatalog(string key) : ICatalog
         Range("lnShare", f.Ln, 100);
         if (f.Keys is 4 or 6 or 7)
             Range("dan", f.Dan);
-        args["status"] = string.Join(",", f.Status.Select(s => s is "Pending" or "WIP" or "Approved" ? "other" : s.ToLowerInvariant()).Distinct());
+        args["status"] = string.Join(",", f.Status.Select(s => s is "Pending" or "WIP" or "Approved" ? "other" : s.ToLowerInvariant()).Distinct().Order(StringComparer.Ordinal));
+        if (FourMainQuery(f) != null || f.Role == "主键型" && f.Include.Length > 0 && f.Include.All(PrimaryNames.Contains))
+            args["patterns"] = string.Join(",", f.Include.Select(t => t == "Technical" ? "tech" : t.ToLowerInvariant()).Distinct().Order(StringComparer.Ordinal));
+        return Fields.Url("https://api.mania-tracker.com/api/public/v1/beatmaps/search", args);
+    }
+
+    public Task<Batch> Page(Filter f, int page, CancellationToken token) => Page(f, page, token, null);
+
+    internal async Task<Batch> Page(Filter f, int page, CancellationToken token, Action<Batch>? preview)
+    {
+        if (key == "")
+            throw new InvalidOperationException("先在软件设置中填入个人 Mania Tracker 密钥");
+        var url = SearchUrl(f, page);
+        bool details = f.Keys is 4 or 0 && NeedsFourDetails(f);
         string? main = FourMainQuery(f);
-        if (main != null || f.Role == "主键型" && f.Include.Length > 0 && f.Include.All(PrimaryNames.Contains))
-            args["patterns"] = string.Join(",", f.Include.Select(t => t == "Technical" ? "tech" : t.ToLowerInvariant()));
-        var pageData = Parse(await Net.Fetch(Fields.Url("https://api.mania-tracker.com/api/public/v1/beatmaps/search", args), key, token));
-        if (main != null)
-            for (int i = 0; i < pageData.Maps.Count; i++)
-                pageData.Maps[i] = FromSinglePattern(pageData.Maps[i], main);
-        if (f.Keys is 4 or 0 && NeedsFourDetails(f))
+        void OnPause(ReadOnlyMemory<byte> data)
+        {
+            if (preview == null) return;
+            var rows = ReadPrefix(data.Span);
+            if (rows.Count == 0) return;
+            ApplyMain(rows, main);
+            preview(new(rows, true));
+            preview = null;
+        }
+        Action<ReadOnlyMemory<byte>>? partial = preview == null || details ? null : OnPause;
+        byte[] bytes;
+        try { bytes = await FetchPage(url, key, token, partial); }
+        catch (Exception e) when (retry && !token.IsCancellationRequested && (e is OperationCanceledException ||
+            e is HttpRequestException { HttpRequestError: HttpRequestError.ConnectionError or HttpRequestError.ResponseEnded } ||
+            e is HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError, InnerException: IOException }))
+        {
+            // Retry one timeout or dropped connection through the same rate limiter.
+            await Task.Delay(500, token);
+            bytes = await FetchPage(url, key, token, partial);
+        }
+        var pageData = Parse(bytes);
+        ApplyMain(pageData.Maps, main);
+        if (details)
             await LoadFourDetails(pageData.Maps, key, token);
         return pageData;
+    }
+
+    static void ApplyMain(List<Chart> maps, string? main)
+    {
+        if (main == null) return;
+        for (int i = 0; i < maps.Count; i++) maps[i] = FromSinglePattern(maps[i], main);
     }
 
     static readonly string[] PrimaryNames = ["Jack","Stream","Jumpstream","Handstream","Stamina","Chordjack","Technical","LN"];
@@ -336,7 +435,15 @@ public class TrackerCatalog(string key) : ICatalog
         if (root.Field("sets").ValueKind != JsonValueKind.Array)
             throw new InvalidDataException("Tracker 返回格式已变化");
         List<Chart> maps = [];
-        foreach (var s in root.Field("sets").Items())
+        foreach (var s in root.Field("sets").Items()) ParseSet(s, maps);
+        var meta = new TrackerMetadata(root.Id("page"), root.Id("pageSize"), root.Id("total"),
+            root.Field("totalCapped").ValueKind == JsonValueKind.True,
+            root.Field("sets").Items().Select(s => s.Id("beatmapsetId")).ToArray());
+        return new(maps, meta.Number * meta.PageSize < meta.Total,
+            meta.Capped ? "Tracker 最多返回 5,000 组" : "", meta);
+    }
+    static void ParseSet(JsonElement s, List<Chart> maps)
+    {
         foreach (var m in s.Field("beatmaps").Items())
         {
             var raw = m.Field("patterns").Items().Concat(m.Field("skillsets").Items()).Select(t => t.ToString()).ToList();
@@ -374,10 +481,5 @@ public class TrackerCatalog(string key) : ICatalog
                 Source = "Mania Tracker"
             });
         }
-        var meta = new TrackerMetadata(root.Id("page"), root.Id("pageSize"), root.Id("total"),
-            root.Field("totalCapped").ValueKind == JsonValueKind.True,
-            root.Field("sets").Items().Select(s => s.Id("beatmapsetId")).ToArray());
-        return new(maps, meta.Number * meta.PageSize < meta.Total,
-            meta.Capped ? "Tracker 最多返回 5,000 组" : "", meta);
     }
 }

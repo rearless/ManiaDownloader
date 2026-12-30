@@ -113,8 +113,7 @@ public partial class MainView
             }
             catch (Exception ex) { error.Text = ex.Message; }
         }
-        dlg.Content = Frame(Scroll(rows), null, Dock(error, Row(Flat("取消", dlg.Close), Hot("应用筛选", Apply).Space(9))).Space(0, 15)).Space(24, 20, 24, 18);
-        dlg.ShowDialog();
+        dlg.ShowModal(Scroll(rows), Dock(error, Row(Flat("取消", dlg.Close), Hot("应用筛选", Apply).Space(9))));
     }
     void OpenPreset()
     {
@@ -190,8 +189,7 @@ public partial class MainView
         }
         var form = Col(T("当前筛选"), Para(PresetSummary(draft)).Space(0, 6, 0, 16),
             T("预设名称"), name.Space(0, 7), T("载入后随机选择的谱包数量（0 表示不自动选择）", 12, Muted).Space(0, 18), num.Space(0, 7));
-        dlg.Content = Frame(Scroll(form), null, Dock(error, Hot("保存", Save)).Space(0, 15)).Space(23, 19, 23, 17);
-        dlg.ShowDialog();
+        dlg.ShowModal(Scroll(form), Dock(error, Row(Flat("取消", dlg.Close), Hot("保存", Save).Space(10))));
     }
     async void LoadPreset(int index, bool edit)
     {
@@ -208,15 +206,17 @@ public partial class MainView
         keyword.Text = draft.Query;
         autoPick = edit ? 0 : p.Random;
         selectedPreset = edit ? index : -1;
-        Navigate(0, false);
+        Navigate(FilterPage, false);
         Run();
         if (edit)
             Say("修改筛选条件后，点击右上角“更新预设”");
         if (autoPick == 0)
             return;
-        while (vm.Searching || vm.Scanning || filtering)
+        int version = vm.SearchVersion;
+        bool Active() => autoPick > 0 && tab == FilterPage && version == vm.SearchVersion && !vm.SearchInterrupted;
+        while (Active() && (vm.Searching || vm.Scanning || filtering))
             await Task.Delay(150);
-        while (autoPick > 0 && CanLoad && vm.Results.DistinctBy(c => c.SetKey).Count() < autoPick && tab == 0)
+        while (Active() && CanLoad && vm.Results.DistinctBy(c => c.SetKey).Count() < autoPick)
         {
             int previous = vm.RemotePage;
             await vm.Search(vm.Applied, src, true);
@@ -224,18 +224,23 @@ public partial class MainView
             if (vm.RemotePage == previous)
                 break;
         }
-        if (autoPick > 0 && tab == 0)
+        if (Active())
         {
             vm.Pick(autoPick, true);
             autoPick = 0;
             Mark();
         }
     }
+
+    static StackPanel PresetDetails(string name, string summary) => Col(
+        T(name.ReplaceLineEndings(" "), 15, Light, true).Tip(name),
+        T(summary.ReplaceLineEndings(" "), 12, Muted).Space(0, 6).Tip(summary));
+
     void Presets()
     {
         Detach(heading);
         var list = Col();
-        list.Children.Add(Para("载入后使用当前搜索数据源。编辑时可以更改全部条件，再点击“更新预设”。").Space(0, 0, 0, 16));
+        list.Children.Add(Para("载入后使用「谱面筛选」的数据源。编辑时可以更改全部条件，再点击“更新预设”。").Space(0, 0, 0, 16));
         var groups = Enumerable.Range(0, vm.Presets.Count)
             .GroupBy(i => vm.Presets[i].Filter.Keys)
             .OrderBy(g => g.Key == draft.Keys ? 0 : g.Key is 4 or 7 ? 1 : 2);
@@ -255,14 +260,15 @@ public partial class MainView
                 catch (Exception ex) { Say("导出失败 · " + ex.Message); }
             }), Flat("删除", () =>
             {
-                if (MessageBox.Show(this, "删除预设「" + p.Name + "」？", "筛选预设", MessageBoxButton.YesNo) != MessageBoxResult.Yes)
+                if (!ConfirmAction(this, "删除筛选预设？", Box(PresetDetails(p.Name, caption), Ui.Panel, 16),
+                    "确认删除", "\uE74D", "此操作无法撤销"))
                     return;
                 vm.Presets.RemoveAt(n);
                 selectedPreset = -1;
                 vm.SavePresets();
                 Presets();
             }), Hot("载入", () => LoadPreset(n, false)).Space(10));
-            list.Children.Add(Box(Dock(Col(T(p.Name, 15, Light, true), T(caption, 12, Muted).Space(0, 6).Tip(caption)), actions), Ui.Panel, 16).Space(0, 0, 5, 8));
+            list.Children.Add(Box(Dock(PresetDetails(p.Name, caption), actions), Ui.Panel, 16).Space(0, 0, 5, 8));
         }
         }
         var presets = Scroll(list);

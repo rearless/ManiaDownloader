@@ -1,12 +1,12 @@
 <ContextMenu x:Class="Mania.TrayPopup" x:ClassModifier="internal"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    Placement="MousePoint" FontFamily="Microsoft YaHei UI" FontSize="13" MinWidth="164"
+    Placement="MousePoint" FontFamily="Microsoft YaHei UI" FontSize="13" MinWidth="176"
     UseLayoutRounding="True" Foreground="{DynamicResource Mania.Text}">
     <ContextMenu.Template>
         <ControlTemplate TargetType="ContextMenu">
             <Border Background="{DynamicResource Mania.Panel}" BorderBrush="{DynamicResource Mania.Line}"
-                    BorderThickness="1" CornerRadius="8" Padding="5">
+                    BorderThickness="1" CornerRadius="12" Padding="7">
                 <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/>
             </Border>
         </ControlTemplate>
@@ -16,9 +16,9 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="MenuItem">
-                        <Border Name="Row" Background="Transparent" CornerRadius="5" Padding="11,8">
+                        <Border Name="Row" Background="Transparent" CornerRadius="8" Padding="12,10">
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="{TemplateBinding Tag}" VerticalAlignment="Center" Width="28" FontSize="15"
+                                <TextBlock Text="{TemplateBinding Tag}" VerticalAlignment="Center" Width="30" FontSize="16"
                                            FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"/>
                                 <ContentPresenter ContentSource="Header" VerticalAlignment="Center"/>
                             </StackPanel>
@@ -37,10 +37,10 @@
             </Setter>
         </Style>
     </ContextMenu.Resources>
-    <MenuItem x:Name="Restore" Header="显示主界面" Tag="&#xE8B4;"/>
+    <MenuItem x:Name="Restore" Header="显示主界面" Tag="&#xE8B4;" FontWeight="SemiBold"/>
     <MenuItem x:Name="Pause" Header="全部暂停" Tag="&#xE769;"/>
     <MenuItem x:Name="Resume" Header="全部继续" Tag="&#xE768;"/>
-    <Separator Margin="9,4">
+    <Separator Margin="12,6">
         <Separator.Template>
             <ControlTemplate TargetType="Separator"><Border Height="1" Background="{DynamicResource Mania.Line}"/></ControlTemplate>
         </Separator.Template>

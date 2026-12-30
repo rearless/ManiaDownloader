@@ -12,6 +12,7 @@ public sealed partial class Session
     public List<Job> Jobs;
     public List<Submission> Sent;
     public List<Chart> Remote = [];
+    internal List<int> CatalogBatchEnds { get; } = [];
     public List<Chart> Results = [];
     public HashSet<string> Selected = [];
     public Filter Applied = new();
@@ -19,6 +20,18 @@ public sealed partial class Session
     public TrackerPages? Tracker { get; private set; }
     public bool TrackerActive => ActiveSource == "Mania Tracker" && Tracker != null;
     public int? RetryPage { get; private set; }
+    internal bool CountingAll { get; private set; }
+    internal bool SearchInterrupted { get; private set; }
+    internal int SearchVersion { get; private set; }
+    internal TrackerSearchCache TrackerCache { get; init; } = new(TimeProvider.System);
+    internal Func<string, bool, TrackerCatalog> NewTracker { get; init; } = (key, retry) => new(key, retry);
+    bool allowTrackerPreview;
+    internal Batch[] TrackerPreviewBatches()
+    {
+        if (!Searching || Tracker is not { Loaded: 0, Cache: { } entry }) return [];
+        if (Tracker.Incoming is { } incoming) return [incoming];
+        return allowTrackerPreview ? TrackerCache.PreviewBatches(entry, Config.Secret) : [];
+    }
     public bool More, Scanning, Searching, Importing;
     public string ActiveSource = "", Notice = "", ScanStatus = "尚未扫描";
     public event Action? Changed;
@@ -31,7 +44,7 @@ public sealed partial class Session
     internal OsuAccount Osu { get; init; }
     internal AlphaOsu Alpha { get; init; } = new();
     internal TimeSpan PpCheckInterval { get; init; } = TimeSpan.FromMinutes(1);
-    OsuCatalog? osuCatalog;
+    ICatalog? onlineCatalog;
     public Session(Store store, Action<ProcessStartInfo>? testLauncher = null)
     {
         launcher = testLauncher;
@@ -99,7 +112,35 @@ public sealed partial class Session
         Jobs = remaining;
     }
 
+    internal Task PrepareTrackerStartup()
+    {
+        var config = Config;
+        if (!config.PrefetchTrackerOnStartup || config.Source != "Mania Tracker" || config.Secret == "" ||
+            config.HiddenSidebar.Contains("filters") || !Net.CanPrepareTracker || Searching || ActiveSource != "")
+            return Task.CompletedTask;
+        // No saved keywords or presets. Only the preferred key count goes to Tracker.
+        var initial = new Filter { Keys = config.PreferredKeys == 4 ? 4 : 7 };
+        return TrackerCache.Prepare(initial, config.Secret, null, () => NewTracker(config.Token(), false), startup: true);
+    }
+
+    internal Task PrepareTracker(Filter f, ICatalog? catalogOverride = null)
+    {
+        if (!Config.PrefetchTracker || Config.Secret == "" || !Net.CanPrepareTracker ||
+            Searching && Tracker?.Cache?.Url == TrackerCatalog.SearchUrl(f, 0))
+            return Task.CompletedTask;
+        return TrackerCache.Prepare(f, Config.Secret, catalogOverride, () => NewTracker(Config.Token(), true));
+    }
     public void CancelSearch() => search?.Cancel();
+    internal bool TryRefilterTracker(Filter input)
+    {
+        if (!Searching || CountingAll || RetryPage != 0 || search is not { IsCancellationRequested: false } ||
+            Tracker == null || !Tracker.TryRefilterFirst(input)) return false;
+        SearchVersion++;
+        Applied = input;
+        Clear();
+        Changed?.Invoke();
+        return true;
+    }
     public async Task Scan()
     {
         if (Scanning)
@@ -142,22 +183,44 @@ public sealed partial class Session
         catch (Exception e) { ScanStatus = "扫描失败"; Alert?.Invoke(e.Message); }
         finally { Scanning = false; Changed?.Invoke(); _ = Pump(); }
     }
-    public Task GoToTracker(int index) => Search(Applied, ActiveSource, true, target: index);
+    public Task GoToTracker(int index)
+    {
+        // Browsing an already counted page never starts or cancels a request.
+        if (TrackerActive && Tracker is { } tracker && tracker.CanShow(index, allowPartial: Searching))
+        {
+            tracker.ShowPage(index);
+            if (!Searching && (!tracker.Counting || RetryPage != null))
+            {
+                RetryPage = null;
+                Notice = "";
+                SearchInterrupted = false;
+            }
+            Anchor = -1;
+            Changed?.Invoke();
+            return Task.CompletedTask;
+        }
+        return Search(Applied, ActiveSource, true, target: index);
+    }
 
     public async Task Search(Filter f, string source, bool append = false, bool all = false,
-        int? target = null, ICatalog? catalogOverride = null)
+        int? target = null, ICatalog? catalogOverride = null, bool refresh = false)
     {
-        if (Searching)
+        if (Searching || append && source != ActiveSource)
             return;
+        SearchInterrupted = false;
         if (!append)
         {
-            Applied = f;
+            bool reuse = TrackerCache.PreparingStartup ? Config.PrefetchTrackerOnStartup : Config.PrefetchTracker;
+            if (source != "Mania Tracker" || !reuse) TrackerCache.CancelPending();
+            SearchVersion++;
+            Applied = f with { };
             RemotePage = Page = 0;
             Remote = [];
+            CatalogBatchEnds.Clear();
             More = false;
             ActiveSource = source;
             Tracker = null;
-            osuCatalog = null;
+            onlineCatalog = catalogOverride;
             RetryPage = null;
             Clear();
         }
@@ -174,68 +237,112 @@ public sealed partial class Session
         {
             if (ActiveSource == "Mania Tracker")
             {
-                Tracker ??= new TrackerPages(catalogOverride ?? new TrackerCatalog(Config.Token()), Applied);
+                CountingAll = all;
+                allowTrackerPreview = !append && !refresh && !all;
+                Tracker ??= new TrackerPages(catalogOverride ?? NewTracker(Config.Token(), true), Applied,
+                    enrich: c => Index.Enrich(c))
+                {
+                    Cache = TrackerCache.Open(Applied, Config.Secret, catalogOverride, refresh)
+                };
+                int previousReads = Tracker.Loaded - Tracker.CacheHits;
                 int? destination = append ? target : 0;
                 RetryPage = destination;
                 try
                 {
+                    string details = Applied.Keys is 4 or 0 && TrackerCatalog.NeedsFourDetails(Applied)
+                        ? " · 正在分批核对 4K 键型，限流时会自动等待" : "";
+                    bool announced = false;
+                    void Progress()
+                    {
+                        announced = true;
+                        RemotePage = Tracker.Loaded;
+                        string action = all ? "正在统计总页数" : destination is int page ? $"正在查找第 {page + 1} 页" : "正在查找谱面";
+                        Notice = Tracker.Incoming != null ? "正在接收第一批谱面" : Tracker.Counting
+                            ? $"{action} · 已查 {Tracker.Checked:N0} / {Tracker.Total:N0} 组" + details
+                            : $"正在加载 {Tracker.Loaded + 1} / {Tracker.BatchCount} 批";
+                        if (Net.TrackerWaitSeconds is > 1 and var seconds)
+                            Notice += $" · 等待接口额度，约 {seconds} 秒";
+                        Changed?.Invoke();
+                    }
                     if (destination is int index)
                     {
-                        Notice = $"正在读取第 {index + 1} 页" + (Applied.Keys == 4 && TrackerCatalog.NeedsFourDetails(Applied) ? " · 正在分批核对 4K 键型，限流时会自动等待" : "");
-                        Changed?.Invoke();
-                        await Tracker.GoTo(index, ct);
+                        Notice = Tracker.Cache is { Complete: true } && Tracker.Loaded == 0
+                            ? "正在筛选已缓存的谱面…" : $"正在读取第 {index + 1} 页" + details;
+                        // Issue the read before building a loading view. A ready
+                        // first batch often finishes synchronously on submit.
+                        async Task ReadPage()
+                        {
+                            if (!append) await TrackerCache.Adopt(Tracker, ct, Progress);
+                            await Tracker.GoTo(index, ct, Progress, all);
+                        }
+                        var reading = ReadPage();
+                        if (!announced && !reading.IsCompleted) Changed?.Invoke();
+                        await reading;
                         Anchor = -1;
                     }
-                    else
+                    else if (Tracker.More)
                     {
-                        while (Tracker.More)
-                        {
-                            Notice = $"正在加载 {Tracker.Loaded + 1} / {Tracker.BatchCount} 批";
-                            Changed?.Invoke();
-                            await Tracker.FillNext(ct);
-                            RemotePage = Tracker.Loaded;
-                            if (!all) break;
-                        }
+                        Progress();
+                        if (all) await Tracker.FillRemaining(ct, Progress);
+                        else await Tracker.FillNext(ct);
                     }
                     RetryPage = null;
                     Notice = "";
                 }
                 finally
                 {
+                    if (Tracker.Cache is { } cache)
+                        TrackerCache.Keep(cache, Tracker.Loaded - Tracker.CacheHits > previousReads);
                     Remote = Tracker.Snapshot();
                     RemotePage = Tracker.Loaded;
-                    More = Tracker.More;
+                    More = Tracker.Loaded > 0 && Tracker.More;
+                    if (all && Tracker.Counting && Tracker.Loaded > 0) RetryPage = null;
                 }
                 return;
             }
-            ICatalog catalog = catalogOverride ?? (ActiveSource == OsuAccount.Source
-                ? osuCatalog ??= new OsuCatalog(Osu) : new DirectCatalog());
+            var catalog = onlineCatalog ??= catalogOverride ?? (ActiveSource == OsuAccount.Source
+                ? new OsuCatalog(Osu) : new DirectCatalog());
+            var seen = Remote.Select(m => m.Key).ToHashSet();
+            int stalled = 0;
             do
             {
                 Notice = $"正在查询第 {RemotePage + 1} 批";
                 Changed?.Invoke();
-                var batch = await Task.Run(() => catalog.Page(f, RemotePage, ct), ct);
-                var seen = Remote.Select(m => m.Key).ToHashSet();
+                var batch = await Task.Run(() => catalog.Page(Applied, RemotePage, ct), ct);
+                ct.ThrowIfCancellationRequested();
                 int old = Remote.Count;
                 Remote.AddRange(batch.Maps.Where(m => seen.Add(m.Key)));
-                More = batch.More && (Remote.Count > old || batch.Maps.Count == 0);
+                if (Remote.Count > old) CatalogBatchEnds.Add(Remote.Count);
+                More = batch.More;
                 RemotePage++;
                 Notice = batch.Note;
-                if (batch.More && !More)
-                    Notice = "来源未提供更多不同结果";
+                // A cursor may advance even when every row overlaps the previous
+                // batch. Stop a stalled automatic read without treating it as EOF.
+                stalled = Remote.Count == old ? stalled + 1 : 0;
+                if (More && stalled >= 3)
+                {
+                    SearchInterrupted = true;
+                    Notice = "连续三批没有新谱面，已暂停，可继续加载";
+                    break;
+                }
                 if (all && More && RemotePage % 5 == 0)
                     Changed?.Invoke();
-            } while (all && More && !ct.IsCancellationRequested);
+            } while (More && (all || append && stalled > 0));
         }
-        catch (OperationCanceledException) { Notice = ct.IsCancellationRequested ? "已停止，保留已加载结果" : "网络超时，请重试"; }
-        catch (Exception e) { Notice = "搜索失败 · " + e.Message; Alert?.Invoke(Notice); }
-        finally { Searching = false; search.Dispose(); search = null; Changed?.Invoke(); }
+        catch (OperationCanceledException)
+        {
+            SearchInterrupted = true;
+            Notice = ct.IsCancellationRequested ? "已停止，保留已加载结果" : "网络超时，请重试";
+        }
+        catch (Exception e) { SearchInterrupted = true; Notice = "搜索失败 · " + e.Message; Alert?.Invoke(Notice); }
+        finally { Searching = CountingAll = false; search.Dispose(); search = null; Changed?.Invoke(); }
     }
     public IEnumerable<Chart> Source(string section) => section switch
     {
         "我的收藏" => Favorites,
         "本地谱库" => Index.Maps,
         "授权文件库" => Index.Maps.Where(c => c.Available),
+        "Mania Tracker" when Tracker is { Filtered: true } => Tracker.MatchingCharts(),
         _ => Remote
     };
     public bool SupportsDan(string section) => section == "Mania Tracker" ||

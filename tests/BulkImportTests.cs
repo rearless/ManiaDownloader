@@ -72,12 +72,14 @@ static class BulkImportTests
         await vm.Scan();
         File.WriteAllText(corrupt,"corrupt");
         var filter = new Filter { Include=["Jack"] };
-        var catalog = new Catalog(101);
+        var catalog = new Catalog(101) { Fail = 1 };
         await vm.Search(filter,"Mania Tracker",catalogOverride:catalog);
-        await vm.GoToTracker(4);
-        vm.Results = vm.Remote.ToList();
-        check(vm.Selected.Count == 0 && vm.More, "bulk starts with no checkboxes after a jump");
-        catalog.Fail = 1;
+        check(vm.More && !vm.SearchInterrupted && catalog.Calls.SequenceEqual([0]),
+            "ordinary browsing does not fetch a later batch until needed");
+        await vm.Search(filter,"Mania Tracker",append:true,all:true);
+        vm.Results = vm.Remote.Where(filter.Match).ToList();
+        check(vm.Selected.Count == 0 && vm.More && vm.Tracker is { Matched: 37, AvailablePages: 2, PageCount: 0 },
+            "bulk starts with unselected, partially loaded filtered results");
         try { await vm.ImportAllResults("Mania Tracker",default); throw new Exception("partial import committed"); }
         catch (IOException) { check(vm.Jobs.Count == 0 && launches.Count == 0 && vm.More,"failed middle page never commits partial results"); }
         catalog.Fail = -1;
@@ -90,7 +92,7 @@ static class BulkImportTests
         }
         vm.Jobs.Add(new Job { Map = new Chart { Set=34,Id=341 }, State="已保存", Output=saved });
         var report = await vm.ImportAllResults("Mania Tracker",default);
-        check(report.Groups == 38 && report.Matches == 76 && report.Skipped == 1 && !vm.More && catalog.Calls.SequenceEqual(new[]{0,2,1,1,1}),
+        check(report.Groups == 38 && report.Matches == 76 && report.Skipped == 1 && !vm.More && catalog.Calls.SequenceEqual(new[]{0,1,1,1,1,2}),
             "filters reapplied across all pages and installed set skipped");
         check(report.Items.All(j => j.Requested.Length == 2) && report.Items.Count == 37 &&
             report.Items.Any(j=>j.Map.Set==101) && vm.Jobs.Count==37, "one job per matching set, including last page");
@@ -127,6 +129,9 @@ static class BulkImportTests
         check(all.Waiting==120 && all.Matches==240 && direct.Calls.Count==3, "public catalog loads all pages regardless of partial selection");
         var large = new Catalog(5000);
         await fresh.Search(new Filter(),"Mania Tracker",catalogOverride:large);
+        await fresh.GoToTracker(208);
+        check(fresh.Tracker is { Current: 208, FirstMissing: 1 } && fresh.Selected.Count == 0,
+            "bulk import after a direct last-page jump starts with missing middle batches");
         var full = await fresh.ImportAllResults("Mania Tracker",default);
         check(full.Groups==5000 && full.Waiting==5000 && fresh.Jobs.Count==5000 && large.Calls.Count==105 &&
             fresh.Tracker!.PageCount==209 && fresh.Sent.Count==0,"209-page simulated search retains all 5000 missing sets once without fake submissions");

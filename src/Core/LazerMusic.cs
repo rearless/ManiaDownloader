@@ -29,6 +29,81 @@ internal static class LazerFiles
         string path = Path.Combine(root, "files", hash[..1], hash[..2], hash);
         return File.Exists(path) ? path : null;
     }
+
+    internal static string Normalize(string? name) => (name ?? "").Trim().Replace('\\', '/');
+
+    // Use the mapper's tags rather than guessing from the title or sending artwork off-device.
+    static readonly string[] illustrationTags =
+    [
+        "anime", "アニメ", "动画", "二次元", "vocaloid", "hatsune miku", "初音ミク", "touhou", "東方",
+        "visual novel", "galgame", "character song", "vtuber", "hololive", "nijisanji", "love live",
+        "bang dream", "idolmaster", "project sekai", "blue archive", "arknights", "genshin impact", "honkai"
+    ];
+
+    internal static string[] Backgrounds(string root, int limit, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (limit <= 0 || string.IsNullOrWhiteSpace(root) || !File.Exists(Path.Combine(root, "client.realm")) ||
+            !Directory.Exists(Path.Combine(root, "files"))) return [];
+
+        return Read(root, realm =>
+        {
+            token.ThrowIfCancellationRequested();
+            var sets = realm.DynamicApi.All("BeatmapSet").AsRealmCollection();
+            int count = sets.Count;
+            // Sample one set per randomised interval. Bound the work even for libraries
+            // full of deleted maps, missing backgrounds or shared cover files.
+            int samples = (int)Math.Min(count, 8L * limit);
+            var candidates = new List<(int Index, bool Illustrated)>(samples);
+            bool? hasTags = null;
+            for (int i = 0; i < samples; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                int first = (int)((long)i * count / samples);
+                int end = (int)((long)(i + 1) * count / samples);
+                int index = Random.Shared.Next(first, end);
+                var set = sets[index];
+                if (set.DynamicApi.Get<bool>("DeletePending")) continue;
+                var maps = set.DynamicApi.GetList<IRealmObjectBase>("Beatmaps");
+                if (maps.Count == 0) continue;
+                var meta = maps[0].DynamicApi.Get<IRealmObjectBase>("Metadata");
+                if (meta == null) continue;
+                hasTags ??= meta.ObjectSchema?.Any(p => p.Name == "Tags") == true;
+                string tags = hasTags.Value ? meta.DynamicApi.Get<string>("Tags") ?? "" : "";
+                candidates.Add((index, illustrationTags.Any(t => tags.Contains(t, StringComparison.OrdinalIgnoreCase))));
+            }
+            var paths = new List<string>(Math.Min(limit, samples));
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var candidate in candidates.Shuffle().OrderByDescending(c => c.Illustrated))
+            {
+                token.ThrowIfCancellationRequested();
+                var set = sets[candidate.Index];
+                names.Clear();
+                foreach (var map in set.DynamicApi.GetList<IRealmObjectBase>("Beatmaps"))
+                {
+                    token.ThrowIfCancellationRequested();
+                    var meta = map.DynamicApi.Get<IRealmObjectBase>("Metadata");
+                    string name = Normalize(meta?.DynamicApi.Get<string>("BackgroundFile"));
+                    if (Path.GetExtension(name).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".webp" or ".bmp" or ".gif")
+                        names.Add(name);
+                }
+                if (names.Count == 0) continue;
+                foreach (var file in set.DynamicApi.GetList<IRealmObjectBase>("Files"))
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (names.Contains(Normalize(file.DynamicApi.Get<string>("Filename"))) &&
+                        PathFor(root, file) is string path && seen.Add(path))
+                    {
+                        paths.Add(path);
+                        break;
+                    }
+                }
+                if (paths.Count == limit) break;
+            }
+            return paths.ToArray();
+        });
+    }
 }
 
 internal sealed record MusicTrack(string Title, string Artist, string Difficulty, string Audio, string Extension,
@@ -52,7 +127,6 @@ internal sealed record LazerMusic(MusicFolder All, MusicFolder[] Collections)
             var maps = new Dictionary<string, MusicTrack>(StringComparer.OrdinalIgnoreCase);
             var online = new Dictionary<string, MusicTrack>(StringComparer.OrdinalIgnoreCase);
             int missing = 0;
-            static string Normalize(string? name) => (name ?? "").Trim().Replace('\\', '/');
             static string Prefer(string? unicode, string? latin, string fallback) =>
                 !string.IsNullOrWhiteSpace(unicode) ? unicode : !string.IsNullOrWhiteSpace(latin) ? latin : fallback;
 
@@ -62,14 +136,14 @@ internal sealed record LazerMusic(MusicFolder All, MusicFolder[] Collections)
                 if (set.DynamicApi.Get<bool>("DeletePending")) continue;
                 var files = new Dictionary<string, IRealmObjectBase>(StringComparer.OrdinalIgnoreCase);
                 foreach (var file in set.DynamicApi.GetList<IRealmObjectBase>("Files"))
-                    files[Normalize(file.DynamicApi.Get<string>("Filename"))] = file;
+                    files[LazerFiles.Normalize(file.DynamicApi.Get<string>("Filename"))] = file;
                 string? Resolve(string name) => name.Length > 0 && files.TryGetValue(name, out var file)
                     ? LazerFiles.PathFor(root, file) : null;
 
                 foreach (var map in set.DynamicApi.GetList<IRealmObjectBase>("Beatmaps"))
                 {
                     var meta = map.DynamicApi.Get<IRealmObjectBase>("Metadata");
-                    string name = Normalize(meta?.DynamicApi.Get<string>("AudioFile"));
+                    string name = LazerFiles.Normalize(meta?.DynamicApi.Get<string>("AudioFile"));
                     if (meta == null || !ReplaySource.AudioType(name) || Resolve(name) is not string audio)
                     {
                         missing++;
@@ -79,7 +153,7 @@ internal sealed record LazerMusic(MusicFolder All, MusicFolder[] Collections)
                     string display = Prefer(meta.DynamicApi.Get<string>("TitleUnicode"), title, Path.GetFileNameWithoutExtension(name));
                     string by = Prefer(meta.DynamicApi.Get<string>("ArtistUnicode"), artist, "未知曲师");
                     string difficulty = map.DynamicApi.Get<string>("DifficultyName") ?? "";
-                    string? cover = Resolve(Normalize(meta.DynamicApi.Get<string>("BackgroundFile")));
+                    string? cover = Resolve(LazerFiles.Normalize(meta.DynamicApi.Get<string>("BackgroundFile")));
                     var song = new MusicTrack(display, by, difficulty, audio, Path.GetExtension(name).ToLowerInvariant(),
                         cover, $"{display} {title} {by} {artist} {difficulty}");
                     library.TryAdd(audio, song);

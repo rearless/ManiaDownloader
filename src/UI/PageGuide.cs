@@ -166,7 +166,7 @@ public partial class MainView
     {
         if (guide != null || bulkStop != null || preview != null) return;
         var (page, key, icon) = sidebarItems.Single(item => item.Page == (settingsPanel == null ? tab : 6));
-        if (automatic && (!onboarding.Automatic || onboarding.Seen.Contains(key))) return;
+        if (automatic && (page == SearchPage || !onboarding.Automatic || onboarding.Seen.Contains(key))) return;
         var steps = GuideSteps(key);
         if (steps.Length == 0) return;
 
@@ -179,7 +179,8 @@ public partial class MainView
             host.IsHitTestVisible = true;
             if (previousFocus is UIElement { IsVisible: true } target) target.Focus();
             else if (settingsPanel != null) settingsPanel.Categories.Focus();
-            else if (tab == 0) keyword.Focus();
+            else if (tab == SearchPage) officialQuery?.Focus();
+            else if (tab == FilterPage) keyword.Focus();
             else host.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
             onboarding.Seen.Add(key);
             onboarding.Automatic = show;
@@ -192,11 +193,14 @@ public partial class MainView
     GuideStep[] GuideSteps(string key) => key switch
     {
         "search" => [
+            new("OfficialSearchBar", "搜索 osu! 官网", "输入歌名、曲师或谱师，按回车搜索。首次搜索需要连接 osu! 账号。要按键数、星数或键型选谱，打开「谱面筛选」。")
+        ],
+        "filters" => [
             new("PageActions", "选择谱面来源", vm.Osu.Connected
                 ? $"已连接 {vm.Osu.Username}。在「数据源」中选择「osu! 官网」查找在线谱面，或选择「本地谱库」练习已有的歌。"
                 : "「公开目录」无需登录。连接账号后可以切换到「osu! 官网」。想练习已有的歌，就选「本地谱库」。"),
-            new("Filters", "缩小练习范围", "选 4K 或 7K，填入星数范围，点「搜索」。想专练一种键型，左键点标签即可包含它，右键点则排除。"),
-            new("Charts", "挑选喜欢的难度", "点爱心左边的播放键试听，再点一次停止。单击谱面选中，按住 Ctrl 多选，双击查看详情。点爱心加入「我的收藏 → 爱心谱面」。"),
+            new("Filters", "缩小练习范围", "选 4K 或 7K，展开「星数 / 键型」设置星数和 BPM。左键包含键型，右键排除，按回车搜索。"),
+            new("Charts", "挑选喜欢的难度", "单击选中，按住 Ctrl 多选，双击查看详情。点播放键试听，再点一次停止。宽窗口右侧可以切歌，点爱心加入收藏。"),
             new("Selection", "下载选中的谱面", "点「下载所选」选择来源和保存位置，也可以选择下载后导入 lazer。「全部导入」会处理所有匹配页。")
         ],
         "pp" => [
@@ -205,7 +209,7 @@ public partial class MainView
             new("PpList", "读懂推荐结果", "预测 PP 是这张图的预估表现分，期望涨幅还会考虑现有成绩。双击查看详情，勾选后可以批量下载。")
         ],
         "queue" => [
-            new("TaskList", "查看每组谱面的进度", "从搜谱页加入的任务会列在这里。同一谱面组的难度会合并显示。下载失败时可以重试或换源。"),
+            new("TaskList", "查看每组谱面的进度", "从「谱面搜索」或「谱面筛选」加入的任务会列在这里。同一谱面组的难度会合并显示。下载失败时可以重试或换源。"),
             new("Acquisition", "补齐待获取的谱包", "点「下载谱包」选择下载源。已经用浏览器下载了 .osz？选择接收目录，软件会自动匹配队列中的谱面。"),
             new("TaskTools", "控制队列和导入", "用「全部暂停」和「全部继续」控制任务。也可以点「选择 .osz 导入」，把本机已有的谱包发送给 lazer。")
         ],
@@ -220,7 +224,7 @@ public partial class MainView
             new("MusicControls", "控制播放", "用空格播放或暂停，拖动进度条跳转。点播放模式可切换循环和随机。切到其他页面或最小化后仍会播放。")
         ],
         "favorites" => [
-            new("Charts", "收藏想练的难度", "在搜谱或推荐结果中点爱心，就能在这里找到它。再次点爱心即可移出收藏，已下载的文件会保留。"),
+            new("Charts", "收藏想练的难度", "在「谱面筛选」或推荐结果中点爱心，就能在这里找到它。再次点爱心即可移出收藏，已下载的文件会保留。"),
             new("Filters", "在收藏里筛选", "输入歌名或选择键数，点「搜索」。如果收藏的歌没有出现，点「重置」清除其他条件，再检查键数。"),
             new("Selection", "抽一组今天的练习", "在底部填入谱面组数，点「随机选」。确认选中范围后，可以下载所选谱包或加入队列。")
         ],
@@ -234,7 +238,7 @@ public partial class MainView
         ],
         "settings" => [
             new("Categories", "按用途查找设置", "在「账号」管理官网授权和 Tracker 密钥，在「游戏目录」指定 lazer。想调整主题或隐藏不用的模块，打开「外观」或「侧栏管理」。"),
-            new("Body", "调整当前分类", "切换分类会保留正在编辑的内容。「常规」可以修改默认搜索源、启动扫描和自动导入等选项。"),
+            new("Body", "调整当前分类", "切换分类会保留正在编辑的内容。「常规」可以修改谱面筛选的数据源、启动扫描和自动导入等选项。"),
             new("Save", "保存更改", "点「保存设置」或按 Ctrl+S 应用修改。按 Esc 可返回原页面，有未保存的更改时会先询问。")
         ],
         "tracker" => [
@@ -259,7 +263,7 @@ public partial class MainView
         "replay" => [
             new("LocalReplays", "载入一段回放", "点「扫描」查找本机记录，按曲名或玩家筛选。也可以把 .osr 拖入页面，缺少谱面时再补选 .osu 或 .osz。"),
             new("Playback", "预览和定位", "空格播放或暂停，F11 全屏，左右键跳转 5 秒。点「自定义画面」勾选要显示的内容。按 Ctrl+O 调整亮度、卷速、ACC 算法和导出音量。"),
-            new("ExportOptions", "换皮肤并导出视频", "点「皮肤」选择 lazer 皮肤或打开 .osk、skin.ini。选好分辨率和帧率后点「导出 MP4」。视频会按顺序导出，期间可以继续换谱。导出需要 FFmpeg。")
+            new("ExportOptions", "导出视频和封面", "选好皮肤、分辨率和帧率后，点「导出录制」预览并选择封面风格。每个文件夹包含 MP4 和 16:9、4:3 两张封面。导出需要 FFmpeg，排队期间可以继续换谱。")
         ],
         _ => []
     };

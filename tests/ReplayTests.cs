@@ -143,6 +143,7 @@ static class ReplayTests
             Math.Abs(mirrored.Duration - 4320) < .01, "stable DT, lazer custom rate, mirrored lanes and real-time duration");
         var auto = new ReplayTimeline(source, null);
         check(auto.Strikes.All(s => s.Error == 0) && auto.KeysAt(1240) == 6 && auto.KeysAt(2000) == 1, "auto preview plays notes and releases holds");
+        CheckRecording(dir, t, auto, check);
         CheckJudgement(source, replay, check);
         CheckImmersiveCounts(source, replay, check);
         var skinPaths = SkinTests.External(dir);
@@ -174,7 +175,11 @@ static class ReplayTests
             byte game = Blue(3900);
             check(Math.Abs(game - 139 * brightness / 100d) <= 1 && Blue(900) == 139,
                 $"gameplay dim and seeking back to the cover at {brightness}% brightness");
+            byte reveal = Blue(illustratedTimeline.Results + 120);
+            check((brightness == 100 ? reveal == game : reveal > game && reveal < 139) &&
+                Blue(illustratedTimeline.Results + 550) == 139, $"results reveal the cover smoothly from {brightness}% gameplay brightness");
         }
+        CheckSceneFrames(illustratedTimeline, check);
         CheckLayers(illustratedTimeline, skinPaths, check);
         File.WriteAllText(illustrated, File.ReadAllText(illustrated).Replace("cover.png", "../cover.png"));
         using var unsafePath = ReplaySource.Open(illustrated, null, "", default, visuals: true);
@@ -201,6 +206,38 @@ static class ReplayTests
         check(failed, "non-mania replay rejected");
         source.Dispose();
         check(!File.Exists(source.Audio), "archive audio cleaned up");
+    }
+
+    static void CheckSceneFrames(ReplayTimeline timeline, Action<bool,string> check)
+    {
+        var plain = new ReplayTimeline(timeline.Source with { Background = null }, null, scenes: true);
+        var visible = new ReplayPresentation { Parts = ReplayPart.Background | ReplayPart.Scenes, Brightness = 100 };
+        ReplayCanvas Surface(ReplayTimeline t, ReplayPresentation p) => new(t, 640, 360, new ReplayOptions { Presentation = p });
+        using var canvas = Surface(timeline, visible);
+        foreach (var (part, time) in new[] { (ReplayPart.Intro, timeline.Intro / 2), (ReplayPart.Results, timeline.Results + 950) })
+        {
+            byte[] Frame(ReplayCanvas surface, ReplayPlacement? placement = null)
+            {
+                surface.Draw(time, previewPositions: placement is { } p ? visible.Positions.Add(part, p) : null);
+                using var pixels = new MemoryStream(surface.Size);
+                surface.WriteFrame(pixels);
+                return pixels.ToArray();
+            }
+            var reference = Frame(canvas);
+            using var dark = Surface(timeline, visible with { Parts = ReplayPart.Background | part, Brightness = 0 });
+            check(reference.SequenceEqual(Frame(dark)), $"{part} alone keeps its illustration at zero gameplay brightness");
+
+            using var hidden = Surface(timeline, visible with { Parts = part });
+            using var noArt = Surface(plain, visible with { Parts = part });
+            var without = Frame(hidden);
+            check(!reference.SequenceEqual(without) && without.SequenceEqual(Frame(noArt)),
+                $"{part} uses artwork only when the background is enabled");
+
+            var moved = Frame(canvas, new ReplayPlacement(460, 320, .65f));
+            canvas.Draw(timeline.Intro + 500);
+            check(!reference.SequenceEqual(moved) && reference.SequenceEqual(Frame(canvas)),
+                $"{part} moves as a group and returns to the same frame after seeking");
+        }
     }
 
     static void CheckLayers(ReplayTimeline timeline, string[] skins, Action<bool,string> check)
@@ -411,6 +448,35 @@ static class ReplayTests
             "all six judgement weights, including misses, contribute to both ACC formulas");
     }
 
+    static void CheckRecording(string dir, ReplayTimeline replay, ReplayTimeline auto, Action<bool,string> check)
+    {
+        string path = Path.Combine(dir, "recording.osu");
+        File.WriteAllText(path, Chart.Replace("Title:Motion Study", "Title:Motion Study\nTitleUnicode:月明かり\nArtistUnicode:曲師"));
+        using var source = ReplaySource.Open(path, null, "", default);
+        check(source.CoverTitle == "月明かり" && source.CoverArtist == "曲師" && source.Chart.Title == "Motion Study" &&
+            replay.Source.CoverTitle == "Motion Study" && replay.Source.CoverArtist == "Local Demo",
+            "cover uses original language metadata when available without changing the chart title");
+        var special = new ReplayTimeline(auto.Source with { Chart = auto.Chart with { Title = "CON.live: 4/3?" } }, null);
+        string name = ReplayRecording.FolderName(special);
+        check(ReplayRecording.ValidName(name) && !ReplayRecording.ValidName("NUL.test") &&
+            !ReplayRecording.ValidName("..") && !ReplayRecording.ValidName(@"dir\file"),
+            "generated recording names are safe even for reserved devices and path characters");
+        check(ReplayRecording.AvailableFolder(path, [(path + " (2)").ToUpperInvariant()]) == path + " (3)",
+            "folder numbering skips existing files and pending jobs without regard to case");
+        check(ReplayCover.Grade(auto, 1) == "AUTO" && ReplayCover.Grade(replay, 1) == "SS" &&
+            ReplayCover.Grade(replay, .999999) == "S" && ReplayCover.Grade(replay, .95) == "A",
+            "cover distinguishes autoplay and evaluates the grade before display rounding");
+        using var prism = ReplayCover.Render(special, new(), ReplayCoverStyle.Prism, null, 1440);
+        using var glow = ReplayCover.Render(special, new(), ReplayCoverStyle.Glow, null, 1440);
+        check(prism.GetPixel(1200, 50) == glow.GetPixel(1200, 50) &&
+            !prism.GetPixelSpan().SequenceEqual(glow.GetPixelSpan()),
+            "both layouts work on the same gradient fallback without artwork");
+        var longTitle = new ReplayTimeline(auto.Source with { Chart = auto.Chart with
+            { Title = string.Concat(Enumerable.Repeat("星空 🌙 / Night sky ", 40)) } }, null);
+        using var wrapped = ReplayCover.Render(longTitle, new(), ReplayCoverStyle.Prism, null, 1440);
+        check(!wrapped.GetPixelSpan().SequenceEqual(prism.GetPixelSpan()), "long multilingual cover titles fit the narrow layout");
+    }
+
     static IEnumerable<DependencyObject> Tree(DependencyObject root)
     {
         yield return root;
@@ -471,8 +537,24 @@ static class ReplayTests
                 {
                     try
                     {
-                        Click("回放渲染");
+                        Click("更多功能");
+                        Click("回放录制");
                         var view = window.ReplayView!;
+                        async Task<string> ExportRecording(string name)
+                        {
+                            string folder = Path.Combine(store.Root, name);
+                            await view.ExportTo(folder);
+                            string video = Path.Combine(folder, "回放.mp4");
+                            check(File.Exists(video) && new FileInfo(video).Length > 1000 &&
+                                Directory.EnumerateFileSystemEntries(folder).Count() == 3,
+                                $"{name} exports a recording folder with a video and two covers");
+                            foreach (var (file, width) in new[] { ("封面-16x9.png", 1920), ("封面-4x3.png", 1440) })
+                            {
+                                using var cover = SkiaSharp.SKBitmap.Decode(Path.Combine(folder, file));
+                                check(cover?.Width == width && cover.Height == 1080, $"{name} {file} decodes at {width}x1080");
+                            }
+                            return video;
+                        }
                         Button Control(string caption) => Tree(view).OfType<Button>()
                             .Single(b => Tree(b).OfType<TextBlock>().Any(t => t.Text == caption));
                         void CaptureDialog(Window dialog, string name)
@@ -491,7 +573,7 @@ static class ReplayTests
                             using var output = File.Create(Path.Combine(store.Root, name + ".png"));
                             encoder.Save(output);
                         }
-                        void Customize(Action<Window> edit)
+                        void Customize(Action<Window> edit, string button = "自定义画面")
                         {
                             Exception? error = null;
                             _ = window.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, new Action(() =>
@@ -501,7 +583,7 @@ static class ReplayTests
                                 catch (Exception e) { error = e; }
                                 finally { if (dialog.IsVisible) dialog.Close(); }
                             }));
-                            Click("自定义画面");
+                            Click(button);
                             if (error != null) throw error;
                         }
                         static CheckBox Option(Window dialog, string name) => Tree(dialog).OfType<CheckBox>()
@@ -530,7 +612,7 @@ static class ReplayTests
                             await Task.Delay(100);
                             window.UpdateLayout();
                             var fps = Control("60 fps");
-                            var export = Control("导出 MP4");
+                            var export = Control("导出录制");
                             var options = Tree(view).OfType<FrameworkElement>().Single(x => x.Name == "ExportOptions");
                             var right = fps.TranslatePoint(new Point(fps.ActualWidth, 0), options).X;
                             check(fps.ActualWidth >= 96 && fps.TranslatePoint(new Point(), options).X >= 0 &&
@@ -612,6 +694,26 @@ static class ReplayTests
                         await Capture("results");
                         view.Seek(sampleTime);
                         await Capture("replay");
+                        Customize(dialog =>
+                        {
+                            BitmapSource[] Covers() => Tree(dialog).OfType<Image>().Select(i => (BitmapSource)i.Source).ToArray();
+                            var first = Covers();
+                            CaptureDialog(dialog, "prism");
+                            ChooseButton(dialog, "大字辉光");
+                            CaptureDialog(dialog, "glow");
+                            var second = Covers();
+                            check(first.Length == 2 && first[0].PixelWidth * 9 == first[0].PixelHeight * 16 &&
+                                first[1].PixelWidth * 3 == first[1].PixelHeight * 4 &&
+                                second.Zip(first).All(pair => pair.First != pair.Second),
+                                "export dialog previews both aspect ratios and redraws both when style changes");
+                            var name = Tree(dialog).OfType<TextBox>().Single();
+                            check(name.Text == "Motion Study - Player 01", "recording folder defaults to title and player");
+                            name.Text = "../invalid";
+                            ChooseButton(dialog, "开始导出");
+                            check(dialog.IsVisible && !view.Exporting, "invalid folder names stay in the export dialog");
+                            ChooseButton(dialog, "取消");
+                        }, "导出录制");
+                        check(!view.Exporting && playhead.Value == sampleTime, "cancelling export setup preserves the replay");
                         Customize(dialog =>
                         {
                             check(Option(dialog, "分数").IsChecked == true && Option(dialog, "判定次数").IsChecked == true,
@@ -731,7 +833,7 @@ static class ReplayTests
                             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                         Task WaitForSkin(string name) => WaitFor(() => view.ActiveSkin == name &&
                             Tree(view).OfType<Button>().Any(b => b.IsEnabled && b.IsVisible &&
-                                Tree(b).OfType<TextBlock>().Any(t => t.Text == "导出 MP4")));
+                                Tree(b).OfType<TextBlock>().Any(t => t.Text == "导出录制")));
                         var skinPanel = Tree(view).OfType<Border>().Single(b => b.Name == "ReplaySkins");
                         Task WaitForRows() => WaitFor(() => Tree(skinPanel).OfType<TextBlock>()
                             .Any(t => t.Text == names[0] && t.IsVisible));
@@ -757,7 +859,7 @@ static class ReplayTests
                             dialogOpened &= Tree(dialog).OfType<TextBlock>().Any(t => t.Text.Contains("透明度为 100%"));
                             dialog.Close();
                         }));
-                        Select("渲染设置");
+                        Select("录制设置");
                         check(dialogOpened && store.Read("replay-presentation-v1", new ReplayPresentation()).HudTransparency == 0,
                             "render settings expose video encoding options and discard uncommitted changes");
                         bool changed = false;
@@ -784,7 +886,7 @@ static class ReplayTests
                             CaptureDialog(dialog, "render-settings");
                             Choose("应用");
                         }));
-                        Select("渲染设置");
+                        Select("录制设置");
                         var applied = store.Read("replay-presentation-v1", new ReplayPresentation());
                         check(changed && applied is { Brightness: 82, ScrollSpeed: 22.5, LaneTransparency: 55, HudTransparency: 30,
                             ComboTransparency: 15, JudgementTransparency: 25, Accuracy: ReplayAccuracy.Lazer } &&
@@ -805,13 +907,13 @@ static class ReplayTests
                         Select(names[0]);
                         await WaitForSkin(names[0]);
                         await Capture("skin-a");
-                        var videoA = view.ExportTo(Path.Combine(store.Root, "skin-a.mp4"));
+                        var videoA = ExportRecording("skin-a");
                         check(!Control("清空等待").IsEnabled, "running export alone cannot clear waiting jobs");
                         Select(names[1]);
                         await WaitForSkin(names[1]);
                         await Capture("skin-b");
                         check(Math.Abs(playhead.Value - sampleTime) < 1, "skin selection preserves the paused frame");
-                        var videoB = view.ExportTo(Path.Combine(store.Root, "skin-b.mp4"));
+                        var videoB = ExportRecording("skin-b");
                         check(Control("清空等待").IsEnabled, "queued export enables clearing waiting jobs");
                         check(view.Exporting, "skin exports can queue without disabling replay selection");
                         Select("完成");
@@ -838,7 +940,7 @@ static class ReplayTests
                         view.ChangePresentation(playback with { Parts = ReplayPart.Track, Encoder = VideoEncoder.CPU });
                         view.Seek(SkinTests.FrameTime);
                         await Capture("skin-seven");
-                        await view.ExportTo(Path.Combine(store.Root, "skin-seven.mp4"));
+                        await ExportRecording("skin-seven");
                         var analysis = ReplayPart.Track | ReplayPart.Analysis | ReplayPart.Song | ReplayPart.Counts | ReplayPart.Combo;
                         view.ChangePresentation(playback with { Parts = analysis, Encoder = VideoEncoder.CPU,
                             Positions = playback.Positions.Add(ReplayPart.Track, new(485, 375, .8f))
@@ -847,14 +949,14 @@ static class ReplayTests
                             store.Read("replay-presentation-v1", new ReplayPresentation()).Parts == analysis,
                             "7K analysis and live counts together keep the playhead and store the selection");
                         await Capture("seven-analysis");
-                        await view.ExportTo(Path.Combine(store.Root, "seven-analysis.mp4"));
+                        await ExportRecording("seven-analysis");
                         await Task.Run(() => SkinTests.CheckExports(store.Root, check, SkinTests.FrameTime, "skin-seven", "seven-analysis"));
                         view.ChangePresentation(playback);
                         await view.Open(path, null);
                         check(view.ActiveSkin == names[1] && Guid.TryParse(store.Read("replay-skin-v1", ""), out _), "selected skin is restored on next replay");
                         view.Seek(1620);
                         Click("本地谱库");
-                        Click("回放渲染");
+                        Click("回放录制");
                         check(view.Current != null, "navigating away keeps replay loaded");
                         window.WindowState = WindowState.Normal;
                         window.Width = 780;
@@ -872,10 +974,32 @@ static class ReplayTests
                         check(store.Read("replay-skin-v1", "missing") == "", "both built-in palettes remain selectable");
                         await Capture("small");
                         check(window.ActualWidth < 800 && playhead.ActualWidth >= 70 && volume.ActualWidth >= 70 && Tree(view).OfType<Button>().Any(b => b.IsVisible &&
-                            Tree(b).OfType<TextBlock>().Any(t => t.Text == "导出 MP4")), "compact window retains export action");
-                        string output = Path.Combine(store.Root, "sample.mp4");
-                        await view.ExportTo(output);
-                        check(File.Exists(output) && new FileInfo(output).Length > 1000, "MP4 exported via UI");
+                            Tree(b).OfType<TextBlock>().Any(t => t.Text == "导出录制")), "compact window retains export action");
+                        store.Save("replay-recording", new { Directory = store.Root, Style = ReplayCoverStyle.Prism });
+                        string previous = Directory.CreateDirectory(Path.Combine(store.Root, "sample")).FullName;
+                        File.WriteAllText(Path.Combine(previous, "keep.txt"), "preserve");
+                        BitmapSource? expectedPreview = null;
+                        Customize(dialog =>
+                        {
+                            ChooseButton(dialog, "大字辉光");
+                            expectedPreview = (BitmapSource)Tree(dialog).OfType<Image>().Single(i => i.Name == "WideCover").Source;
+                            Tree(dialog).OfType<TextBox>().Single().Text = "sample";
+                            ChooseButton(dialog, "开始导出");
+                        }, "导出录制");
+                        await WaitFor(() => !view.Exporting);
+                        string result = previous + " (2)";
+                        check(File.ReadAllText(Path.Combine(previous, "keep.txt")) == "preserve" &&
+                            Directory.EnumerateFileSystemEntries(previous).Count() == 1 &&
+                            Directory.EnumerateFileSystemEntries(result).Count() == 3 &&
+                            new FileInfo(Path.Combine(result, "回放.mp4")).Length > 1000 &&
+                            Control("打开目录").ToolTip as string == result,
+                            "dialog exports to a numbered folder and opens the actual destination");
+                        using (var saved = SkiaSharp.SKBitmap.Decode(Path.Combine(result, "封面-16x9.png")))
+                        {
+                            var pixels = new byte[saved.ByteCount];
+                            expectedPreview!.CopyPixels(pixels, saved.RowBytes, 0);
+                            check(saved.GetPixelSpan().SequenceEqual(pixels), "glow PNG matches the selected cover preview pixel for pixel");
+                        }
                         string exe = ReplayVideo.Locate()!;
                         string old = Path.Combine(store.Root, "old.mp4");
                         File.WriteAllText(old, "preserve");
@@ -887,6 +1011,25 @@ static class ReplayTests
                         }
                         catch (OperationCanceledException) { }
                         check(stop.IsCancellationRequested && File.ReadAllText(old) == "preserve" && !Directory.EnumerateFiles(store.Root, "*.part.mp4").Any(), "cancellation keeps original and deletes partial output");
+                        using var cancelFolder = new CancellationTokenSource();
+                        try
+                        {
+                            await Task.Run(() => ReplayRecording.Export(exe, view.Current!, new(720, 30), null, previous,
+                                ReplayCoverStyle.Prism, new CancelProgress(cancelFolder), cancelFolder.Token));
+                        }
+                        catch (OperationCanceledException) { }
+                        check(cancelFolder.IsCancellationRequested && File.Exists(Path.Combine(previous, "keep.txt")) &&
+                            !Directory.Exists(previous + " (3)") && !Directory.EnumerateDirectories(store.Root, ".mania-*.part").Any(),
+                            "cancelling a recording leaves neither a partial folder nor a replacement");
+                        bool failedRecording = false;
+                        try
+                        {
+                            await ReplayRecording.Export(exe, view.Current!, new(1, 30), null, previous, ReplayCoverStyle.Glow, null, default);
+                        }
+                        catch (ArgumentException) { failedRecording = true; }
+                        check(failedRecording && !Directory.Exists(previous + " (3)") &&
+                            !Directory.EnumerateDirectories(store.Root, ".mania-*.part").Any(),
+                            "a failed encoder leaves no partial recording directory");
                         string md5 = view.Current!.Chart.ReplayMd5;
                         await view.Open(null, pack, md5);
                         check(view.Current?.Recording == null, "Auto demonstration can replace a loaded replay");
@@ -908,25 +1051,20 @@ static class ReplayTests
                         check(view.PreviewLevels == (.2, .1), "music and hit volumes survive skin and replay changes");
                         var mix = new ReplayPresentation { Scenes = false, AudioDelay = 320 };
                         view.ChangePresentation(mix);
-                        string reference = Path.Combine(store.Root, "full-volume.mp4");
-                        var fullMix = view.ExportTo(reference);
+                        var fullMix = ExportRecording("full-volume");
                         volume.Value = 0;
                         view.ChangePresentation(mix with { MusicVolume = 50, HitVolume = 25 });
                         check(view.PreviewLevels == (0d, 0d), "zero preview volume silences both players");
-                        string mixed = Path.Combine(store.Root, "keys-music.mp4");
-                        await Task.WhenAll(fullMix, view.ExportTo(mixed));
-                        check(File.Exists(mixed) && new FileInfo(mixed).Length > 1000, "skin audio and delayed music export with intro disabled");
-                        var original = DecodeMix(exe, reference);
-                        var adjusted = DecodeMix(exe, mixed);
+                        var mixes = await Task.WhenAll(fullMix, ExportRecording("keys-music"));
+                        var original = DecodeMix(exe, mixes[0]);
+                        var adjusted = DecodeMix(exe, mixes[1]);
                         check(Math.Abs(adjusted.Music / original.Music - .5) < .06 && Math.Abs(adjusted.Hits / original.Hits - .25) < .06,
                             "queued MP4s retain independent music and hit levels without preview gain");
                         string noMusic = Path.Combine(dir, "no-music.osu");
                         File.WriteAllText(noMusic, Chart.Replace("test.wav", "absent.wav"));
                         await view.Open(null, noMusic);
-                        string keys = Path.Combine(store.Root, "keys-only.mp4");
-                        await view.ExportTo(keys);
-                        check(Tree(view).OfType<TextBlock>().Any(t => t.Text == "仅键音") &&
-                            File.Exists(keys) && new FileInfo(keys).Length > 1000, "key-only export works without a music file");
+                        await ExportRecording("keys-only");
+                        check(Tree(view).OfType<TextBlock>().Any(t => t.Text == "仅键音"), "key-only export works without a music file");
                         done.TrySetResult();
                     }
                     catch (Exception e) { done.TrySetException(e); }

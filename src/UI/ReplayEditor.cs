@@ -33,13 +33,11 @@ internal sealed class ReplayEditor : FrameworkElement
 
     void Pick()
     {
-        var menu = new ContextMenu { PlacementTarget = picker, Background = B(Ui.Panel), BorderBrush = B(Line),
-            Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        var menu = new PopupMenu(picker);
         foreach (var region in Regions.OrderBy(r => r.Part))
         {
             var part = region.Part;
-            var item = new MenuItem { Header = labels[part], Foreground = B(Light), Background = B(Ui.Panel),
-                Padding = M(8, 5, 8, 5), IsChecked = part == Selected };
+            var item = new MenuItem { Header = labels[part], IsChecked = part == Selected };
             item.Click += (_, _) => { Select(part); Focus(); };
             menu.Items.Add(item);
         }

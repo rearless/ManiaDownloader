@@ -4,7 +4,8 @@ internal sealed partial class ReplayPage
 {
     // Snapshot the decoded timeline and immutable artwork. The UI can load a different
     // replay immediately. Preview and queued exports share the PCM file until last use.
-    sealed record VideoJob(string Path, string Exe, ReplayTimeline Timeline, ReplayOptions Options, string? Audio, string? Hits)
+    sealed record VideoJob(string Path, string Exe, ReplayTimeline Timeline, ReplayOptions Options,
+        ReplayCoverStyle Style, string? Audio, string? Hits)
     {
         internal TaskCompletionSource Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
@@ -14,7 +15,7 @@ internal sealed partial class ReplayPage
     DockPanel exportStatus = null!;
     Button clearWaiting = null!;
     CancellationTokenSource? encoding;
-    Task? encoderTask;
+    Task<string>? encoderTask;
 
     DockPanel ExportStatus()
     {
@@ -24,19 +25,15 @@ internal sealed partial class ReplayPage
         return exportStatus;
     }
 
-    internal Task ExportTo(string path)
+    internal Task ExportTo(string path, ReplayCoverStyle style = ReplayCoverStyle.Prism)
     {
         if (disposed || operation != null || ffmpeg == null || timeline == null) return Task.CompletedTask;
-        if (exports.Any(q => string.Equals(q.Path, path, StringComparison.OrdinalIgnoreCase)))
-        {
-            Notify("该文件已在导出队列中，请换一个文件名。", true);
-            return Task.CompletedTask;
-        }
-        var job = new VideoJob(path, ffmpeg, timeline, settings, wave, effects);
+        path = ReplayRecording.AvailableFolder(path, exports.Select(q => q.Path));
+        var job = new VideoJob(path, ffmpeg, timeline, settings, style, wave, effects);
         exports.Add(job);
         clearWaiting.IsEnabled = exports.Count > 1;
         if (exports.Count == 1) _ = ProcessExports();
-        else Notify($"已加入队列，前面还有 {exports.Count - 1} 段视频。");
+        else Notify($"已加入队列，前面还有 {exports.Count - 1} 项录制。");
         return job.Done.Task;
     }
 
@@ -73,14 +70,16 @@ internal sealed partial class ReplayPage
             var progress = new Progress<double>(fraction =>
             {
                 if (encoding != stop || disposed) return;
-                writing.Text = $"{fraction:P0}   ·   {codec}   ·   {o.Height}p{o.Fps}   ·   等待 {exports.Count - 1}   ·   {name}";
+                writing.Text = fraction >= .99 ? "正在保存视频和封面  " + name :
+                    $"{fraction:P0}   ·   {codec}   ·   {o.Height}p{o.Fps}   ·   等待 {exports.Count - 1}   ·   {name}";
             });
             try
             {
-                encoderTask = Task.Run(() => ReplayVideo.Export(job.Exe, job.Timeline, o, job.Audio, job.Path, progress, stop.Token, selected, job.Hits));
-                await encoderTask;
-                output = job.Path;
-                Notify($"已保存  {name}   ·   {codec}");
+                encoderTask = Task.Run(() => ReplayRecording.Export(job.Exe, job.Timeline, o, job.Audio,
+                    job.Path, job.Style, progress, stop.Token, selected, job.Hits));
+                output = await encoderTask;
+                folder.ToolTip = output;
+                Notify($"已保存视频和两张封面   ·   {Path.GetFileName(output)}");
             }
             catch (OperationCanceledException) { Notify("已取消  " + name); }
             catch (Exception e) { failures.Add(name + "  " + e.Message); }

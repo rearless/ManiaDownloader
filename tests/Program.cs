@@ -55,6 +55,7 @@ if (args.Contains("--music-ui"))
 if (args.Contains("--preview-ui"))
 {
     Console.WriteLine("Song preview UI | " + root);
+    await OnlinePreviewTests.Core(store, Check);
     await PreviewTests.Run(store, Check).WaitAsync(TimeSpan.FromSeconds(30));
     return;
 }
@@ -279,6 +280,125 @@ if (args.Contains("--four-live"))
     Check(chart.Keys == 4 && chart.Analysis is {Count: > 0} && !chart.Owned && !File.Exists(j.Output), "live 4K ID and analysis verified");
     return;
 }
+if (args.Contains("--pagination"))
+{
+    await PaginationTests.Run(store, Check);
+    return;
+}
+if (args.Contains("--tracker-timing") || args.Contains("--tracker-startup") || args.Contains("--tracker-layout"))
+{
+    bool layout = args.Contains("--tracker-layout");
+    await TrackerTiming.Run(store, layout || args.Contains("--tracker-startup"), args.Contains("--immediate"), layout);
+    return;
+}
+if (args.Contains("--tracker-range"))
+{
+    var profile = new Store(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManiaDownloader"), readOnly: true);
+    var vm = new Session(store) { Config = profile.LoadSettings() };
+    var ranges = new Filter { Keys = 7, Stars = new(6, 9), Bpm = new(100, 250) };
+    var watch = Stopwatch.StartNew();
+    await vm.Search(ranges, "Mania Tracker");
+    var tracker = vm.Tracker ?? throw new Exception(vm.Notice);
+    if (vm.Notice.Length > 0) throw new Exception(vm.Notice);
+    Console.WriteLine($"7K ranges | {watch.Elapsed.TotalSeconds:F2}s, {tracker.Total} sets, {tracker.PageCount} pages, requests {tracker.Requests}");
+    CheckPage(0, 1);
+    await vm.GoToTracker(tracker.PageCount - 1);
+    CheckPage(tracker.PageCount - 1, tracker.BatchCount > 1 ? 2 : 1);
+    var primary = new Filter { Keys = 4, Include = ["Jumpstream"], Role = "主键型" };
+    await vm.Search(primary, "Mania Tracker");
+    if (vm.Notice.Length > 0) throw new Exception(vm.Notice);
+    var four = vm.Tracker!;
+    Check(four.PageCount > 2 && four.Requests == 1, "4K primary query uses the server count immediately");
+    await vm.GoToTracker(four.PageCount - 1);
+    Check(vm.Notice.Length == 0 && four.Requests == 2 && four.Current == four.PageCount - 1 &&
+        four.PageSets().Count > 0 && four.PageSets().IsSubsetOf(vm.Remote.Where(primary.Match).Select(c => c.Set)),
+        "4K primary last page directly contains matching difficulties");
+    void CheckPage(int page, int requests)
+    {
+        if (vm.Notice.Length > 0) throw new Exception(vm.Notice);
+        var groups = tracker.PageSets();
+        Check(groups.Count > 0 && tracker.Current == page && tracker.Requests == requests &&
+            groups.Count == Math.Min(TrackerPages.PageSize, tracker.Total - page * TrackerPages.PageSize) &&
+            groups.SetEquals(vm.Remote.Where(c => groups.Contains(c.Set) && ranges.Match(c)).Select(c => c.Set)),
+            $"7K ranges page {page + 1} without a full count");
+    }
+    return;
+}
+if (args.Contains("--tracker-stream") || args.Contains("--tracker-quick"))
+{
+    var profile = new Store(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManiaDownloader"), readOnly: true);
+    var vm = new Session(store) { Config = profile.LoadSettings() };
+    var watch = Stopwatch.StartNew();
+    bool first = true;
+    vm.Changed += () =>
+    {
+        if (first && vm.Tracker is { Matched: > 0 })
+        {
+            Console.WriteLine($"First matches at {watch.Elapsed.TotalSeconds:F2}s");
+            first = false;
+        }
+        if (vm.Tracker is { Counting: true } t && t.Loaded % 10 == 0)
+            Console.WriteLine($"7K Stream | checked {t.Checked} groups");
+    };
+    var stream = new Filter { Keys = 7, Include = ["Stream"] };
+    await vm.Search(stream, "Mania Tracker");
+    var tracker = vm.Tracker ?? throw new Exception(vm.Notice);
+    if (vm.Notice.Length > 0) throw new Exception(vm.Notice);
+    var initial = tracker.PageSets();
+    Console.WriteLine($"7K Stream | first page {watch.Elapsed.TotalSeconds:F2}s, {initial.Count} sets, {tracker.Requests} batches, {tracker.Checked}/{tracker.Total} checked");
+    Check(!vm.Searching && tracker.Requests <= 3 && initial.Count == 24 &&
+        initial.SetEquals(vm.Remote.Where(stream.Match).Select(c => c.Set).Distinct().Take(24)), "on-demand first page");
+    if (args.Contains("--tracker-quick"))
+    {
+        await vm.GoToTracker(1);
+        Check(tracker.Current == 1 && tracker.PageSets().Count == 24 && !initial.Overlaps(tracker.PageSets()), "on-demand second page");
+        int reads = tracker.Requests;
+        await vm.GoToTracker(0);
+        Check(tracker.Requests == reads && initial.SetEquals(tracker.PageSets()), "on-demand back without requests");
+        watch.Restart();
+        await vm.Search(stream, "Mania Tracker");
+        Console.WriteLine($"7K Stream | cached first page {watch.Elapsed.TotalMilliseconds:F1}ms");
+        Check(vm.Tracker is { Requests: 0 } && vm.Tracker.PageSets().SetEquals(initial), "cached first page without network");
+        return;
+    }
+    if (vm.More) await vm.Search(stream, "Mania Tracker", append: true, all: true);
+    if (vm.Notice.Length > 0) throw new Exception(vm.Notice);
+    Console.WriteLine($"Full count {watch.Elapsed.TotalSeconds:F2}s");
+    Check(initial.SetEquals(tracker.PageSets()), "the complete count preserves the on-demand first page");
+    int pages = tracker.PageCount, requests = tracker.Loaded;
+    var ids = vm.Remote.Where(vm.Applied.Match).Select(c => c.Set).Distinct().ToArray();
+    Check(!vm.More && pages == (ids.Length + 23) / 24 && pages >= 7, "complete 7K Stream count");
+    Console.WriteLine($"7K Stream | matched {ids.Length}/{tracker.Total}, pages {pages}, batches {requests}");
+    foreach (int page in new[] { 6, 7, 8, 9, 10, pages, 1, 6 })
+    {
+        await vm.GoToTracker(page - 1);
+        Check(tracker.Current == page - 1 && tracker.PageCount == pages && tracker.Loaded == requests &&
+            tracker.PageSets().SetEquals(ids.Skip((page - 1) * 24).Take(24)), $"7K Stream page {page}/{pages}");
+    }
+    foreach (var query in new[] {stream, stream with { Include = ["Chordstream"] }})
+    {
+        watch.Restart();
+        await vm.Search(query, "Mania Tracker");
+        var warm = vm.Tracker!;
+        Console.WriteLine($"Warm {query.Include[0]} {watch.Elapsed.TotalMilliseconds:F1}ms | hits {warm.CacheHits}, requests {warm.Requests}");
+        var expected = vm.Remote.Where(query.Match).Select(c => c.Set).Distinct().ToArray();
+        Check(!vm.More && warm.CacheHits == requests && warm.Requests == 0 &&
+            warm.PageCount == (expected.Length + 23) / 24 && (query != stream || ids.SequenceEqual(expected)),
+            "warm search recomputes matches without network requests");
+        var seen = new HashSet<int>();
+        watch.Restart();
+        for (int i = 0; i < warm.PageCount; i++)
+        {
+            await vm.GoToTracker(i);
+            var sets = warm.PageSets();
+            if (sets.Count == 0 || seen.Overlaps(sets)) throw new Exception("empty or duplicate page");
+            seen.UnionWith(sets);
+        }
+        Console.WriteLine($"Core navigation: {warm.PageCount} pages in {watch.Elapsed.TotalMilliseconds:F1}ms");
+        Check(seen.SetEquals(expected) && warm.Requests == 0, "warm pages cover each matching set once");
+    }
+    return;
+}
 if (args.Contains("--tracker"))
 {
     var profile = new Store(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManiaDownloader"), readOnly: true);
@@ -288,14 +408,33 @@ if (args.Contains("--tracker"))
     if (vm.Notice.Length > 0) throw new Exception(vm.Notice);
     Console.WriteLine($"7K sets {tracker.Total}, capped {tracker.Capped}, pages {tracker.PageCount}, batch charts {vm.Remote.Count}");
     Check(tracker.PageCount > 8 && tracker.PageSets().Count == 24, "first page / server count");
-    foreach (var page in new[] {2, 9, tracker.PageCount, 1})
+    var excluded = new HashSet<int>();
+    foreach (var page in new[] {2, 8, 9, 10, tracker.PageCount, 1})
     {
         await vm.GoToTracker(page - 1);
         if (vm.Notice.Length > 0) throw new Exception(vm.Notice);
         var ids = tracker.PageSets();
+        if (page is 8 or 10) excluded.UnionWith(ids);
         var items = vm.Remote.Where(c => ids.Contains(c.Set) && vm.Applied.Match(c)).ToList();
         Console.WriteLine($"page {page}, sets {ids.Count}, matches {items.Count}, batches {tracker.Loaded}");
         Check(tracker.Current == page - 1 && items.Count > 0 && ids.Count == Math.Min(24,tracker.Total - (page - 1) * 24), "tracker page " + page);
+    }
+    // Only the temporary in-memory library marks these real groups as installed.
+    foreach (int set in excluded) vm.Index.MarkInstalled(set, 0, 7);
+    var skip = new Filter { SkipOwned = true };
+    await vm.Search(skip, "Mania Tracker");
+    var filtered = vm.Tracker ?? throw new Exception(vm.Notice);
+    var seen = new HashSet<int>();
+    foreach (int page in new[] { 8, 9, 10 })
+    {
+        await vm.GoToTracker(page - 1);
+        if (vm.Notice.Length > 0) throw new Exception(vm.Notice);
+        var ids = filtered.PageSets();
+        var rows = vm.Remote.Where(c => ids.Contains(c.Set)).Select(vm.Index.Enrich).Where(skip.Match).ToArray();
+        Console.WriteLine($"filtered page {page}, sets {ids.Count}, matches {rows.Length}, checked {filtered.Checked}");
+        Check(filtered.Current == page - 1 && ids.Count == 24 && !ids.Overlaps(excluded) && !ids.Overlaps(seen)
+            && ids.SetEquals(rows.Select(c => c.Set)), $"Tracker skip-owned page {page} is distinct and complete");
+        seen.UnionWith(ids);
     }
     Console.WriteLine("live tracker completed " + count);
     return;
@@ -321,6 +460,7 @@ await PaginationTests.Run(store, Check);
 await PlayerTests.Run(store, Check);
 MusicTests.Core(store, Check);
 ReplayJudgeTests.Run(store, Check);
+await OnlinePreviewTests.Core(store, Check);
 await ReplayTests.Core(store, Check);
 if (args.Contains("--live"))
 {

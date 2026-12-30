@@ -101,7 +101,7 @@ public partial class SettingsPanel : UserControl
     }
 
     internal static TextBlock Section(string label, double top = 0) =>
-        T(label, 16, Light, true).Space(0, top);
+        T(label, 17, Light, true).Space(0, top);
 
     internal static CheckBox Switch(string label, string description, bool value)
     {
@@ -120,7 +120,7 @@ public partial class SettingsPanel : UserControl
 
     internal static Button ActionButton(string label, Action click, string icon)
     {
-        var button = Btn(label, click, Soft, Ink, icon, 36);
+        var button = Btn(label, click, Ui.Panel, Ink, icon, 38);
         button.Padding = M(13, 0, 13, 0);
         AutomationProperties.SetName(button, label);
         return button;
@@ -128,7 +128,7 @@ public partial class SettingsPanel : UserControl
 
     internal Border Card(string title, string hint, FrameworkElement action, bool field = false)
     {
-        var label = T(title, 15, Ink, true);
+        var label = T(title, 14, Ink, true);
         var info = Para(hint, Hint).Space(0, 4, 12);
         info.LineHeight = 21;
         var text = Col(label, info);
@@ -148,10 +148,10 @@ public partial class SettingsPanel : UserControl
         input.FontSize = 14;
         input.VerticalContentAlignment = VerticalAlignment.Center;
         AutomationProperties.SetName(input, label);
-        var edge = Box(input, Input, 0, 8);
+        var edge = Box(input, Input, 0, 10);
         edge.BorderThickness = new Thickness(1);
         edge.BorderBrush = B(Line);
-        edge.Height = 38;
+        edge.Height = 40;
         input.IsKeyboardFocusWithinChanged += (_, _) =>
             edge.BorderBrush = B(input.IsKeyboardFocusWithin ? Accent : Line);
         return Dock(edge, button.Space(10));
@@ -161,7 +161,7 @@ public partial class SettingsPanel : UserControl
     {
         string[] icons = ["\uE774", "\uE909", "\uE9D9", "\uE8B7", "\uE8F1"];
         var picker = new ListBox { FontSize = 13, Margin = M(0, 12) };
-        AutomationProperties.SetName(picker, "默认搜索源");
+        AutomationProperties.SetName(picker, "谱面筛选的默认数据源");
         picker.ItemsPanel = (ItemsPanelTemplate)Resources["SourceStrip"];
         for (int i = 0; i < sources.Length; i++)
             picker.Items.Add(new ListBoxItem

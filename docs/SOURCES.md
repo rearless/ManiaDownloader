@@ -36,13 +36,14 @@
 - [osu! API v2](https://osu.ppy.sh/docs/index.html) 的 `me/mania` 和 `users/{user}/mania` 提供资料，头像从 a.ppy.sh 读取。BP 和近期记录来自 `users/{id}/scores/best` 和 `recent`，各读最多 100 条，近期记录含未通过成绩。查询其他玩家时建议也会切换到该玩家。谱面详情的「我的成绩」和列表的无成绩筛选始终查询登录账号。
 - [官方私信接口](https://osu.ppy.sh/docs/index.html#using-chat)需要单独授权。普通账号须使用本人注册的应用，额外申请 `friends.read`、`chat.read`、`chat.write` 和 `chat.write_manage`。通过 `friends` 读取好友，用 `chat/channels` 打开对应的 PM。通过 `chat/new` 发送首条私信，已有频道通过 `chat/channels/{id}/messages` 收发。使用 [WebSocket](https://osu.ppy.sh/docs/index.html#websocket) 连接 `wss://notify.ppy.sh` 接收通知，只从核实过的好友私聊读取正文。
 - 单谱成绩读取 `beatmaps/{id}/scores/users/{user}`。无成绩筛选查询同一资源的 `/all`，仅把返回空 scores 数组的难度列入结果。404 单独计为未知，网络错误、限流和格式错误会中止本批，可重试。不能由此判定玩家从未玩过。
-- 官网搜索使用 `beatmapsets/search` 的 mania 模式和 cursor_string 分页，[官网搜索参数实现](https://github.com/ppy/osu-web/blob/master/app/Libraries/Search/BeatmapsetSearchRequestParams.php) 中的键数、星数、BPM、时长和 OD 会参与预筛。之后按难度再次执行本地筛选。获取谱包仍走原有选源窗口。
+- 「谱面搜索」提交非空关键词后才请求 `beatmapsets/search`，使用 mania 模式和 `cursor_string` 分页。按官网顺序展示各难度，按难度 ID 去重，不附加默认键数或其他筛选条件。
+- 在「谱面筛选」选择 osu! 官网时，[官网搜索参数实现](https://github.com/ppy/osu-web/blob/master/app/Libraries/Search/BeatmapsetSearchRequestParams.php) 中的键数、星数、BPM、时长和 OD 会参与预筛。之后按难度再次执行本地筛选。获取谱包仍走原有选源窗口。
 - 「低于 95%」在两组记录中取通过且准确率严格小于 95% 的成绩，按难度去重，保留最低一次。「练习建议」按键数取 BP 的原始星数中位数，推荐下浮 0.4 星到上浮 0.2 星的区间，没有 BP 时参考近期通过成绩。没有把倍速、模组和个人偏好折算进星数。
 - 对每张难度优先取最近一次通过记录，其次参考 BP。按本机已有的主键型或首个社区标签分组，至少 3 张且平均准确率低于 95% 才提示，最多 3 组。推荐结果排除 BP 和近期出现过的难度，优先匹配薄弱键型，再按接近中位数排序，按谱面组去重，最多 12 张。官网推荐每批另行排除本机已有。该算法属于软件内的练习建议，样本较少时仅供参考。
 
 ## 公开搜索
 
-默认使用 [osu.direct 文档](https://osu.direct/api/docs) 描述的 [公开搜索接口定义](https://osu.direct/api/docs/json)。仅请求 GET /api/v2/search。每次请求最多读取 100 个谱面组，按 offset 翻页。先传 mania、键数、关键词、状态和可用的数值条件，再逐难度复核，过滤不同模式或同组不匹配的难度。服务端有索引、分页和全文检索限制，整批搜索以服务实际返回的数据为准。
+「谱面筛选」的默认来源「公开目录」使用 [osu.direct 文档](https://osu.direct/api/docs) 描述的 [公开搜索接口定义](https://osu.direct/api/docs/json)。仅请求 GET /api/v2/search。每次请求最多读取 100 个谱面组，按 offset 翻页。先传 mania、键数、关键词、状态和可用的数值条件，再逐难度复核，过滤不同模式或同组不匹配的难度。服务端有索引、分页和全文检索限制，整批搜索以服务实际返回的数据为准。
 
 | 显示项 | 取值方式 |
 |---|---|
@@ -53,20 +54,27 @@
 | 发布时间、上架时间 | submitted_date 与 ranked_date 分开。日期截到日，不把上架时间冒充首次发布时间 |
 | 键型和段位 | 公开目录没有统一的完整分类。能按 Beatmap ID 关联时加入本地分析或社区标签，无段位则留空 |
 
-封面根据 Beatmapset ID 从 assets.ppy.sh 的 beatmaps/{id}/covers/cover.jpg 请求，缓存在本机。冷启动、无图或网络故障时保留音符图标，不生成虚构封面。可在设置关闭联网封面。
+「谱面搜索」首页的封面墙只读取本机 lazer 谱库中的背景。结果列表和试听区按谱面组 ID 从 `https://assets.ppy.sh/beatmaps/{id}/covers/cover.jpg` 读取并缓存封面。加载中或缺图时显示黑胶唱片。在「软件设置 → 常规」关闭「加载谱面封面」会同时停用首页封面墙和结果列表的封面请求。
 
-点击在线谱面行的试听按钮时，程序按 [osu! 官网的试听地址规则](https://github.com/ppy/osu-web/blob/master/app/Models/Beatmapset.php#L483-L486)，将谱面组 ID 用于 `https://b.ppy.sh/preview/{id}.mp3`，由 Windows 播放该片段。请求不附带账号令牌或 Tracker 密钥。试听不会加入下载队列。本地条目只读取本机音频。
+点击在线试听时，程序按 [osu! 官网的试听地址规则](https://github.com/ppy/osu-web/blob/master/app/Models/Beatmapset.php#L483-L486) 请求 `https://b.ppy.sh/preview/{id}.mp3`，其中 `id` 是谱面组 ID。请求不附带账号令牌、Cookie 或 Tracker 密钥，不跟随重定向，单次最多读取 4 MiB。程序按文件内容识别格式，将 Ogg Vorbis 或 Ogg Opus 解码为最多 15 秒的临时 WAV，MP3 保留原格式。系统播放器关闭后清理临时文件。试听不会加入下载队列。本地条目只读取本机音频。
 
 ## Mania Tracker
 
-参考 [4K 搜索页面](https://mania-tracker.com/maps?sKeys=4k)、[7K 搜索页面](https://mania-tracker.com/maps?country=US&sKeys=7k) 和 [公开 API 文档](https://mania-tracker.com/developers)。谱面搜索访问 api.mania-tracker.com 的 GET /api/public/v1/beatmaps/search，使用用户自己的 Bearer 密钥。每批最多读取 48 组，界面每页最多显示 24 组。每次查询最多可浏览 5,000 组。切换到此来源前请先在网站用 osu! 登录并创建密钥。密钥只进入发往该主机的请求头，禁用自动重定向。程序不读取浏览器登录凭据。
+参考 [4K 搜索页面](https://mania-tracker.com/maps?sKeys=4k)、[7K 搜索页面](https://mania-tracker.com/maps?country=US&sKeys=7k) 和 [公开 API 文档](https://mania-tracker.com/developers)。在「谱面筛选」选择 Mania Tracker 后，软件访问 api.mania-tracker.com 的 GET /api/public/v1/beatmaps/search，使用用户自己的 Bearer 密钥。每批最多读取 48 组，界面每页最多显示 24 组。每次查询最多可浏览 5,000 组。切换到此来源前请先在网站用 osu! 登录并创建密钥。密钥只进入发往该主机的请求头，禁用自动重定向。程序不读取浏览器登录凭据。
 
+- 「软件设置 → 账号 → 启动时预加载首批谱面」默认关闭。启用且默认来源为 Tracker、已配置密钥、筛选入口可见时，启动过程中按上次使用的 4K 或 7K 读取第 1 批 48 组候选，只发送键数与分页参数。后台不自动重试。首次进入筛选页会复用进行中的请求或一分钟内的有效结果，换密钥、条件变化、过期或请求失败时走正常查询流程。
+- 「软件设置 → 账号 → 提前查询谱面」默认开启。已配置个人密钥并在「谱面筛选」选择 Mania Tracker 时，编辑关键词、星数或 BPM 后停顿约 600 毫秒，程序可将尚未提交的关键词和适用条件发给 Tracker，只预取第一批列表。提前查询与正式请求共用额度。需要逐张补查 4K 详情、额度不足或服务退避时跳过预取。
+- 提前查询只保留一个请求。继续输入会取消旧请求。点击「搜索」或按回车后，程序按密钥和服务器查询参数复用进行中的请求或有效的首批数据，再按提交的条件和当前谱库重新筛选。预取失败或过期时按正常流程搜索，按住 Shift 点击「搜索」会跳过预取和列表缓存。
+- 等待首批响应时，「匹配预览」可从有效缓存中重新筛选，也可在传输较慢时读取本次响应中已接收完整的谱面组。每组只预览一张匹配难度，最多 24 组。预览不参与勾选、批量操作或页数统计。只有整批通过校验后才会更新正式结果和列表缓存。
 - beatmapId、beatmapsetId、keyCount、stars、bpm、length、od、lnShare、status、playCount、dan.value、dan.label 等按接口映射。lnShare 转为百分数。段位范围使用数值阶梯，在单一 4K、6K 或 7K 时同时发送服务端段位条件，按返回的主段位再次检查。未单独提供 LN 副段位筛选。
 - 优先使用 primaryPattern。7K 缺省时取 patterns 第一项。4K 搜索列表经常缺少主键型，程序会保留原始 patterns、skillsets 和 vibro，不用第一项或最高评分猜测。tech 对应 Technical，lnrelease 对应 Release，lnHybrid 对应 Hybrid。4K 支持单独识别 Quadstream、Dumpstream、Handjack、LN Speed、LN Technical 和 LN Walls 等来源标签。
 - 4K 单独包含 Jack、Stream、Jumpstream、Handstream、Stamina、Chordjack、Technical 或 LN 时，除「次要键型」外均使用服务端主键型查询。列表缺少主键型时，显示「按查询匹配」，原始标签不变。此快速查询只覆盖该主键型，需要查次要键型时请在高级筛选中指定。多个标签不会从查询条件反推主键型。
 - 查看 4K 详情、筛选强度、次要键型以及涉及主键型的复杂组合时，按需访问 GET /api/public/v1/beatmaps?ids=，每批最多 25 张。只合并难度 ID、组 ID、键数匹配且未标记为未分析的详情。仅将 patternStrengths 中 0 到 1 之间的有效数值换算成百分数。强度与本地窗口覆盖率的含义不同。Tracker 没有标签时，允许使用同一难度的本地估算并标明来源。
 - [Tracker API 额度](https://mania-tracker.com/developers)按密钥限制，批量详情按难度数扣减额度。客户端在 61 秒内最多消耗 58 个额度，短期内最多缓存 600 条详情，9 分钟后过期。普通翻页不逐张补查。精细筛选可点「停止」取消。评分、日期和收藏等无数据时保留未知，日期可以关联本机公开元数据缓存。
-- 1.1 读取 total 和 totalCapped 计算可访问的总页数。全选时按顺序补齐缺失的批次。翻页时复用一分钟内已读取的批次，跨页勾选保留在当前搜索中。联网测试覆盖首页、相邻页、跳页和末页，见[测试记录](TESTS.md)。
+- total 和 totalCapped 表示服务端的候选规模。按键数、星数、BPM、时长、OD、单个 4K 主键型、4K/6K/7K 数值段位及 Ranked、Qualified、Loved、Graveyard 状态筛选时，直接按服务端页码定位，每批仍逐难度复核。首批有整组未通过复核时，自动改为按需筛选。直接跳页时遇到重复或错位的谱面组会保留当前页，允许重试。
+- 关键词、7K 键型、长条占比、排除已有等条件需要本地判断。程序按返回顺序保留至少有一张匹配难度的谱面组，按组 ID 去重，每 24 组显示一页。搜索、相邻翻页或补齐本页时，凑够目标页就停止，每次最多读取 3 批新列表，需要 4K 详情时最多 1 批。缓存命中不占次数。远距离跳页会一直查到目标页或候选耗尽。
+- 「统计全部」「全选结果」和「全部导入」会补齐所有缺失批次。查完之前不使用候选规模或部分匹配数计算总页数。结束前会用当前谱库复核所有批次，之后总页数固定。已安装、可获取等状态可以刷新，重新搜索时再更新匹配列表。全部导入会重新核对当前谱库。见[测试记录](TESTS.md)。
+- 按服务器查询参数及是否需要 4K 详情区分列表缓存，切换密钥时清空。会话内最多保留最近 3 个查询、合计 60,000 张难度。只保存通过校验的候选批次，重新查询时按当前条件重新筛选，按需补齐缺失批次。普通查询从取得新数据的查询结束时起保留 1 分钟。预取的首批从预取完成时起计时，单纯命中不续期。当前查询使用独立的分页索引，翻页无需重新排列整份列表。
 
 ## 个人实力
 
@@ -132,14 +140,15 @@
 - ICatalog 只提供元数据。文件模块支持授权 WebDAV 目录、本机、同步盘、映射盘、浏览器下载目录和共享目录。未匹配时保留待获取项。复制时按组去重，优先依据正数 Beatmapset ID。无组 ID 时按包路径合并，无谱面 ID 时按内容哈希去重。不同版本仍须通过所选难度 ID 校验。
 - 使用 [lazer 桌面入口的文件导入机制](https://github.com/ppy/osu/blob/master/osu.Desktop/Program.cs) 向指定的 osu!.exe 传递独立临时副本路径。程序不向游戏仓库写文件。游戏识别谱面后，按设置清理临时副本。
 - 清理原包前，软件从 client.realm 的临时只读副本核对所有 .osu 的 SHA-256 是否属于同一个未标记删除的谱面组，再核对 files 中的谱面内容。只删除创建时有记录、路径和修改时间符合记录且内容与发送副本一致的 .osz。检查不包含逐首播放或音频完整性验证。
-- 程序拒绝跨目录压缩项、单谱超过 16 MiB、解压合计超过 3 GiB 或多于 20,000 项的包。队列源包上限 2 GiB。压缩包按流校验，不解压到游戏目录。对服务请求有超时和最大响应限制。公开目录请求间隔至少 780 毫秒，Tracker 至少 1,150 毫秒，封面间隔至少 350 毫秒、并发最多 3。限流和临时繁忙响应按 Retry-After 退避，长时间等待会提示用户。
+- 程序拒绝跨目录压缩项、单谱超过 16 MiB、解压合计超过 3 GiB 或多于 20,000 项的包。队列源包上限 2 GiB。压缩包按流校验，不解压到游戏目录。对服务请求有超时和最大响应限制。公开目录发出请求后至少间隔 780 毫秒，Tracker 谱面列表为 500 毫秒，其他 Tracker 请求为 1,150 毫秒，封面间隔至少 350 毫秒、并发最多 3。Tracker 首批返回后，全量读取列表时最多提前请求下一批，按页码顺序校验并写入缓存。需要补查 4K 详情时按顺序读取。所有 Tracker 请求共用滚动额度。收到 429 或 503 后，等待期结束后的一分钟内暂停预取。列表请求超时或连接意外断开会自动重试一次。限流和临时繁忙响应按 Retry-After 退避，长时间等待会提示用户。
  
 ## 程序结构
 
 - src/Core/Player.cs 负责账号识别与个人数据接口。src/UI/PlayerPage.cs 和 PlayerGraphs.cs 负责个人实力、成绩和交互图表。
-- src/Core/Online.cs 包含统一搜索接口、两个适配器和限速客户端。TrackerPages.cs 处理服务器分页、缓存和缺失批次，src/UI/Pagination.cs 实现跳页操作。
+- src/Core/Online.cs 包含统一搜索接口、两个适配器和限速客户端。TrackerPages.cs 处理服务器分页和缺失批次，TrackerSearchCache.cs 复用近期搜索数据，src/UI/Pagination.cs 实现跳页操作。
 - src/Core/Library.cs 负责扫描、只读关联与 ZIP 检查。Analysis.cs 负责特征与估算规则。
 - src/Core/Transfers.cs 负责复制、谱包校验与游戏分发。Session.cs 集中维护选择、查询和队列状态。BulkImport.cs 负责读取全部结果、按谱面组匹配、持久化待获取项与分批发送。
 - src/Core/RemoteLibrary.cs 负责联网目录和下载。Acquisition.cs 负责已有队列的匹配、游戏文件通知与浏览器接收。src/UI/Connection.cs 提供详情入口和联网设置。不会把网络元数据里的路径当作文件来源。先加载完所有可获取的页，再逐难度复核同一份筛选条件。只含散装 .osu 的目录不能替代完整的谱包。文件缺失时会记录待获取任务，重新扫描匹配到文件后自动导入。
 - src/Core/Model.cs 定义模型、筛选和 SQLite 持久化。WPF 界面位于 src/App.cs 与 src/UI，采用 C# 构建控件和事件驱动的视图状态，未引入第三方 MVVM 框架。
+- 试听时使用 [NVorbis 0.10.5](licenses/NVorbis.txt) 解码 Ogg Vorbis，使用 [Concentus.Oggfile 1.0.7](licenses/Concentus.Oggfile.txt) 读取 Ogg Opus 音频并由 [Concentus 2.2.3](licenses/Concentus.txt) 解码。
 - 软件本身不附带歌曲、谱面和个人数据库。依赖 .NET 10 WPF、Microsoft.Data.Sqlite、SQLitePCLRaw 和 SQLite。SQLitePCLRaw © 2014–2024 SourceGear, LLC，遵循 [Apache 2.0](licenses/Apache-2.0.txt)。其他通知及许可见 licenses 目录。

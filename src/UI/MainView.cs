@@ -15,11 +15,12 @@ public partial class MainView : Window
     readonly List<(Border row, TextBlock mark, Chart c, Button listen)> visible = [];
     readonly string[] sources = ["公开目录", OsuAccount.Source, "Mania Tracker", "授权文件库", "本地谱库"];
     const int Size = 24;
+    const int FilterPage = 0, SearchPage = 12;
     int tab, selectedPreset = -1, autoPick;
     bool cards, wasSearching;
     string order = "综合排序", src;
     Filter draft = new();
-    string[] titles = ["谱面搜索", "下载队列", "本地谱库", "我的收藏", "历史记录", "筛选预设", "软件设置", "我的数据", "osu! 账号", "回放渲染", "PP 图推荐", "好友聊天"];
+    readonly string[] titles = ["谱面筛选", "下载队列", "本地谱库", "我的收藏", "历史记录", "筛选预设", "软件设置", "我的数据", "osu! 账号", "回放录制", "PP 图推荐", "好友聊天", "谱面搜索"];
     PpView? ppView;
     MusicPage? musicPage;
     readonly ContentControl miniMusic = new();
@@ -27,12 +28,25 @@ public partial class MainView : Window
     bool Music => tab == 3 && !heartView;
     internal ReplayPage? ReplayView { get; private set; }
     string Current => tab == 2 ? "本地谱库" : tab == 3 ? "我的收藏" : src;
-    bool Browser => tab is 0 or 2 || tab == 3 && heartView;
+    bool Browser => tab is FilterPage or 2 || tab == 3 && heartView;
     bool Local => Current is "授权文件库" or "本地谱库" or "我的收藏";
 
-    public MainView(Session model, string? previewPath)
+    // Run before WPF builds the window's controls so the first connection can
+    // overlap construction, layout and the home page's initial render.
+    static Onboarding BeginWorkspace(Session model, string? previewPath)
+    {
+        if (previewPath != null) return new() { Entered = true, Automatic = false };
+        var state = model.Store.Read("onboarding", new Onboarding());
+        if (state.Entered || model.Osu.Connected) _ = model.PrepareTrackerStartup();
+        return state;
+    }
+
+    public MainView(Session model, string? previewPath) : this(model, previewPath, BeginWorkspace(model, previewPath)) { }
+
+    MainView(Session model, string? previewPath, Onboarding state)
     {
         vm = model;
+        onboarding = state;
         ApplyAppearance(this, vm.Config.Appearance);
         preview = previewPath;
         covers = new(vm.Store);
@@ -54,7 +68,9 @@ public partial class MainView : Window
             Height = 872;
         }
         var sidebar = Box(nav, Side, 0, 0);
-        sidebar.Width = 186;
+        sidebar.Width = 196;
+        sidebar.BorderBrush = B(Line);
+        sidebar.BorderThickness = M(0, 0, 1);
         shell.Background = B(Bg);
         shell.Children.Add(Dock(content, null, sidebar));
         var toast = Box(flash, Line, 14);
@@ -69,7 +85,6 @@ public partial class MainView : Window
         filters.Name = "Filters";
         bar.Name = "Selection";
         scroll.Name = "Charts";
-        onboarding = preview == null ? vm.Store.Read("onboarding", new Onboarding()) : new() { Entered = true, Automatic = false };
         vm.Alert += s => { flash.Text = s; toast.Visibility = Visibility.Visible; toastTimer.Stop(); toastTimer.Start(); };
         vm.Changed += Refresh;
         vm.ScanProgress += () => { scanLabel.Text = vm.ScanStatus; scanLabel.ToolTip = vm.ScanStatus; };
@@ -82,10 +97,15 @@ public partial class MainView : Window
         };
         scroll.ScrollChanged += (_, _) =>
         {
-            if (scroll.ScrollableHeight - scroll.VerticalOffset < 260 && Browser)
+            resultTop.Margin = M(0, 0, scroll.ComputedVerticalScrollBarVisibility == Visibility.Visible ? 10 : 0);
+            // A layout pass can leave a short scroll buffer. Only extend it
+            // on actual scrolling, or if the rows cannot fill the viewport.
+            if (Browser && scroll.ViewportHeight > 0 && (scroll.ScrollableHeight <= 0 ||
+                scroll.VerticalOffset > 0 && scroll.ScrollableHeight - scroll.VerticalOffset < 260))
                 addRows?.Invoke();
         };
-        keyword.KeyDown += (_, e) => { if (e.Key == Key.Return) Run(); };
+        WatchFilterInput(keyword);
+        trackerPause.Tick += (_, _) => PrepareTrackerInput();
         PreviewKeyDown += (_, e) =>
         {
             if (Content != shell) return;
@@ -114,6 +134,14 @@ public partial class MainView : Window
             }
             if (tab == 9) ReplayView?.HandleKey(e);
             if (Music) musicPage?.HandleKey(e);
+            if ((Browser || tab == SearchPage) && Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.F)
+            {
+                var field = officialQuery ?? keyword;
+                field.Focus();
+                field.SelectAll();
+                e.Handled = true;
+                return;
+            }
             if (!Browser)
                 return;
             if (e.Key == Key.Escape && songPreview != null)
@@ -121,12 +149,6 @@ public partial class MainView : Window
                 StopSongPreview();
                 e.Handled = true;
                 return;
-            }
-            if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.F)
-            {
-                keyword.Focus();
-                keyword.SelectAll();
-                e.Handled = true;
             }
             if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.A && Keyboard.FocusedElement is not TextBox)
             {
@@ -151,10 +173,16 @@ public partial class MainView : Window
                 catch (IOException) { }
         };
         if (preview == null) Closing += AskBeforeClosing;
-        StateChanged += (_, _) => { if (WindowState == WindowState.Minimized) StopSongPreview(); };
+        StateChanged += (_, _) =>
+        {
+            if (WindowState != WindowState.Minimized) return;
+            CancelTrackerPreparation();
+            StopSongPreview();
+        };
         Closed += (_, _) =>
         {
             updateStop?.Cancel();
+            searchWall?.Cancel();
             pendingUpdate?.Dispose();
             StopSongPreview();
             timer.Stop();
@@ -166,6 +194,7 @@ public partial class MainView : Window
             musicPage?.Dispose();
             ReplayView?.Dispose();
             bulkStop?.Cancel();
+            CancelTrackerPreparation();
             vm.CancelSearch();
             vm.StopTransfers();
             if (Content == shell) vm.SaveJobs();
@@ -182,15 +211,16 @@ public partial class MainView : Window
                 if (!vm.Osu.Connected && src == OsuAccount.Source) src = "公开目录";
             }
             timer.Start();
-            Navigate(0);
+            Navigate(preview == null ? SearchPage : FilterPage, refreshSource: false);
             if (preview == null && PendingUpdate.CanInstall && vm.Config.CheckUpdates) _ = CheckUpdates();
-            ShowGuide(automatic: true);
             if(preview==null) vm.WatchGame();
             if (vm.Config.AutoScan)
                 _ = vm.Scan();
-            await vm.Search(draft with { }, src);
             if (preview != null)
+            {
+                await vm.Search(draft, src);
                 await Preview();
+            }
         }
     }
     bool NeedsExitWarning => ReplayView?.Exporting == true || settingsPanel?.HasChanges == true;
@@ -208,13 +238,7 @@ public partial class MainView : Window
         }
         if (action == CloseAction.Exit && !NeedsExitWarning) return;
         e.Cancel = true;
-        var dialog = Modal(this, "关闭 Mania Downloader", 450);
-        dialog.WindowStyle = WindowStyle.None;
-        dialog.ResizeMode = ResizeMode.NoResize;
-        dialog.MinHeight = 0;
-        dialog.SizeToContent = SizeToContent.Height;
-        if (WindowState == WindowState.Minimized)
-            dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        var dialog = Modal(this, "要最小化还是退出软件？", 450);
 
         bool minimize = false;
         var cancel = Flat("取消", dialog.Close);
@@ -225,17 +249,10 @@ public partial class MainView : Window
         hide.IsDefault = true;
         var message = trayAvailable ? "最小化后下载会继续，双击托盘图标可恢复窗口。" : "最小化到任务栏后，下载会继续。";
         message += "\n退出会保存队列，下次打开时可手动继续下载。";
-        if (ReplayView?.Exporting == true) message += "\n最小化后视频会继续导出。退出会取消正在导出和等待中的视频。";
+        if (ReplayView?.Exporting == true) message += "\n最小化后会继续导出录制。退出会取消正在导出和等待中的任务。";
         if (settingsPanel?.HasChanges == true) message += "\n退出会放弃尚未保存的设置。";
-        var body = Col(
-            T("要最小化还是退出软件？", 19, Light, true),
-            Para(message).Space(0, 10),
-            Dock(cancel, Row(hide, exit.Space(10))).Space(0, 22));
         cancel.HorizontalAlignment = HorizontalAlignment.Left;
-        dialog.Content = new Border { Child = body, Padding = new Thickness(24, 22, 24, 21),
-            Background = B(Ui.Panel), BorderBrush = B(Line), BorderThickness = new Thickness(1) };
-
-        if (dialog.ShowDialog() == true) e.Cancel = false;
+        if (dialog.ShowModal(Para(message), Dock(cancel, Row(hide, exit.Space(10))))) e.Cancel = false;
         else if (minimize) WindowState = WindowState.Minimized;
     }
     void Say(string s)
@@ -254,15 +271,36 @@ public partial class MainView : Window
         queueLabel.Text = pending > 0 ? pending.ToString() : "";
         bool updating = wasSearching && vm.Searching;
         wasSearching = vm.Searching;
-        if (vm.Searching && Tracker is {Loaded: > 0} && Browser)
+        if (updating && Tracker is { Incoming: not null } incoming)
         {
-            if (!updating) { FilterPanel(); BuildBar(); Mark(); }
+            if (incoming != indexedTracker || indexedSearchVersion != vm.SearchVersion || previewRows.Count == 0) Recalculate();
+            return;
+        }
+        // A local page change needs only the already sorted indexes for its sets.
+        if (!filtering && Tracker is { } current && current == indexedTracker &&
+            current.Loaded == indexedBatches && current.Current != renderedPage)
+        {
+            Render();
+            return;
+        }
+        if (vm.Searching && Tracker is {Loaded: > 0} tracker && Browser)
+        {
+            if (!updating) { Header(); FilterPanel(); BuildBar(); Mark(); }
+            if (tracker.Counting)
+            {
+                // Publish the first matches and allow browsing while the remaining
+                // batches are counted. Keep the scroll position on unchanged pages.
+                if (tracker != indexedTracker || pageRows.Any(i => i >= vm.Results.Count) ||
+                    !tracker.PageSets().SetEquals(pageRows.Select(i => vm.Results[i].Set)))
+                    Recalculate();
+                if (countingNext != null) countingNext.IsEnabled = tracker.Current + 1 < tracker.AvailablePages;
+            }
             ShowBatchStatus();
             return;
         }
         if (updating && vm.Notice != lastNotice && vm.RemotePage > 0 && Browser)
         {
-            if (tab == 0)
+            if (tab == FilterPage)
                 ShowBatchStatus();
             lastNotice = vm.Notice;
             return;
@@ -282,85 +320,12 @@ public partial class MainView : Window
     // Keys persisted in user profiles are independent of page numbers and translations.
     static readonly (int Page, string Key, string Icon)[] sidebarItems =
     [
-        (0, "search", "\uE721"), (10, "pp", "\uE734"), (1, "queue", "\uE896"), (2, "library", "\uE8F1"),
+        (SearchPage, "search", "\uE721"), (FilterPage, "filters", "\uE9E9"),
+        (10, "pp", "\uE734"), (1, "queue", "\uE896"), (2, "library", "\uE8F1"),
         (9, "replay", "\uE714"), (3, "favorites", "\uEB51"), (7, "tracker", "\uE9D9"),
         (8, "account", "\uE77B"), (11, "chat", "\uE8BD"), (4, "history", "\uE81C"), (5, "presets", "\uE9E9"),
         (6, "settings", "\uE713")
     ];
-    static StackPanel Brand()
-    {
-        var logo = Row();
-        foreach (var h in new[] { 19, 31, 24, 36, 22 })
-        {
-            var b = Box(null, Pink, 0, 2);
-            b.Height = h;
-            b.Width = 4;
-            b.RenderTransform = new SkewTransform(-9, 0);
-            logo.Children.Add(b.Space(0, 0, 3));
-        }
-        return Row(logo, Col(T("Mania", 20, Light, true), T("DOWNLOADER", 10, Pink, true)).Space(9));
-    }
-    void Navigation(string[]? hidden = null)
-    {
-        hidden ??= vm.Config.HiddenSidebar;
-        nav.Content = null;
-        var brand = Brand().Space(23, 24, 0, 26);
-        var help = Flat("页面引导", () => ShowGuide(), "\uE897").Tip("查看当前页面的使用方法 (F1)");
-        help.Height = 28;
-        var links = Col(brand, Dock(T("工作区", 11, Muted, true), help).Space(25, 0, 12, 5));
-        var divider = Rule().Space(20, 14, 20, 16);
-        foreach (var (i, key, icon) in sidebarItems)
-        {
-            if (i == 4)
-            {
-                links.Children.Add(divider);
-                links.Children.Add(T("管理", 11, Muted, true).Space(25, 0, 0, 10));
-            }
-            if (i is not (0 or 6) && hidden.Contains(key)) continue;
-            int n = i;
-            bool on = i == tab;
-            var btn = Btn(titles[i], () => { Navigate(n); ShowGuide(automatic: true); },
-                on ? "#462B40" : "Transparent", on ? Pink : Muted, icon, 43);
-            btn.HorizontalContentAlignment = HorizontalAlignment.Left;
-            var layout = (StackPanel)btn.Content;
-            layout.Children[1].SetValue(MarginProperty, M(14));
-            layout.Children[1].SetValue(FontSizeProperty, 14d);
-            if (i == 1)
-            {
-                if (queueLabel.Parent is StackPanel p)
-                    p.Children.Remove(queueLabel);
-                layout.Children.Add(queueLabel.Space(13));
-            }
-            links.Children.Add(btn.Space(12, 1, 12, 1));
-        }
-        if (scanLabel.Parent is StackPanel old)
-            old.Children.Remove(scanLabel);
-        scanLabel.Text = vm.ScanStatus;
-        scanLabel.TextWrapping = TextWrapping.Wrap;
-        scanLabel.MaxHeight = 49;
-        bool game = Lazer.IsExecutable(vm.Config.Game);
-        var launch = Hot("启动游戏", LaunchGame, "\uE768").Tip(game ? "打开 osu! lazer" : "选择 osu! lazer 的 osu!.exe");
-        launch.Height = 40;
-        launch.Visibility = hidden.Contains("launch") ? Visibility.Collapsed : Visibility.Visible;
-        System.Windows.Automation.AutomationProperties.SetName(launch, "启动游戏");
-        var status = Row(T("●", 10, game ? Green : Gold), T(game ? "osu! lazer 已检测" : "未检测到 lazer", 12, Light, true).Space(7));
-        Detach(miniMusic);
-        UpdateMiniMusic();
-        var bottom = Col(miniMusic, launch.Space(12, 8, 12, 12), status.Space(21), scanLabel.Space(21, 7, 14),
-            Rule().Space(21, 16, 14, 5), UpdateShortcut().Space(12, 0, 12, 12));
-        var menu = Scroll(links);
-        menu.SizeChanged += (_, e) =>
-        {
-            bool compact = e.NewSize.Height < 640;
-            brand.Margin = compact ? M(23, 10, 0, 5) : M(23, 24, 0, 26);
-            divider.Margin = compact ? M(20, 6, 20, 6) : M(20, 14, 20, 16);
-            var buttons = links.Children.OfType<Button>().ToArray();
-            double height = compact ? (miniMusic.Content == null ? 32 : 30)
-                : Math.Clamp(Math.Floor((e.NewSize.Height - 185) / buttons.Length) - 2, 32, 43);
-            foreach (var link in buttons) link.Height = height;
-        };
-        nav.Content = Frame(menu, null, bottom);
-    }
     void LaunchGame()
     {
         if (!Lazer.IsExecutable(vm.Config.Game))
@@ -400,36 +365,60 @@ public partial class MainView : Window
     {
         if (n == 6) { SettingsPage(); return; }
         if (settingsPanel != null) { settingsPanel.RequestClose(() => Navigate(n, refreshSource, hearts)); return; }
+        if (tab == SearchPage && n == SearchPage) { officialQuery?.Focus(); return; }
         if (tab == 11 && n == 11) return;
         if (tab == 11) { chatView?.Dispose(); chatView = null; }
         if (tab == 7) StopPlayer();
-        if (tab == 8) StopOsu();
+        if (tab is 8 or SearchPage)
+        {
+            StopOsu();
+            if (tab == SearchPage && searchWall != null) Detach(searchWall);
+            officialQuery = null;
+        }
         if (tab == 9) ReplayView?.Pause();
         if (tab == 10) ppView?.Cancel();
         if (n != tab || hearts != heartView)
         {
+            // Keep the startup batch across the home page and the first
+            // navigation to filters. Open checks credentials and the exact URL.
+            if (!vm.TrackerCache.PreparingStartup) CancelTrackerPreparation();
             StopSongPreview();
             FadeIn(content);
             vm.Clear();
             vm.Page = 0;
-            if (n != 0)
+            if (n != FilterPage)
                 autoPick = 0;
         }
         foreach (var item in new FrameworkElement[] { heading, filters, scroll, resultTop, bar })
             Detach(item);
+        previewDeck = null;
         tab = n;
+        if (!PrimaryPage(n)) sidebarExpanded = true;
         heartView = hearts;
         Navigation();
-        Header();
         content.Content = null;
+        if (n == SearchPage)
+        {
+            ShowBeatmapSearch();
+            return;
+        }
+        bool openSource = refreshSource && n == FilterPage && !vm.Searching && src != vm.ActiveSource;
+        void AttachBrowser() =>
+            content.Content = Frame(WithPreviewDeck(Frame(scroll, resultTop)), Col(heading, filters), bar).Space(28, 24, 28, 13);
+        if (openSource && src == "Mania Tracker")
+        {
+            // Search raises Changed on the dispatcher, including for a
+            // prepared result. Let Refresh build the filter and list once.
+            AttachBrowser();
+            _ = vm.Search(draft, src);
+            return;
+        }
+        Header();
         if (Browser)
         {
-            if (refreshSource && n == 0 && !vm.Searching && src != vm.ActiveSource && vm.ActiveSource != "")
-                _ = vm.Search(draft with
-                {
-                }, src);
+            if (openSource) _ = vm.Search(draft, src);
             FilterPanel();
-            content.Content = Frame(Frame(scroll, resultTop), Col(heading, filters), bar).Space(24, 19, 24, 14);
+            AttachBrowser();
             Recalculate();
         }
         else
@@ -488,10 +477,10 @@ public partial class MainView : Window
             buttons.Children.Add(Flat("游戏目录", () => SettingsPage(PreferenceTab.Game), "\uE8B7"));
             buttons.Children.Add(Btn("刷新收藏夹", () => musicPage?.RefreshLibrary(true), Soft, Light, "\uE72C").Space(8));
         }
-        if (tab == 0)
+        if (tab == FilterPage)
         {
-            buttons.Children.Add(T("数据源", 12, Muted).Space(0, 0, 9));
-            buttons.Children.Add(Choice(src, sources, s =>
+            buttons.Children.Add(T("数据源", 12, Muted).Space(0, 0, 9).Tip(subtitle));
+            var source = Choice(src, sources, s =>
             {
                 if (vm.Searching)
                 {
@@ -503,13 +492,15 @@ public partial class MainView : Window
                 vm.Config.Source = s;
                 vm.Store.Save("settings", vm.Config);
                 Run();
-            }));
+            }).Outline();
+            source.Height = 38;
+            buttons.Children.Add(source);
         }
         if (Browser)
         {
             if (Local || tab == 2)
                 buttons.Children.Add(Btn(vm.Scanning ? "扫描中" : "重新扫描", () => _ = vm.Scan(), Soft, Light, "\uE72C").EnabledWhen(!vm.Scanning).Space(8));
-            if (tab == 0)
+            if (tab == FilterPage)
                 buttons.Children.Add(Flat(selectedPreset < 0 ? "保存预设" : "更新预设", () => SavePreset(selectedPreset), "\uE74E").Space(8));
         }
         if (tab == 5)
@@ -520,15 +511,20 @@ public partial class MainView : Window
         FrameworkElement sub = tab == 3
             ? Row(Toggle("音乐播放器", Music, () => Navigate(3), "\uE8D6"),
                   Toggle("爱心谱面", heartView, () => Navigate(3, hearts: true), "\uEB51").Space(6)).Space(20)
-            : T(subtitle, 12, Muted).Space(15, 6);
-        heading.Content = Dock(Dock(sub, null, T(titles[tab], 23, Light, true)), buttons).Space(0, 0, 0, 16);
+            : T(tab == FilterPage ? "" : subtitle, 12, Muted).Space(15, 6);
+        heading.Content = Dock(Dock(sub, null, T(titles[tab], 27, Light, true)), buttons).Space(0, 0, 0, 16);
     }
     Button? fourKeyButton, sevenKeyButton;
     int keyRequest;
+    int? pendingKeys;
     async void ChangeKeys(int keys)
     {
-        if (keys == draft.Keys && keys == vm.Applied.Keys || !ReadQuick()) return;
+        if (keys == pendingKeys || pendingKeys == null && keys == draft.Keys && keys == vm.Applied.Keys) return;
+        if (!ReadQuick()) return;
+        CancelTrackerPreparation();
         int request = ++keyRequest;
+        int section = tab, version = vm.SearchVersion;
+        pendingKeys = keys;
         autoPick = 0;
         selectedPreset = -1;
         if (vm.Searching)
@@ -536,10 +532,16 @@ public partial class MainView : Window
             vm.CancelSearch();
             while (vm.Searching && request == keyRequest) await Task.Delay(25);
         }
-        if (request != keyRequest || !IsLoaded || !Browser || bulkStop != null) return;
+        if (request != keyRequest) return;
+        pendingKeys = null;
+        if (!IsLoaded || !Browser || bulkStop != null || section != tab || version != vm.SearchVersion) return;
         draft.Keys = keys;
         vm.Clear();
         vm.Results = [];
+        indexedTracker = null;
+        rowsBySet = null;
+        pageRows = [];
+        addRows = null;
         vm.Page = 0;
         ++generation;
         filtering = false;
@@ -559,8 +561,13 @@ public partial class MainView : Window
     }
     void Run()
     {
+        trackerPause.Stop();
         if (vm.Searching)
         {
+            autoPick = 0;
+            ++keyRequest;
+            pendingKeys = null;
+            CancelTrackerPreparation();
             vm.CancelSearch();
             return;
         }
@@ -569,21 +576,7 @@ public partial class MainView : Window
             return;
         StopSongPreview();
         vm.RememberKeys(draft.Keys);
-        if (tab is 2 or 3)
-        {
-            vm.ActiveSource = Current;
-            vm.Applied = draft with
-            {
-            };
-            vm.Clear();
-            vm.Page = 0;
-            FilterPanel();
-            Recalculate();
-            return;
-        }
-        _ = vm.Search(draft with
-        {
-        }, src);
+        _ = vm.Search(draft, Current, refresh: Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
     }
     TextBox loStar = null!, hiStar = null!, loBpm = null!, hiBpm = null!;
     bool ReadQuick()
@@ -624,11 +617,13 @@ public partial class MainView : Window
         else if (e.Parent is ContentControl c)
             c.Content = null;
     }
+    bool quickExpanded;
+
     void FilterPanel()
     {
         Detach(keyword);
         filters.Content = null;
-        keyword.Background = B(Input);
+        keyword.Background = Brushes.Transparent;
         keyword.BorderThickness = new Thickness(0);
         keyword.FontSize = 14;
         keyword.MinHeight = 38;
@@ -638,11 +633,43 @@ public partial class MainView : Window
         hint.IsHitTestVisible = false;
         query.Children.Add(hint);
         hint.SetBinding(VisibilityProperty, new System.Windows.Data.Binding("Text") { Source = keyword, Converter = new EmptyVisibility() });
-        var search = Box(Dock(query, null, I("\uE721", 16).Space(13)), Input, 0, 6);
-        var advanced = Btn("高级筛选" + (AdvancedActive() ? "  •" : ""), Advanced, Soft, Light, "\uE71C", 36)
+        System.Windows.Automation.AutomationProperties.SetName(keyword, hint.Text);
+        var submit = Btn(vm.Searching ? "停止" : "搜索", Run, vm.Searching ? Pink : Soft, vm.Searching ? "#311225" : Light, h: 34);
+        if (!vm.Searching && Current == "Mania Tracker")
+            submit.Tip("复用最近的查询结果。按住 Shift 点击搜索，直接从 Tracker 刷新。");
+        changedSearch = null;
+        var searchButtons = Row(submit.Space(5, 0, 5));
+        if (vm.Searching && tab == FilterPage && src == "Mania Tracker")
+        {
+            changedSearch = Btn("搜索", SubmitChangedSearch, h: 34);
+            changedSearch.Visibility = TrackerInputChanged() ? Visibility.Visible : Visibility.Collapsed;
+            searchButtons.Children.Insert(0, changedSearch);
+        }
+        var search = Box(Dock(query, searchButtons, I("\uE721", 17).Space(15, 0, 4)), Ui.Panel, 0, 10);
+        search.Height = 46;
+        search.BorderThickness = new Thickness(1);
+        search.BorderBrush = B(Line);
+        search.IsKeyboardFocusWithinChanged += (_, _) => search.BorderBrush = B(search.IsKeyboardFocusWithin ? Pink : Line);
+        Button KeyButton(int key)
+        {
+            bool active = draft.Keys == key;
+            var button = Btn(key + "K", () => ChangeKeys(key), active ? Pink : "Transparent", active ? "#311225" : Muted, h: 36);
+            button.Width = 49;
+            return button;
+        }
+        var different = Choice(draft.Keys is 4 or 7 ? "其他" : draft.Keys == 0 ? "全部" : draft.Keys + "K",
+            new[] { "全部" }.Concat(Enumerable.Range(1, 18).Select(k => k + "K")), s => ChangeKeys(s == "全部" ? 0 : int.Parse(s[..^1])));
+        different.Background = Brushes.Transparent;
+        different.Padding = M(8, 0, 8);
+        var keys = Box(Row(fourKeyButton = KeyButton(4), sevenKeyButton = KeyButton(7), different), Ui.Panel, 5, 10);
+        bool hasAdvanced = AdvancedActive();
+        var advanced = Btn("高级筛选" + (hasAdvanced ? "  •" : ""), Advanced, Soft,
+            hasAdvanced ? Pink : Light, "\uE9E9", 46).Outline()
             .Tip("更多键型、状态、数值范围和日期").EnabledWhen(!vm.Searching, "搜索结束后可修改高级筛选");
-        var top = Dock(search, Row(Hot(vm.Searching ? "停止" : "搜索", Run).Space(9), advanced.Space(8),
-            Flat("重置", ResetFilters).EnabledWhen(!vm.Searching, "搜索结束后可重置筛选")));
+        var reset = Flat("", ResetFilters, "\uE72C").Outline().Tip("重置筛选")
+            .EnabledWhen(!vm.Searching, "搜索结束后可重置筛选");
+        reset.Height = reset.Width = 46;
+        System.Windows.Automation.AutomationProperties.SetName(reset, "重置筛选");
         if (loStar == null)
         {
             loStar = Edit(F(draft.Stars.Min), 60).Tip("最低星数");
@@ -650,15 +677,29 @@ public partial class MainView : Window
             loBpm = Edit(F(draft.Bpm.Min), 60).Tip("最低 BPM");
             hiBpm = Edit(F(draft.Bpm.Max), 60).Tip("最高 BPM");
             foreach (var f in new[] { loStar, hiStar, loBpm, hiBpm })
-                f.KeyDown += (_, e) => { if (e.Key == Key.Enter) Run(); };
+                WatchFilterInput(f);
         }
         foreach (var f in new[] { loStar, hiStar, loBpm, hiBpm })
             Detach(f);
-        var basic = Row(T("键数", 12, Muted, true).Space(0, 0, 12));
-        basic.Children.Add(fourKeyButton = Toggle("4K", draft.Keys == 4, () => ChangeKeys(4)).Space(0,0,5));
-        basic.Children.Add(sevenKeyButton = Toggle("7K", draft.Keys == 7, () => ChangeKeys(7)).Space(0,0,5));
-        basic.Children.Add(Choice(draft.Keys is 4 or 7 ? "其他" : draft.Keys == 0 ? "全部" : draft.Keys + "K", new[] { "全部" }.Concat(Enumerable.Range(1, 18).Select(k => k + "K")), s => ChangeKeys(s == "全部" ? 0 : int.Parse(s[..^1]))));
-        basic.Children.Add(Row(T("星数", 12, Muted, true).Space(22, 0, 11), loStar, T("–", 13, Muted).Space(6, 0, 6), hiStar, T("BPM", 12, Muted, true).Space(22, 0, 11), loBpm, T("–", 13, Muted).Space(6, 0, 6), hiBpm));
+        bool hasQuick = draft.SkipOwned || draft.ReadyOnly || draft.Include.Length + draft.Exclude.Length > 0 ||
+            new[] { loStar, hiStar, loBpm, hiBpm }.Any(f => !string.IsNullOrWhiteSpace(f.Text));
+        var quick = Btn("星数 / 键型" + (hasQuick ? "  •" : ""), () =>
+        {
+            quickExpanded = !quickExpanded;
+            FilterPanel();
+        }, quickExpanded ? "#512C43" : "Transparent", quickExpanded || hasQuick ? Pink : Light,
+            quickExpanded ? "\uE70E" : "\uE70D", 46).Tip("展开或收起星数、BPM、键型及获取条件");
+        quick.Name = "QuickFilters";
+        if (!quickExpanded) quick.Outline();
+        var top = Dock(search, Row(keys.Space(12), quick.Space(10), advanced.Space(10), reset.Space(10)));
+        var rows = Col(top);
+        filters.Content = rows;
+        if (draft.Dan.Active && !vm.SupportsDan(Current))
+            rows.Children.Add(T("当前来源没有段位数据，已暂时忽略段位范围。切回支持段位的来源后恢复。", 12, Muted).Space(0, 8));
+        if (!quickExpanded) return;
+
+        var basic = Row(T("星数", 12, Muted, true).Space(0, 0, 11), loStar, T("–", 13, Muted).Space(6, 0, 6), hiStar,
+            T("BPM", 12, Muted, true).Space(22, 0, 11), loBpm, T("–", 13, Muted).Space(6, 0, 6), hiBpm);
         basic.Children.Add(Toggle("排除已有", draft.SkipOwned, () => { draft.SkipOwned = !draft.SkipOwned; FilterPanel(); }, draft.SkipOwned ? "\uE73E" : "\uE739").Space(17));
         if (Current != "授权文件库")
             basic.Children.Add(Toggle("仅可获取", draft.ReadyOnly, () => { draft.ReadyOnly = !draft.ReadyOnly; FilterPanel(); }, draft.ReadyOnly ? "\uE73E" : "\uE739").Space(6));
@@ -666,14 +707,18 @@ public partial class MainView : Window
         foreach (string tag in Chart.Quick(draft.Keys))
         {
             bool on = draft.Include.Contains(tag), off = draft.Exclude.Contains(tag);
-            var b = Btn((off ? "− " : "") + tag, () => { Flip(draft, tag, false); FilterPanel(); }, off ? "#583341" : on ? "#39" + Tone(tag)[1..] : Soft, off ? Pink : on ? Tone(tag) : Light, "", 28);
-            b.MouseRightButtonUp += (_, _) => { Flip(draft, tag, true); FilterPanel(); };
+            void ToggleTag(bool exclude)
+            {
+                Flip(draft, tag, exclude);
+                TrackerInputEdited();
+                FilterPanel();
+            }
+            var b = Btn((off ? "− " : "") + tag, () => ToggleTag(false), off ? "#583341" : on ? "#39" + Tone(tag)[1..] : Soft, off ? Pink : on ? Tone(tag) : Light, "", 28);
+            b.MouseRightButtonUp += (_, _) => ToggleTag(true);
             tags.Children.Add(b.Tip("左键包含，右键排除").Space(0, 0, 5));
         }
-        var rows = Col(top, basic.Space(0, 13), Dock(tags, T("右键排除", 11, Muted)).Space(0, 11));
-        if (draft.Dan.Active && !vm.SupportsDan(Current))
-            rows.Children.Add(T("当前来源没有段位数据，已暂时忽略段位范围。切回支持段位的来源后恢复。", 12, Muted).Space(0, 8));
-        filters.Content = Box(rows, Ui.Panel, 15, 10);
+        rows.Children.Add(basic.Space(0, 12));
+        rows.Children.Add(Dock(tags, T("右键排除", 11, Muted)).Space(0, 9));
     }
     bool AdvancedActive() => draft.Dan.Active && vm.SupportsDan(Current) || draft.Od.Active || draft.Ln.Active ||
         draft.Seconds.Active || draft.Strength.Active || draft.Role != "不限" && draft.Include.Length > 0 ||

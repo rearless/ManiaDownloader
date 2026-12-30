@@ -11,13 +11,14 @@ public static class Analyzer
     static int Int(string s, int fallback = 0) => int.TryParse(s, out var n) ? n : fallback;
     static double? Num(string s) => double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var n) && double.IsFinite(n) ? n : null;
     public static Chart? Parse(byte[] bytes, string file, bool owned, bool package)
-        => Parse(bytes, file, owned, package, out _, out _);
+        => Parse(bytes, file, owned, package, out _, out _, out _);
 
     internal static Chart? Parse(byte[] bytes, string file, bool owned, bool package, out Note[] objects, out string audio,
-        List<(double Time, double Beat)>? scrollPoints = null)
+        out (string? Title, string? Artist) unicode, List<(double Time, double Beat)>? scrollPoints = null)
     {
         objects = [];
         audio = "";
+        unicode = default;
         using var input = new StreamReader(new MemoryStream(bytes));
         if (input.ReadLine()?.Trim().StartsWith("osu file format", StringComparison.OrdinalIgnoreCase) != true)
             return null;
@@ -92,6 +93,7 @@ public static class Analyzer
         var a = notes.OrderBy(n => n.Time).ToArray();
         objects = a;
         audio = meta.GetValueOrDefault("AudioFilename", "").Trim('"');
+        unicode = (meta.GetValueOrDefault("TitleUnicode"), meta.GetValueOrDefault("ArtistUnicode"));
         int last = a.Max(n => n.End);
         double seconds = (last - a[0].Time) / 1000d;
         var bpm = timing.Select((p, i) => (p.beat, duration: Math.Max(0, Math.Min(last, i + 1 < timing.Count ? timing[i + 1].time : last) - Math.Max(a[0].Time, p.time))))

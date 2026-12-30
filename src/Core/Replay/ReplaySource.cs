@@ -8,6 +8,9 @@ internal sealed record ReplaySource(Chart Chart, Note[] Notes, string? Audio, bo
 {
     internal List<(double Time, double Beat)> Timing { get; init; } = [];
     internal byte[]? Background { get; init; }
+    (string? Title, string? Artist) Unicode { get; init; }
+    internal string CoverTitle => Unicode.Title is { Length: > 0 } title ? title : Chart.Title;
+    internal string CoverArtist => Unicode.Artist is { Length: > 0 } artist ? artist : Chart.Artist;
     internal string AudioExtension { get; init; } = Path.GetExtension(Audio) ?? "";
     internal static bool AudioType(string name) => Path.GetExtension(name).ToLowerInvariant() is ".mp3" or ".ogg" or ".wav" or ".flac" or ".m4a" or ".opus";
 
@@ -111,11 +114,11 @@ internal sealed record ReplaySource(Chart Chart, Note[] Notes, string? Audio, bo
             foreach (var (entry, bytes) in Charts(zip, md5, ct))
             {
                 timing.Clear();
-                if (Analyzer.Parse(bytes, path, true, true, out var objects, out var name, timing) is not { } chart) continue;
+                if (Analyzer.Parse(bytes, path, true, true, out var objects, out var name, out var unicode, timing) is not { } chart) continue;
                 var background = visuals && BackgroundName(bytes) is string bg ? BackgroundData(null, Asset(entry, bg)) : null;
                 var audio = Asset(entry, name);
                 if (audio == null || !AudioType(name) || audio.Length is <= 0 or > 256 * 1024 * 1024)
-                    return new(chart, objects, null) { Timing = timing, Background = background };
+                    return new(chart, objects, null) { Timing = timing, Background = background, Unicode = unicode };
                 // Never extract a path from the archive. Only copy the selected audio to a generated file.
                 var temp = TempPath(Path.GetExtension(name));
                 try
@@ -131,7 +134,7 @@ internal sealed record ReplaySource(Chart Chart, Note[] Notes, string? Audio, bo
                         output.Write(block, 0, n);
                     }
                     if (output.Position != audio.Length) throw new InvalidDataException("谱包音频不完整");
-                    return new(chart, objects, temp, true) { Timing = timing, Background = background };
+                    return new(chart, objects, temp, true) { Timing = timing, Background = background, Unicode = unicode };
                 }
                 catch { RemoveTemp(temp); throw; }
             }
@@ -141,13 +144,17 @@ internal sealed record ReplaySource(Chart Chart, Note[] Notes, string? Audio, bo
         using var file = File.OpenRead(path);
         byte[] data = Read(file, file.Length);
         if (!Matches(data, md5)) throw mismatch;
-        var map = Analyzer.Parse(data, path, true, false, out var notes, out var filename, timing)
+        var map = Analyzer.Parse(data, path, true, false, out var notes, out var filename, out var original, timing)
             ?? throw new InvalidDataException("需要原生 osu!mania 谱面");
         string? track = null, artwork = null;
         string? cover = visuals ? BackgroundName(data) : null;
         if (Path.GetFileName(path).Equals(map.Hash, StringComparison.OrdinalIgnoreCase))
         {
-            try { (track, artwork) = LazerAssets(dataFolder, map, filename, cover); }
+            try
+            {
+                (track, artwork, var stars) = LazerAssets(dataFolder, map, filename, cover);
+                if (stars != null) map = map with { Stars = stars, Estimated = false };
+            }
             catch (Exception e) { Debug.WriteLine(e.Message); }
         }
         else
@@ -156,7 +163,7 @@ internal sealed record ReplaySource(Chart Chart, Note[] Notes, string? Audio, bo
             artwork = Sibling(path, cover);
         }
         return new(map, notes, AudioType(filename) ? track : null)
-            { Timing = timing, AudioExtension = Path.GetExtension(filename), Background = BackgroundData(artwork) };
+            { Timing = timing, AudioExtension = Path.GetExtension(filename), Background = BackgroundData(artwork), Unicode = original };
     }
 
     // Resolve the paired difficulties together so scrolling and searching never copy client.realm per row.
@@ -193,12 +200,13 @@ internal sealed record ReplaySource(Chart Chart, Note[] Notes, string? Audio, bo
         });
     }
 
-    static (string?, string?) LazerAssets(string root, Chart map, string filename, string? cover)
+    static (string?, string?, double?) LazerAssets(string root, Chart map, string filename, string? cover)
     {
         if (!File.Exists(Path.Combine(root, "client.realm"))) return default;
-        return LazerFiles.Read<(string?, string?)>(root, realm =>
+        return LazerFiles.Read<(string?, string?, double?)>(root, realm =>
         {
             string? track = null, picture = null;
+            double? stars = null;
             foreach (var row in realm.DynamicApi.All("Beatmap").Filter("MD5Hash == $0", map.ReplayMd5))
             {
                 if (row.DynamicApi.Get<string>("Hash") != map.Hash) continue;
@@ -211,9 +219,16 @@ internal sealed record ReplaySource(Chart Chart, Note[] Notes, string? Audio, bo
                     if (cover != null && string.Equals(name, cover, StringComparison.OrdinalIgnoreCase)) picture ??= LazerFiles.PathFor(root, item);
                     if (track != null && (cover == null || picture != null)) break;
                 }
+                // Optional metadata must not prevent loading the matched audio and artwork.
+                try
+                {
+                    double rating = row.DynamicApi.Get<double>("StarRating");
+                    if (rating > 0 && double.IsFinite(rating)) stars = rating;
+                }
+                catch (Exception e) { Debug.WriteLine(e.Message); }
                 if (track != null) break;
             }
-            return (track, picture);
+            return (track, picture, stars);
         });
     }
 

@@ -43,14 +43,18 @@ public static partial class Ui
         string rgb = key.Length == 9 && key[0] == '#' ? "#" + key[3..] : key;
         Color value;
         if (rgb == Pink) value = accent;
-        else if (rgb is "#462B40" or "#512C43" or "#48293E" or "#43263A" or "#432A3D" or "#54293E" or "#583341"
-                 && (light || appearance.Accent != Pink))
-            value = Mix(Parse(light ? "#FFFFFF" : Side), accent, light ? .105 : .16);
-        else if (!light) value = Parse(rgb);
+        else if (rgb is "#462B40" or "#512C43" or "#48293E" or "#43263A" or "#432A3D" or "#54293E" or "#583341")
+            value = Mix(Parse(light ? "#FFFFFF" : Bg), accent, light ? .105 : .135);
+        else if (!light) value = Parse(rgb switch
+        {
+            "#311225" => "#241317", "#302F3E" => "#252834", "#363342" => Soft,
+            "#817993" => "#697184", "#413E50" => Line,
+            _ => rgb
+        });
         else value = Parse(rgb switch
         {
-            Bg => "#F6F5FA", Side => "#EEECF4", Panel => "#FFFFFF", Input => "#FCFBFF",
-            Line => "#D6D3E1", Soft => "#E7E4EF", Light => "#262331", Muted => "#5F596F",
+            Bg => "#F6F7FA", Side => "#ECEEF3", Panel => "#FFFFFF", Input => "#FBFCFF",
+            Line => "#D4D8E3", Soft => "#E6E9F0", Light => "#202431", Muted => "#565E71",
             "#311225" or "#112C35" => "#FFFFFF",
             Green or "#97F1BB" => "#126449", Gold or "#F6EA83" or "#FFAF70" => "#835100",
             Blue or "#64B6FF" => "#2358A2", "#69E4F5" or "#6EEAFF" => "#006679",
@@ -99,8 +103,14 @@ public static partial class Ui
         if (handle != IntPtr.Zero) DwmSetWindowAttribute(handle, 20, ref dark, 4);
     }
 
+    internal static readonly Lazy<ResourceDictionary> PopupStyles = new(() => new ResourceDictionary
+    {
+        Source = new Uri("/ManiaDownloader;component/UI/PopupStyles.xaml", UriKind.Relative)
+    });
+
     static void AddThemeResources(Window window)
     {
+        window.Resources.MergedDictionaries.Add(PopupStyles.Value);
         // WPF may freeze brushes stored directly in a resource dictionary.
         // Use a bound brush in templates and keep the shared palette outside it.
         void Add(string name, string color)

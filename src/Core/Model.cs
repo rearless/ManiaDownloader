@@ -279,7 +279,10 @@ public enum ChartRoute { SayoOnly, OfficialOnly, OfficialFirst, SayoFirst }
 [JsonConverter(typeof(JsonStringEnumConverter<CloseAction>))]
 public enum CloseAction { Ask, MinimizeToTray, Exit }
 
-public record Appearance(bool LightMode = false, string Accent = "#FF74AC", bool ReduceMotion = false);
+public record Appearance(bool LightMode = false, string Accent = Appearance.DefaultAccent, bool ReduceMotion = false)
+{
+    public const string DefaultAccent = "#FF7889";
+}
 
 public record Settings
 {
@@ -311,6 +314,8 @@ public record Settings
     public bool Cleanup { get; set; } = true;
     public bool DeleteImportedPacks { get; set; } = true;
     public bool Covers { get; set; } = true;
+    public bool PrefetchTracker { get; set; } = true;
+    public bool PrefetchTrackerOnStartup { get; set; }
     public string Source { get; set; } = "公开目录";
     public string Secret { get; set; } = "";
     public void Detect()

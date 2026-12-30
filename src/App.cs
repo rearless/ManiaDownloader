@@ -48,7 +48,7 @@ class App : Application
                 using (running) running.Set();
                 return;
             }
-            MessageBox.Show("Mania Downloader 已在运行。可双击系统托盘图标恢复窗口，或右键选择「退出软件」后再打开新版。", "Mania Downloader");
+            ShowNotice(null, "Mania Downloader 已在运行", "双击系统托盘图标可恢复窗口。要打开新版，请先右键点击托盘图标，选择「退出软件」。");
             return;
         }
         using var restore = preview == null ? new EventWaitHandle(false, EventResetMode.AutoReset, RestoreEvent) : null;
@@ -85,7 +85,7 @@ class App : Application
                     app.Shutdown(1);
                 }
                 else
-                    MessageBox.Show(e.Exception.Message, "操作未完成");
+                    ShowNotice(app.Windows.OfType<Window>().FirstOrDefault(w => w.IsActive) ?? window, "操作未完成", e.Exception.Message);
             };
             app.Run(window);
         }
@@ -94,7 +94,7 @@ class App : Application
             if (preview != null)
                 File.WriteAllText(Path.Combine(dir, "error.log"), e.ToString());
             else
-                MessageBox.Show(e.Message, "Mania Downloader · 启动失败");
+                ShowNotice(null, "Mania Downloader 启动失败", e.Message);
             Environment.ExitCode = 1;
         }
     }
@@ -102,7 +102,8 @@ class App : Application
 
 public static partial class Ui
 {
-    public const string Bg = "#17161E", Side = "#201F29", Panel = "#24232F", Input = "#181821", Line = "#383745", Soft = "#333240", Pink = "#FF74AC", Light = "#F4F2F8", Muted = "#AAA8BC", Green = "#70DFBE", Gold = "#FFD58C", Blue = "#89BFFF";
+    public const string Bg = "#14161D", Side = "#0D0E14", Panel = "#1D202A", Input = "#181B23",
+        Line = "#343745", Soft = "#292D39", Pink = Appearance.DefaultAccent, Light = "#F7F7FC", Muted = "#ABB1C2", Green = "#70DFBE", Gold = "#FFD58C", Blue = "#89BFFF";
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int value, int size);
     public static void StyleWindow(Window w)
     {
@@ -117,10 +118,12 @@ public static partial class Ui
         AddThemeResources(w);
         w.Resources.Add(typeof(Button), System.Windows.Markup.XamlReader.Parse("""
           <Style xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="Button">
+           <Setter Property="BorderThickness" Value="0"/>
            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
-            <Border x:Name="surface" Background="{TemplateBinding Background}" CornerRadius="6">
+            <Border x:Name="surface" Background="{TemplateBinding Background}" CornerRadius="8"
+                    BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
              <Grid>
-              <Border x:Name="hover" CornerRadius="6" Background="Transparent"/>
+              <Border x:Name="hover" CornerRadius="8" Background="Transparent"/>
               <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" />
              </Grid>
             </Border>
@@ -139,7 +142,7 @@ public static partial class Ui
            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollBar">
              <Track x:Name="PART_Track" Orientation="Vertical" IsDirectionReversed="True">
               <Track.DecreaseRepeatButton><RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0"/></Track.DecreaseRepeatButton>
-              <Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType="Thumb"><Border Background="#595669" CornerRadius="4" Margin="3,0,0,0"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+              <Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType="Thumb"><Border Background="{DynamicResource Mania.Track}" CornerRadius="4" Margin="3,0,0,0"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
               <Track.IncreaseRepeatButton><RepeatButton Command="ScrollBar.PageDownCommand" Opacity="0"/></Track.IncreaseRepeatButton>
              </Track>
            </ControlTemplate></Setter.Value></Setter>
@@ -234,12 +237,20 @@ public static partial class Ui
             Content = icon == "" ? T(text, 13, fg, true) : Row(I(icon, 15, fg), T(text, 13, fg, true).Space(text == "" ? 0 : 7)),
             Height = h,
             Background = B(bg),
+            BorderThickness = new Thickness(0),
             Padding = M(11, 3, 11, 3),
             VerticalAlignment = VerticalAlignment.Center,
             Cursor = Cursors.Hand
         };
         b.Click += (_, _) => click();
         return b;
+    }
+    public static Button Outline(this Button button)
+    {
+        button.Background = Brushes.Transparent;
+        button.BorderBrush = B(Line);
+        button.BorderThickness = new Thickness(1);
+        return button;
     }
     public static Button Hot(string text, Action a, string icon = "") => Btn(text, a, Pink, "#311225", icon, 36);
     public static Button Flat(string label, Action a, string icon = "") => Btn(label, a, "Transparent", Muted, icon);
@@ -294,38 +305,17 @@ public static partial class Ui
         t.Foreground = Gradient(stops[i], stops[i + 1], 0);
         return t.Tip(c.Estimated ? "本地星数估算" : "来源星数");
     }
-    public static Window Modal(Window owner, string title, double w = 580, double h = 550)
-    {
-        var dlg = new Window
-        {
-            Title = title,
-            Owner = owner,
-            Width = Math.Min(w, SystemParameters.WorkArea.Width),
-            Height = Math.Min(h, SystemParameters.WorkArea.Height),
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            ShowInTaskbar = false,
-            MinWidth = 420,
-            MinHeight = 280
-        };
-        dlg.PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) dlg.Close(); };
-        if (!owner.ShowInTaskbar)
-        {
-            dlg.Opacity = 0;
-            dlg.ShowActivated = false;
-        }
-        StyleWindow(dlg);
-        return dlg;
-    }
     public static Button Choice(string value, IEnumerable<string> options, Action<string> changed)
     {
         var values = options.ToArray();
         Button b = null!;
         b = Btn(value, () =>
         {
-            var popup = new ContextMenu { Background = B(Panel), Foreground = B(Light), PlacementTarget = b, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom, BorderBrush = B(Line) };
+            var popup = new PopupMenu(b);
+            var current = b.Content is StackPanel { Children.Count: > 1 } row && row.Children[1] is TextBlock label ? label.Text : value;
             foreach (var item in values)
             {
-                var m = new MenuItem { Header = item, Foreground = B(Light), Background = B(Panel), Padding = M(10, 6, 10, 6) };
+                var m = new MenuItem { Header = item, IsChecked = item == current };
                 m.Click += (_, _) => changed(item);
                 popup.Items.Add(m);
             }

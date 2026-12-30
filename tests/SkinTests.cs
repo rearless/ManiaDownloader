@@ -52,7 +52,7 @@ static class SkinTests
         {
             string path = Path.Combine(root, name);
             var start = new ProcessStartInfo(ReplayVideo.Locate()!) { UseShellExecute = false, CreateNoWindow = true };
-            foreach (string arg in new[] { "-v", "error", "-nostdin", "-i", path + ".mp4", "-vf",
+            foreach (string arg in new[] { "-v", "error", "-nostdin", "-i", Path.Combine(path, "回放.mp4"), "-vf",
                 $"select=eq(n\\,{at * 60 / 1000}),scale=960:540", "-frames:v", "1", path + "-decoded.png" })
                 start.ArgumentList.Add(arg);
             using var process = Process.Start(start)!;

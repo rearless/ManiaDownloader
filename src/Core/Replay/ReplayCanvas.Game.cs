@@ -5,17 +5,18 @@ namespace Mania;
 internal sealed partial class ReplayCanvas
 {
     readonly ReplayPresentation film;
-    readonly SKImage? backdrop, titleBackdrop;
+    readonly SKImage? backdrop, sceneBackdrop;
+    readonly byte gameDim;
     static readonly string[] Grades = ["MAX", "300", "200", "100", "50", "MISS"];
     static readonly SKColor[] Colors = [new(109, 242, 252), new(255, 219, 101),
         new(126, 238, 164), new(112, 179, 255), new(206, 153, 255), new(255, 101, 126)];
     string ModText => timeline.Recording?.Mods is { Length: > 0 } mods ? string.Join("  ", mods) : "NM";
 
-    (SKImage? Game, SKImage? Title) PrepareBackground(ReplayOptions options, SKBitmap? cover, int width, int height)
+    (SKImage? Game, SKImage? Scenes) PrepareBackground(ReplayOptions options, SKBitmap? cover, int width, int height)
     {
         if (!film.Shows(ReplayPart.Background)) return (null, null);
-        bool title = film.Shows(ReplayPart.Intro) && timeline.Intro > 0;
-        if (options.Brightness == 0 && !title) return (null, null);
+        bool scenes = film.Shows(ReplayPart.Scenes) && timeline.Intro > 0;
+        if (options.Brightness == 0 && !scenes) return (null, null);
         // The settings preview supplies a cached cover while a slider is moving.
         using var bg = cover?.Copy() ?? LoadCover(timeline, width, height);
         if (options.Brightness == 0)
@@ -27,10 +28,9 @@ internal sealed partial class ReplayCanvas
         if (options.Brightness < 100)
         {
             // FromBitmap snapshots mutable pixels before the gameplay dim is baked in.
-            if (title) original = SKImage.FromBitmap(bg);
+            if (scenes) original = SKImage.FromBitmap(bg);
             using var b = new SKCanvas(bg);
-            byte dim = (byte)Math.Round(255 * (100 - options.Brightness) / 100d);
-            b.DrawColor(SKColors.Black.WithAlpha(dim), SKBlendMode.SrcOver);
+            b.DrawColor(SKColors.Black.WithAlpha(gameDim), SKBlendMode.SrcOver);
         }
         bg.SetImmutable();
         return (SKImage.FromBitmap(bg), original);
@@ -38,28 +38,35 @@ internal sealed partial class ReplayCanvas
 
     internal static SKBitmap LoadCover(ReplayTimeline t, int width, int height)
     {
+        using var art = DecodeBackground(t);
+        return LoadCover(art, width, height);
+    }
+
+    internal static SKImage? DecodeBackground(ReplayTimeline t)
+    {
+        if (t.Source.Background is not { } bytes) return null;
+        using var data = SKData.CreateCopy(bytes);
+        using var codec = SKCodec.Create(data);
+        if (codec == null || (long)codec.Info.Width * codec.Info.Height is <= 0 or > 24000000) return null;
+        using var art = SKBitmap.Decode(codec);
+        if (art == null) return null;
+        art.SetImmutable();
+        return SKImage.FromBitmap(art);
+    }
+
+    internal static SKBitmap LoadCover(SKImage? art, int width, int height)
+    {
         var bg = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Opaque);
         using var b = new SKCanvas(bg);
         using var gradient = SKShader.CreateLinearGradient(new(0, 0), new(width, height),
             [new(36, 27, 67), new(16, 16, 33), new(18, 45, 64)], null, SKShaderTileMode.Clamp);
         using var brush = new SKPaint { Shader = gradient };
         b.DrawPaint(brush);
-        if (t.Source.Background is { } bytes)
+        if (art != null)
         {
-            using var data = SKData.CreateCopy(bytes);
-            using var codec = SKCodec.Create(data);
-            if (codec != null && (long)codec.Info.Width * codec.Info.Height is > 0 and <= 24000000)
-            {
-                using var art = SKBitmap.Decode(codec);
-                if (art != null)
-                {
-                    float scale = Math.Max((float)width / art.Width, (float)height / art.Height);
-                    float w = art.Width * scale, h = art.Height * scale;
-                    art.SetImmutable();
-                    using var rendered = SKImage.FromBitmap(art);
-                    b.DrawImage(rendered, SKRect.Create((width - w) / 2, (height - h) / 2, w, h), Linear);
-                }
-            }
+            float scale = Math.Max((float)width / art.Width, (float)height / art.Height);
+            float w = art.Width * scale, h = art.Height * scale;
+            b.DrawImage(art, SKRect.Create((width - w) / 2, (height - h) / 2, w, h), Linear);
         }
         return bg;
     }
@@ -74,15 +81,23 @@ internal sealed partial class ReplayCanvas
     {
         var t = timeline;
         bool intro = film.Shows(ReplayPart.Intro) && elapsed < t.Intro;
-        if ((intro ? titleBackdrop ?? backdrop : backdrop) is { } cover)
+        bool results = film.Shows(ReplayPart.Results) && t.Outro > 0 && elapsed >= t.Results;
+        if ((intro || results ? sceneBackdrop ?? backdrop : backdrop) is { } cover)
         {
             if (positions.ContainsKey(ReplayPart.Background)) g.Clear(SKColors.Black);
             using var background = Place(ReplayPart.Background, 0, 0, 1280, 720);
             Sprite(cover, 0, 0, 1280, 720);
         }
         else g.Clear(SKColors.Black);
-        if (intro) { TitleScene(elapsed); return; }
-        if (film.Shows(ReplayPart.Results) && t.Outro > 0 && elapsed >= t.Results) { ResultsScene(elapsed - t.Results); return; }
+        if (intro || results)
+        {
+            g.Save();
+            if (!HasSceneArt) g.Translate(200, 0);
+            if (intro) TitleScene(elapsed);
+            else ResultsScene(elapsed - t.Results);
+            g.Restore();
+            return;
+        }
 
         var score = t.Judge.At(now, animate: true, accuracy: film.Accuracy);
         float stage = skin != null ? skin.TotalWidth * stageUnit : Math.Min(600, 84 * t.Chart.Keys);
@@ -234,80 +249,5 @@ internal sealed partial class ReplayCanvas
             Entry(row.Player, row.Score, false);
         }
         if (!player) Entry(timeline.Player, score.Score, true);
-    }
-
-    void TitleScene(double elapsed)
-    {
-        var t = timeline;
-        float p = Ease(elapsed, 560) * Ease(t.Intro - elapsed, 280);
-        if (p <= 0) return;
-        SKColor Fade(SKColor color) => color.WithAlpha((byte)(color.Alpha * p));
-        // Fade the lettering and its local contrast, leaving the illustration visible throughout.
-        using var shade = SKShader.CreateLinearGradient(new(0, 0), new(1120, 0),
-            [Fade(new(8, 8, 20, 195)), Fade(new(8, 8, 20, 125)), new(8, 8, 20, 0)], null, SKShaderTileMode.Clamp);
-        using var lower = SKShader.CreateLinearGradient(new(0, 460), new(0, 720),
-            [new(8, 8, 20, 0), Fade(new(8, 8, 20, 190)), Fade(new(8, 8, 20, 90))], null, SKShaderTileMode.Clamp);
-        using var shadow = new SKPaint { Shader = shade };
-        g.DrawPaint(shadow);
-        shadow.Shader = lower;
-        g.DrawPaint(shadow);
-        Rect(0, 715, 1280 * (float)(elapsed / t.Intro), 5, Fade(accent));
-        using var title = Place(ReplayPart.Intro, 80, 211, 1120, 380);
-        g.Save();
-        g.Translate(-70 * (1 - p), 0);
-        Rect(85, 225, 6, 220, Fade(accent), 3);
-        Text(t.Recording == null ? "AUTO PLAY" : "MANIA  /  REPLAY", 118, 248, 22, Fade(accent));
-        Text(t.Chart.Title, 114, 329, 62, Fade(Light), 1070);
-        Text(t.Chart.Artist, 118, 378, 29, Fade(Light), 1050);
-        Text($"{t.Chart.Keys}K   ·   {t.Chart.Diff}   /   {t.Chart.Mapper}", 118, 433, 24, Fade(new(218, 217, 231)), 1060);
-        Text(t.Player, 118, 572, 27, Fade(Light), 630);
-        Right($"{ModText}    {t.Rate:0.##}×    {t.Judge.Label}", 1170, 572, 24, Fade(accent), 400);
-        g.Restore();
-    }
-
-    void ResultsScene(double elapsed)
-    {
-        var t = timeline;
-        var final = t.Judge.Final;
-        var header = t.Recording?.Header;
-        float p = Ease(elapsed, 510);
-        Rect(0, 0, 1280, 720, new(8, 8, 20, 170));
-        DrawResultDetails(p, final, header);
-        Rect(0, 0, 1280, 720, SKColors.Black.WithAlpha((byte)(255 * (1 - p))));
-    }
-
-    void DrawResultDetails(float p, LiveScore final, ReplayHeader? header)
-    {
-        var t = timeline;
-        using var results = Place(ReplayPart.Results, 78, 52, 1124, 580);
-        g.Save();
-        g.Translate(0, 50 * (1 - p));
-        Text(t.Chart.Title, 84, 104, 42, Light, 840);
-        Text($"{t.Chart.Diff}   ·   {t.Chart.Keys}K   ·   {ModText}", 86, 148, 22, Dim, 870);
-        Right(t.Player, 1195, 103, 28, accent, 260);
-        Right(t.Judge.InferredTails > 0 ? $"lazer  /  重算  ·  {t.Judge.InferredTails} 个尾判推定" : t.Judge.Label + "  /  重算", 1195, 146, 19, Dim, 310);
-        Rect(86, 188, 1110, 2, Line);
-        Text($"{(int)Math.Round(final.Score * p):N0}", 80, 322, 98, Light, 560);
-        Right($"{final.AccuracyFor(film.Accuracy) * 100:0.00}%", 930, 308, 52, Mint, 260);
-        Right($"{final.Best:N0}×", 1195, 308, 43, Gold, 230);
-        var mode = film.Accuracy == ReplayAccuracy.Auto ? t.Judge.DefaultAccuracy : film.Accuracy;
-        Right(mode == ReplayAccuracy.Stable ? "准确率 · stable" : "准确率 · lazer", 930, 351, 18, Dim);
-        Right("最大连击", 1195, 351, 18, Dim);
-        int[] counts = final.Counts;
-        for (int i = 0; i < 6; i++)
-        {
-            float x = 88 + 186 * i;
-            Rect(x, 425, 155, 4, Colors[i], 2);
-            Text(Grades[i], x, 464, 20, Colors[i]);
-            Text(counts[i].ToString("N0"), x, 527, 43, Light, 165);
-        }
-        if (header != null)
-        {
-            Text($"回放原记录    {header.Score:N0} 分    {header.Combo:N0}×", 86, 617, 22, Light, 550);
-            if (!counts.SequenceEqual(header.Counts))
-                Right(string.Join("    ", Grades.Select((s, i) => $"{s}  {header.Counts[i]}")), 1194, 617, 17, Dim, 578);
-        }
-        else Text("自动演示", 86, 617, 22, Dim);
-        g.Restore();
     }
 }

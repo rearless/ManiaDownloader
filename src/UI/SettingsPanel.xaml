@@ -42,19 +42,19 @@
             </Setter>
         </Style>
         <Style TargetType="Button">
-            <Setter Property="Background" Value="{DynamicResource Mania.Soft}"/>
+            <Setter Property="Background" Value="Transparent"/>
             <Setter Property="Foreground" Value="{DynamicResource Mania.Text}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource Mania.Line}"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Padding" Value="15,0"/>
-            <Setter Property="Height" Value="38"/>
+            <Setter Property="Height" Value="40"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="Edge" BorderThickness="1" CornerRadius="8"
+                        <Border x:Name="Edge" BorderThickness="1" CornerRadius="10"
                                 BorderBrush="{TemplateBinding BorderBrush}" Background="{TemplateBinding Background}">
                             <Grid>
-                                <Border x:Name="Tint" CornerRadius="7"/>
+                                <Border x:Name="Tint" CornerRadius="9"/>
                                 <ContentPresenter Margin="{TemplateBinding Padding}" VerticalAlignment="Center"
                                                   HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
                             </Grid>
@@ -93,43 +93,42 @@
         </Style>
         <Style TargetType="ListBoxItem">
             <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Foreground" Value="{DynamicResource Mania.Text}"/>
+            <Setter Property="Foreground" Value="{DynamicResource Mania.Muted}"/>
             <Setter Property="Height" Value="42"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ListBoxItem">
-                        <Border x:Name="Row" Background="Transparent" CornerRadius="8" BorderThickness="1">
-                            <Grid>
-                                <Border x:Name="Mark" Width="3" Height="21" CornerRadius="2" Margin="-1,0,0,0"
-                                        HorizontalAlignment="Left" Background="{DynamicResource Mania.Accent}" Visibility="Hidden"/>
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
-                                            HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" Margin="12,0">
-                                    <TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16"
-                                               Text="{TemplateBinding Tag}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                    <ContentPresenter VerticalAlignment="Center"/>
-                                </StackPanel>
-                            </Grid>
-                        </Border>
+                        <Grid Background="Transparent">
+                            <Border x:Name="Row" CornerRadius="3" Margin="5,0" BorderThickness="1" RenderTransformOrigin="0.5,0.5">
+                                <Border.RenderTransform>
+                                    <SkewTransform AngleX="-11"/>
+                                </Border.RenderTransform>
+                            </Border>
+                            <StackPanel x:Name="Label" Orientation="Horizontal" VerticalAlignment="Center"
+                                        HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" Margin="20,0">
+                                <TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16"
+                                           Text="{TemplateBinding Tag}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                <ContentPresenter VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="HorizontalContentAlignment" Value="Center">
-                                <Setter TargetName="Mark" Property="Height" Value="2"/>
-                                <Setter TargetName="Mark" Property="Width" Value="30"/>
-                                <Setter TargetName="Mark" Property="Margin" Value="0,0,0,-1"/>
-                                <Setter TargetName="Mark" Property="HorizontalAlignment" Value="Center"/>
-                                <Setter TargetName="Mark" Property="VerticalAlignment" Value="Bottom"/>
+                                <Setter TargetName="Row" Property="RenderTransform" Value="{x:Static Transform.Identity}"/>
+                                <Setter TargetName="Row" Property="Margin" Value="3,1"/>
+                                <Setter TargetName="Row" Property="CornerRadius" Value="9"/>
+                                <Setter TargetName="Label" Property="Margin" Value="8,0"/>
                             </Trigger>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="Row" Property="Background" Value="{DynamicResource Mania.Hover}"/>
                                 <Setter Property="Foreground" Value="{DynamicResource Mania.Text}"/>
                             </Trigger>
                             <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="Row" Property="Background" Value="{DynamicResource Mania.Selected}"/>
-                                <Setter TargetName="Mark" Property="Visibility" Value="Visible"/>
-                                <Setter Property="Foreground" Value="{DynamicResource Mania.Accent}"/>
+                                <Setter TargetName="Row" Property="Background" Value="{DynamicResource Mania.Accent}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource Mania.OnAccent}"/>
                                 <Setter Property="FontWeight" Value="SemiBold"/>
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource Mania.Accent}"/>
+                                <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource Mania.Text}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -137,12 +136,10 @@
             </Setter>
         </Style>
         <Style x:Key="Card" TargetType="Border">
-            <Setter Property="CornerRadius" Value="12"/>
-            <Setter Property="Background" Value="{DynamicResource Mania.Panel}"/>
+            <Setter Property="Background" Value="Transparent"/>
             <Setter Property="BorderBrush" Value="{DynamicResource Mania.Line}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Padding" Value="16"/>
-            <Setter Property="Margin" Value="0,12,0,0"/>
+            <Setter Property="BorderThickness" Value="0,0,0,1"/>
+            <Setter Property="Padding" Value="8,15"/>
         </Style>
         <Style TargetType="CheckBox">
             <Setter Property="Foreground" Value="{DynamicResource Mania.Text}"/>
@@ -150,14 +147,14 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="CheckBox">
-                        <Border x:Name="Row" Style="{StaticResource Card}" Padding="16,12">
+                        <Border x:Name="Row" Style="{StaticResource Card}">
                             <DockPanel>
                                 <Border x:Name="Rail" DockPanel.Dock="Right" Background="{DynamicResource Mania.Track}" Height="24"
                                         Width="44" CornerRadius="12" Padding="2" Margin="16,0,0,0">
                                     <Ellipse x:Name="Thumb" Height="20" Width="20" Fill="White" HorizontalAlignment="Left"/>
                                 </Border>
                                 <StackPanel VerticalAlignment="Center">
-                                    <TextBlock Text="{TemplateBinding Content}" FontSize="15" FontWeight="SemiBold"/>
+                                    <TextBlock Text="{TemplateBinding Content}" FontSize="14" FontWeight="SemiBold"/>
                                     <TextBlock x:Name="Detail" Text="{TemplateBinding Tag}" Foreground="{DynamicResource Mania.Muted}"
                                                FontSize="13" Margin="0,4,0,0" TextWrapping="Wrap"/>
                                 </StackPanel>
@@ -169,6 +166,7 @@
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="Rail" Property="Background" Value="{DynamicResource Mania.Accent}"/>
+                                <Setter TargetName="Thumb" Property="Fill" Value="{DynamicResource Mania.OnAccent}"/>
                                 <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/>
                             </Trigger>
                             <Trigger Property="IsMouseOver" Value="True">
@@ -183,23 +181,23 @@
             </Setter>
         </Style>
     </UserControl.Resources>
-    <Grid Background="#80000000">
+    <Grid Background="#99050912">
         <Grid.RowDefinitions>
             <RowDefinition Height="*"/>
             <RowDefinition Height="18*"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
         <Border x:Name="Surface" Grid.Row="1" MaxWidth="1152" Margin="16,0"
-                Background="{DynamicResource Mania.Background}" BorderBrush="{DynamicResource Mania.Line}" BorderThickness="1" CornerRadius="12">
+                Background="{DynamicResource Mania.Background}" BorderBrush="{DynamicResource Mania.Line}" BorderThickness="1" CornerRadius="16">
             <Grid>
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="224"/>
+                    <ColumnDefinition Width="210"/>
                     <ColumnDefinition/>
                 </Grid.ColumnDefinitions>
-                <Border Background="{DynamicResource Mania.Side}" CornerRadius="11,0,0,11" BorderThickness="0,0,1,0" BorderBrush="{DynamicResource Mania.Line}">
+                <Border Background="{DynamicResource Mania.Side}" CornerRadius="15,0,0,15" BorderThickness="0,0,1,0" BorderBrush="{DynamicResource Mania.Line}">
                     <DockPanel>
-                        <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource Mania.Line}" BorderThickness="0,0,0,1" Padding="24,22">
-                            <TextBlock Text="软件设置" FontWeight="Bold" FontSize="21" Foreground="{DynamicResource Mania.Text}"/>
+                        <Border DockPanel.Dock="Top" Padding="30,24,0,16">
+                            <TextBlock Text="软件设置" FontWeight="Bold" FontSize="22" Foreground="{DynamicResource Mania.Text}"/>
                         </Border>
                         <Button x:Name="Folder" DockPanel.Dock="Bottom" HorizontalContentAlignment="Left" Margin="12,16"
                                 Background="Transparent" BorderBrush="Transparent" Foreground="{DynamicResource Mania.Muted}">
@@ -222,20 +220,20 @@
                     </DockPanel>
                 </Border>
                 <DockPanel Grid.Column="1">
-                    <DockPanel DockPanel.Dock="Top" Margin="26,12,12,0">
-                        <Button x:Name="Dismiss" DockPanel.Dock="Right" VerticalAlignment="Top" Background="{DynamicResource Mania.Soft}"
+                    <DockPanel DockPanel.Dock="Top" Margin="30,20,20,0">
+                        <Button x:Name="Dismiss" DockPanel.Dock="Right" VerticalAlignment="Top"
                                 Width="36" Height="36" Padding="0" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
                                 Content="&#xE711;" ToolTip="关闭设置 (Esc)" AutomationProperties.Name="关闭设置"/>
                         <Button x:Name="Guide" DockPanel.Dock="Right" VerticalAlignment="Top" Margin="0,0,10,0"
                                 Height="36" Content="页面引导" ToolTip="查看设置说明 (F1)"/>
-                        <StackPanel Margin="0,10,0,0">
-                            <TextBlock x:Name="Heading" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource Mania.Text}"/>
-                            <TextBlock x:Name="Description" Foreground="{DynamicResource Mania.Muted}" Margin="0,5,0,0"/>
+                        <StackPanel Margin="0,2,12,0">
+                            <TextBlock x:Name="Heading" FontSize="26" FontWeight="Bold" Foreground="{DynamicResource Mania.Text}"/>
+                            <TextBlock x:Name="Description" Foreground="{DynamicResource Mania.Muted}" Margin="0,6,0,0" TextWrapping="Wrap"/>
                         </StackPanel>
                     </DockPanel>
-                    <Border DockPanel.Dock="Bottom" Padding="26,15" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Mania.Line}">
+                    <Border DockPanel.Dock="Bottom" Padding="30,15" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Mania.Line}">
                         <DockPanel>
-                            <Button x:Name="Save" DockPanel.Dock="Right" Background="{DynamicResource Mania.Accent}"
+                            <Button x:Name="Save" DockPanel.Dock="Right" Background="{DynamicResource Mania.Accent}" BorderBrush="Transparent"
                                     Foreground="{DynamicResource Mania.OnAccent}" FontWeight="SemiBold" ToolTip="保存设置 (Ctrl+S)">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16"
@@ -250,7 +248,7 @@
                         </DockPanel>
                     </Border>
                     <ScrollViewer x:Name="Body" Margin="0,12,5,0" VerticalScrollBarVisibility="Auto"
-                                  HorizontalScrollBarVisibility="Disabled" Focusable="False" Padding="26,13,21,24"/>
+                                  HorizontalScrollBarVisibility="Disabled" Focusable="False" Padding="30,13,25,24"/>
                 </DockPanel>
             </Grid>
         </Border>

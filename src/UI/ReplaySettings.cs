@@ -45,7 +45,6 @@ internal sealed class ReplaySettings(ReplayOptions original, ReplayTimeline? tim
     {
         var check = new CheckBox { Content = T(label, 13), IsChecked = value, VerticalAlignment = VerticalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand };
-        check.SetResourceReference(FrameworkElement.StyleProperty, "ReplayCheck");
         System.Windows.Automation.AutomationProperties.SetName(check, label);
         check.Click += (_, _) => changed(check.IsChecked == true);
         return check;
@@ -175,7 +174,7 @@ internal sealed class ReplaySettings(ReplayOptions original, ReplayTimeline? tim
 
     internal bool Show(Window owner, bool elements)
     {
-        var dialog = Modal(owner, "回放渲染设置", 1040, 796);
+        var dialog = Modal(owner, "回放录制设置", 1040, 796);
         dialog.MinWidth = Math.Min(844, SystemParameters.WorkArea.Width);
         dialog.Resources.MergedDictionaries.Add(SliderStyles());
         var preview = new Image { Name = "SettingsPreview", Stretch = Stretch.Uniform };
@@ -371,9 +370,7 @@ internal sealed class ReplaySettings(ReplayOptions original, ReplayTimeline? tim
             Value = Value with { AudioDelay = d, Mbps = mbps };
             dialog.DialogResult = true;
         }, "\uE73E");
-        dialog.Content = Frame(body, Dock(T("回放渲染", 21, Light, true), tabs).Space(0, 0, 10, 14),
-            Dock(hint, Row(Flat("取消", dialog.Close), save.Space(8))).Space(0, 12)).Space(24, 18, 16, 18);
-        try { return dialog.ShowDialog() == true; }
+        try { return dialog.ShowModal(body, Dock(hint, Row(Flat("取消", dialog.Close), save.Space(8))), tabs); }
         finally { surface?.Dispose(); }
     }
 }

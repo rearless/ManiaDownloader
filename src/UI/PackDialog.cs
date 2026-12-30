@@ -5,7 +5,6 @@ namespace Mania;
 
 public partial class MainView
 {
-    const string Aqua = "#69E4F5";
     static ComboBox PackChoice(string[] values, string initial)
     {
         var combo = new ComboBox
@@ -79,7 +78,7 @@ public partial class MainView
             .Select(DownloadTarget).DistinctBy(c => c.Set).ToArray();
         var paused = eligible.Where(j => j.State == "已暂停")
             .Select(DownloadTarget).DistinctBy(c => c.Set).ToArray();
-        if (maps.Length + paused.Length == 0) { Say("没有待下载的谱包，请先在搜索页选谱"); return; }
+        if (maps.Length + paused.Length == 0) { Say("没有待下载的谱包，请先在「谱面筛选」中选谱"); return; }
         OpenPackDialog(maps, true, paused: paused);
     }
 
@@ -91,21 +90,15 @@ public partial class MainView
         var settings = vm.Config;
         var last = previous ?? settings.LastPack ?? new PackPlan("sayobot", settings.Destination,
             settings.AutoImport, true, true, settings.ImportAfterDownloads);
-        var dialog = Modal(this, "下载谱面", 598, 498);
-        dialog.WindowStyle = WindowStyle.None;
-        dialog.ResizeMode = ResizeMode.NoResize;
+        var dialog = Modal(this, "下载谱面", 598, 498, resizable: false);
         var title = groups.Length == 1 && paused.Length == 0 ? groups[0].Title : pending ? "队列中待下载的谱面" : "已选谱面";
         var subtitle = T("", 14, Muted);
-        var header = Dock(Col(T("下载谱面", 21, Light, true), subtitle.Space(0, 6)),
-            Flat("", dialog.Close, "\uE711").Tip("关闭"),
-            Box(I("\uE896", 22, Aqua), "#223C46", 13, 10).Space(0, 0, 16));
-        header.MouseLeftButtonDown += (_, e) => { if (!e.Handled) dialog.DragMove(); };
         var provider = PackChoice(PackPlan.Names.Values.ToArray(), PackPlan.Names.GetValueOrDefault(last.Provider, "小夜 Sayobot"));
         var after = PackChoice(["仅保存谱包", "下载并导入 lazer"], last.Import ? "下载并导入 lazer" : "仅保存谱包");
         Border Field(string icon, string label, ComboBox control)
         {
             System.Windows.Automation.AutomationProperties.SetName(control, label);
-            return Box(Col(Row(I(icon, 16, Aqua), T(label, 14, Light, true).Space(8)), control.Space(0, 11)), "#252630", 14, 10);
+            return Box(Col(Row(I(icon, 16, Pink), T(label, 14, Light, true).Space(8)), control.Space(0, 11)), Ui.Panel, 14, 10);
         }
         var pair = new UniformGrid { Rows = 1, Columns = 2 };
         pair.Children.Add(Field("\uE968", "首选下载源", provider).Space(0, 0, 5));
@@ -122,7 +115,7 @@ public partial class MainView
             if (Directory.Exists(folder.Text)) picker.InitialDirectory = folder.Text;
             if (picker.ShowDialog(dialog) == true) folder.Text = picker.FolderName;
         }, Soft, Light, "\uE8B7");
-        var path = Box(Dock(folder, browse.Space(9), caption.Space(0, 0, 12)), "#252630", 14, 10);
+        var path = Box(Dock(folder, browse.Space(9), caption.Space(0, 0, 12)), Ui.Panel, 14, 10);
         var fallback = new CheckBox { Content = T("失败时自动换源", 13), IsChecked = last.Fallback, VerticalContentAlignment = VerticalAlignment.Center };
         var video = new CheckBox { Content = T("包含视频", 13), IsChecked = last.Video, VerticalContentAlignment = VerticalAlignment.Center };
         var mirrorOptions = Row(fallback, video.Space(26)).Space(0, 0, 26);
@@ -134,7 +127,7 @@ public partial class MainView
             Visibility = paused.Length > 0 ? Visibility.Visible : Visibility.Collapsed, VerticalContentAlignment = VerticalAlignment.Center };
         var hint = Para("");
         var error = T("", 12, Pink);
-        var confirm = Btn("确认下载", Confirm, Aqua, "#112C35", "\uE896", 42);
+        var confirm = Hot("确认下载", Confirm, "\uE896");
         confirm.MinWidth = 135;
         confirm.IsDefault = true;
         void UpdateCount()
@@ -177,8 +170,8 @@ public partial class MainView
             caption.Text = browser ? "接收目录" : "保存目录";
             mirrorOptions.Visibility = browser ? Visibility.Collapsed : Visibility.Visible;
             UpdateImport();
-            confirm.Content = Row(I(browser ? "\uE8A7" : "\uE896", 16, "#112C35"),
-                T(browser ? "打开官网" : "确认下载", 14, "#112C35", true).Space(8));
+            confirm.Content = Row(I(browser ? "\uE8A7" : "\uE896", 15, "#311225"),
+                T(browser ? "打开官网" : "确认下载", 13, "#311225", true).Space(7));
         }
         provider.SelectionChanged += (_, _) => UpdateSource();
         after.SelectionChanged += (_, _) => UpdateImport();
@@ -208,12 +201,10 @@ public partial class MainView
             catch (Exception e) { error.Text = e.Message; error.ToolTip = e.Message; }
         }
         var fields = Col(pair, path.Space(0, 13), options.Space(3, 19), resume.Space(3, 12), hint.Space(0, 13));
-        var main = Frame(Scroll(fields.Space(24, 19, 24, 10)),
-            Box(header, "#20242E", 24, 0), Col(Rule(), footer.Space(24, 16, 24, 19)));
-        dialog.Content = new Border { Child = main, BorderBrush = B("#414650"), BorderThickness = new Thickness(1) };
+        var main = Frame(Scroll(fields), subtitle.Space(0, 0, 0, 16));
         packSelector = provider;
         packConfirm = confirm;
-        try { dialog.ShowDialog(); }
+        try { dialog.ShowModal(main, footer); }
         finally { packSelector = null; packConfirm = null; }
     }
 }

@@ -265,13 +265,13 @@ public partial class MainView
                 text.Inlines.Add(new System.Windows.Documents.Run(name + (m.Action ? "  " : "："))
                     { Foreground = B(mine ? Pink : Green), FontWeight = FontWeights.SemiBold });
                 text.Inlines.Add(new System.Windows.Documents.Run(m.Text) { FontStyle = m.Action ? FontStyles.Italic : FontStyles.Normal });
-                var copy = new MenuItem { Header = "复制消息" };
+                var copy = new MenuItem { Header = "复制消息", Tag = "\uE8C8" };
                 copy.Click += (_, _) =>
                 {
                     try { Clipboard.SetText(m.Text); }
                     catch (ExternalException) { owner.Say("暂时无法复制，请重试。"); }
                 };
-                text.ContextMenu = new ContextMenu { Items = { copy } };
+                text.ContextMenu = new PopupMenu { Items = { copy } };
                 rows.Children.Add(Dock(text, null, time.Space(0, 4)).Space(4, 3, 8, 3));
             }
             if (follow) log.ScrollToEnd();

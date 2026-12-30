@@ -45,7 +45,7 @@ public partial class MainView
             Para(vm.Osu.Unreadable ? "之前的授权无法读取，请重新连接。你的 osu! 密码只需在官网填写。" :
                 "接下来会引导你创建个人 OAuth 应用并在官网授权。\n只在 osu! 官网输入密码。"),
             connect.Space(0, 18), skip.Space(0, 4),
-            Centered("公开搜谱和本地谱库无需登录，可稍后在「osu! 账号」连接。", 12));
+            Centered("「谱面筛选」中的公开目录和本地谱库无需登录。", 12));
         intro.VerticalAlignment = VerticalAlignment.Center;
         var panel = Box(Dock(intro.Space(46, 0, 46), null, WelcomeArtwork()), Ui.Panel, 0, 18);
         panel.BorderBrush = B(Line);

@@ -10,7 +10,7 @@
   <RuntimeIdentifier>win-x64</RuntimeIdentifier>
   <SelfContained>true</SelfContained>
   <AssemblyName>ManiaDownloader</AssemblyName>
-  <Version>1.12</Version>
+  <Version>1.13</Version>
   <PublishSingleFile>true</PublishSingleFile>
   <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
   <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
@@ -20,6 +20,9 @@
   <EmbeddedResource Include="mania.ico" LogicalName="mania.ico" />
   <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16"/>
   <PackageReference Include="LZMA-SDK" Version="22.1.1"/>
+  <PackageReference Include="NVorbis" Version="0.10.5"/>
+  <PackageReference Include="Concentus" Version="2.2.3"/>
+  <PackageReference Include="Concentus.Oggfile" Version="1.0.7"/>
   <PackageReference Include="SkiaSharp" Version="3.119.4"/>
   <PackageReference Include="Realm" Version="20.1.0" ExcludeAssets="analyzers;build;buildTransitive"/>
   <Content Include="../config/defaults.json" Link="defaults.json" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true"/>

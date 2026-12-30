@@ -12,23 +12,16 @@ public partial class MainView
     }
     void DeleteHistory(IReadOnlyList<Job> records, bool clear = false)
     {
-        var dialog = Modal(this, clear ? "清空历史记录" : "删除历史记录", 450);
-        dialog.MinHeight = 0;
-        dialog.SizeToContent = SizeToContent.Height;
-        dialog.ResizeMode = ResizeMode.NoResize;
         var title = clear ? $"清空全部 {records.Count:N0} 条历史记录？" : "删除这条历史记录？";
-        var body = Col(T(title, 19, Light, true));
+        var body = Col();
         if (!clear)
         {
             var job = records[0];
             var song = string.IsNullOrWhiteSpace(job.Map.Artist) ? job.Map.Title : $"{job.Map.Title}    ·    {job.Map.Artist}";
-            body.Children.Add(T(song, 14, Light).Tip(song).Space(0, 10));
+            body.Children.Add(Box(T(song.ReplaceLineEndings(" "), 15, Light, true).Tip(song), Ui.Panel, 16).Space(0, 0, 0, 12));
         }
-        body.Children.Add(Para("只删除历史记录，保留谱包和下载队列。已发送的谱包仍按原设置处理。").Space(0, 10));
-        var confirm = Hot(clear ? "确认清空" : "确认删除", () => dialog.DialogResult = true);
-        body.Children.Add(Dock(new Border(), Row(Flat("取消", dialog.Close), confirm.Space(8))).Space(0, 20));
-        dialog.Content = body.Space(24, 22, 24, 22);
-        if (dialog.ShowDialog() != true) return;
+        body.Children.Add(Para("谱包和下载队列会保留。已发送的谱包仍按原设置处理。"));
+        if (!ConfirmAction(this, title, body, clear ? "确认清空" : "确认删除", "\uE74D", "此操作无法撤销")) return;
         ScrollViewer? TaskList() => LogicalTreeHelper.FindLogicalNode(content, "TaskList") as ScrollViewer;
         int page = taskPage;
         double offset = TaskList()?.VerticalOffset ?? 0;
@@ -124,8 +117,8 @@ public partial class MainView
         }
         if (all.Count == 0)
         {
-            var empty = Col(T(history ? "暂无历史记录" : "队列为空", 19, Light, true), Para(history ? "已保存、已发送和取消的任务会显示在这里。" : "在谱面搜索中选择谱面加入队列。已发送的任务可在历史记录中查看。").Space(0, 9),
-                Btn("去选谱", () => Navigate(0)).Space(0, 17));
+            var empty = Col(T(history ? "暂无历史记录" : "队列为空", 19, Light, true), Para(history ? "已保存、已发送和取消的任务会显示在这里。" : "在「谱面筛选」中选谱加入队列。已发送的任务可在历史记录中查看。").Space(0, 9),
+                Hot("去选谱", () => Navigate(FilterPage), "\uE721").Space(0, 17));
             empty.HorizontalAlignment = HorizontalAlignment.Center;
             list.Children.Add(empty.Space(0, 85));
         }
@@ -177,7 +170,12 @@ public partial class MainView
             }
             var label = Pill(j.Label, j.State == "失败" ? Pink : j.Finished ? Green : Gold);
             label.MinWidth = 68;
-            list.Children.Add(Box(Dock(text, actions, label.Space(0, 0, 14)), Ui.Panel, 16).Space(0, 0, 6, 7));
+            var row = new Border
+            {
+                Child = Dock(text, actions, label.Space(0, 0, 14)),
+                BorderBrush = B(Line), BorderThickness = M(0, 0, 0, 1), Padding = M(5, 16, 5, 16)
+            };
+            list.Children.Add(row.Space(0, 0, 6));
         }
         UpdateProgress();
         int deferred = all.Count(j => j.State == "待导入" && vm.ImportAfterDownloads(j));
@@ -324,7 +322,7 @@ public partial class MainView
             if (vm.Jobs[0].State != "已保存" || vm.Jobs[0].Output != path || vm.Sent.Count != 0 ||
                 vm.Store.LoadSettings().LastPack is not { Provider: "osudirect", Import: false })
                 throw new Exception("确认下载或保存选项异常");
-            Navigate(0);
+            Navigate(FilterPage);
             await Save("pack-search");
             File.WriteAllText(Path.Combine(preview!, "done.txt"), "Pack UI | 7 sources | verified dropdown, cancel and confirm with cached fixture | no external download or launch");
             Close();
@@ -408,7 +406,7 @@ public partial class MainView
             if (player != null || !playerError.Contains("密钥")) throw new Exception("缺少密钥时仍显示之前的账号");
             vm.Config.Secret = secret;
             log.Add("Player UI | account by ID, saved override and missing key ok");
-            Navigate(0);
+            Navigate(FilterPage);
             if (playerRequest!=null) throw new Exception("离开页面未取消请求");
             File.WriteAllLines(Path.Combine(preview!,"done.txt"),log);
             Close();

@@ -63,15 +63,45 @@ static class PreviewTests
                 {
                     try
                     {
+                        Click(Buttons().Single(b => Tree(b).OfType<TextBlock>().Any(t => t.Text == "谱面筛选")));
                         await Wait(Idle);
+                        window.UpdateLayout();
+                        var deck = Tree(window).OfType<Border>().Single(b => b.Name == "PreviewDeck");
+                        var play = Tree(deck).OfType<Button>().Single(b => b.Name == "DeckPlay");
+                        var next = Tree(deck).OfType<Button>().Single(b => Equals(b.ToolTip, "下一首"));
+                        var previous = Tree(deck).OfType<Button>().Single(b => Equals(b.ToolTip, "上一首"));
+                        bool Shows(string text) => Tree(deck).OfType<TextBlock>().Any(t => t.IsVisible && t.Text == text);
+                        check(deck.IsVisible && Shows(session.Results[0].Title), "wide list opens the deck on its first result");
+                        foreach (var chart in session.Results)
+                        {
+                            check(Shows(chart.Title) && play.IsEnabled == (chart.Path != null || chart.Set > 0),
+                                "deck follows page order and disables tracks without a source");
+                            Click(next);
+                        }
+                        check(Shows(session.Results[0].Title) && Idle() && session.Selected.Count == 0,
+                            "next wraps without starting audio or selecting rows");
+                        Click(previous);
+                        check(Shows(session.Results[^1].Title) && Idle(), "previous wraps to the last result");
+                        // Both end rows have the same title, so verify the next step back as well.
+                        Click(previous);
+                        check(Shows(session.Results[^2].Title) && Idle(), "previous continues in reverse page order");
                         check(!Buttons().Single(b => Equals(b.ToolTip, "暂无试听")).IsEnabled, "missing source disables only the preview button");
                         Click(Buttons().Single(b => Tree(b).OfType<TextBlock>().Any(t => t.Text == "本页")));
                         Click(Tracks()[0]);
                         Click(Tracks()[0]);
                         check(Idle(), "clicking again while loading cancels immediately");
+                        Click(play);
+                        await Wait(() => Equals(Tracks()[0].ToolTip, "停止试听"));
+                        check(AutomationProperties.GetName(play) == "停止当前试听" && Shows("0:02") &&
+                              Tree(deck).OfType<FrameworkElement>().Any(e => e.IsVisible && Equals(e.ToolTip, "试听进度 · 120 BPM")),
+                            "deck starts row playback and shows the remaining sample duration and tempo");
+                        Click(play);
+                        check(Idle() && AutomationProperties.GetName(play) == "试听当前谱面" && Shows("0:00"),
+                            "stopping from the deck resets progress and row controls");
                         Click(Tracks()[1]);
                         Click(Tracks()[0]);
                         await Wait(() => Equals(Tracks()[0].ToolTip, "停止试听"));
+                        check(AutomationProperties.GetName(play) == "停止当前试听", "row playback updates the deck control");
                         await Task.Delay(300);
                         check(Equals(Tracks()[1].ToolTip, "试听") && Equals(Tracks()[0].ToolTip, "停止试听") &&
                               session.Selected.SetEquals(session.Results.Select(c => c.Key)), "rapid switching plays only the latest row without changing selection");
@@ -79,6 +109,7 @@ static class PreviewTests
                         Click(Buttons().First(b => Equals(b.ToolTip, "加入收藏")));
                         Click(Buttons().Single(b => Equals(b.ToolTip, "卡片视图")));
                         check(Equals(Tracks()[0].ToolTip, "停止试听"), "active preview survives favorite and card redraws");
+                        check(!deck.IsVisible, "card view hides the preview deck at full window width");
                         window.Width = 780;
                         window.Height = 510;
                         await Task.Delay(150);
@@ -101,6 +132,7 @@ static class PreviewTests
                         var active = Tracks()[0];
                         Click(Buttons().First(b => Tree(b).OfType<TextBlock>().Any(t => t.Text == "下载队列")));
                         check(Equals(active.ToolTip, "试听"), "leaving search stops audio");
+                        await OnlinePreviewTests.Run(store, check);
                         done.TrySetResult();
                     }
                     catch (Exception e) { done.TrySetException(e); }

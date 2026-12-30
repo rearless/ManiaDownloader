@@ -52,7 +52,7 @@ public partial class MainView
             log.Add("4K UI | 4K player profile, history and scores isolated");
         }
         else log.Add("4K UI | explicit missing mode state");
-        Navigate(0);
+        Navigate(FilterPage);
         await Ready(4);
         Click(sevenKeyButton);
         await Ready(7);

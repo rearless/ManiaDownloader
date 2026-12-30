@@ -71,7 +71,7 @@ public partial class MainView
     void ConnectLibrary()
     {
         var current=vm.Config.Remote;
-        var dialog=Modal(this,"联网文件库",655,521);
+        var dialog=Modal(this,"连接 WebDAV 文件夹",655,521);
         var address=Edit(current.Folder);
         var account=Edit(current.User);
         var password=new PasswordBox { Background=B(Input),Foreground=B(Light),Padding=new Thickness(8),
@@ -82,8 +82,7 @@ public partial class MainView
         var agree=new CheckBox { Content=T("我有权访问此目录并使用其中的谱包",13,Light),IsChecked=current.Enabled,
             VerticalContentAlignment=VerticalAlignment.Center };
         var status=Box(state,Input,12);
-        var fields=Col(T("连接 WebDAV 文件夹",20,Light,true),
-            Para("填写存放 .osz 的 HTTPS 目录。读取该目录第一层，以文件名开头的谱面组 ID 匹配，例如 12345 歌名.osz。").Space(0,6),
+        var fields=Col(Para("填写存放 .osz 的 HTTPS 目录。读取该目录第一层，以文件名开头的谱面组 ID 匹配，例如 12345 歌名.osz。"),
             T("文件夹地址",12,Muted,true).Space(0,14),address.Space(0,6));
         var pair=new System.Windows.Controls.Primitives.UniformGrid { Columns=2, Rows=1 };
         pair.Children.Add(Col(T("文件库账号",12,Muted),account.Space(0,5)).Space(0,0,6));
@@ -149,8 +148,7 @@ public partial class MainView
         connect=Hot("连接并下载",()=>RunConnection(true),"\uE896");
         SetBusy(false);
         var footer=Dock(disconnect,Row(Flat("取消",dialog.Close),test.Space(4),connect.Space(9)));
-        dialog.Content=Frame(Scroll(fields.Space(0,0,6)),null,footer.Space(0,12)).Space(24,21,20,20);
-        dialog.ShowDialog();
+        dialog.ShowModal(Scroll(fields.Space(0,0,6)),footer);
     }
     FrameworkElement AcquisitionPanel()
     {
@@ -177,7 +175,7 @@ public partial class MainView
             .Tip("选择 OPP 或浏览器保存 .osz 的文件夹，按谱面组和难度匹配，保留原件"));
         actions.Children.Add(networkButton=Btn("联网文件库",ConnectLibrary,Soft,Pink,"\uE753").Space(7));
         actions.Children.Add(sayoButton=Btn("仅 .osu",OpenSayo,Soft,Light).Tip("下载谱面文本并匹配本地音频").Space(7));
-        actions.Children.Add(packButton=Btn("下载谱包",DownloadPending,Aqua,"#112C35","\uE896",36)
+        actions.Children.Add(packButton=Btn("下载谱包",DownloadPending,Pink,"#311225","\uE896",36)
             .Tip("为待获取、失败、已暂停和排队中的单谱任务选择谱包下载源")
             .EnabledWhen(vm.Jobs.Any(CanDownload), "暂无需要下载的谱包").Space(7));
         string second=inbox=="" ? vm.Config.SayoEnabled ? "谱面目录   ·   " + SayoCharts.Root(vm.Config) : "可接收 OPP 或浏览器保存的完整 .osz。" :

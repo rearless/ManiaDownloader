@@ -5,4 +5,5 @@
  <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
 </PropertyGroup>
 <ItemGroup><ProjectReference Include="../src/ManiaDownloader.csproj"/></ItemGroup>
+<ItemGroup><EmbeddedResource Include="Fixtures/silence*" LogicalName="%(Filename)%(Extension)"/></ItemGroup>
 </Project>

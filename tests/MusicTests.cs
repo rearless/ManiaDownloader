@@ -6,13 +6,14 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 static class MusicTests
 {
-    // Only the fields used by the music browser. Tests never open a user's game or settings.
-    static string Fixture(Store store)
+    // Only the fields used by music and background browsing. No live game files.
+    static string Fixture(Store store, bool backgrounds = false)
     {
-        var root = Directory.CreateDirectory(Path.Combine(store.Root, "music")).FullName;
+        var root = Directory.CreateDirectory(Path.Combine(store.Root, backgrounds ? "backgrounds" : "music")).FullName;
         var config = new RealmConfiguration(Path.Combine(root, "client.realm"))
         {
             IsDynamic = true,
@@ -38,6 +39,7 @@ static class MusicTests
                 {
                     Property.Primitive("Title", RealmValueType.String), Property.Primitive("TitleUnicode", RealmValueType.String),
                     Property.Primitive("Artist", RealmValueType.String), Property.Primitive("ArtistUnicode", RealmValueType.String),
+                    Property.Primitive("Tags", RealmValueType.String),
                     Property.Primitive("BackgroundFile", RealmValueType.String), Property.Primitive("AudioFile", RealmValueType.String)
                 },
                 new ObjectSchema.Builder("Usage") { Property.Primitive("Filename", RealmValueType.String), Property.Object("File", "File") },
@@ -49,7 +51,7 @@ static class MusicTests
         {
             IRealmObjectBase Row(string type) => realm.DynamicApi.CreateObject(type);
             var set = Row("BeatmapSet");
-            void Sound(string filename, char id, bool exists = true)
+            string Asset(string filename, char id)
             {
                 string hash = new(id, 64);
                 var file = Row("File");
@@ -58,28 +60,63 @@ static class MusicTests
                 usage.DynamicApi.Set("Filename", filename);
                 usage.DynamicApi.Set("File", RealmValue.Object(file));
                 set.DynamicApi.GetList<IRealmObjectBase>("Files").Add(usage);
-                if (!exists) return;
                 var dir = Directory.CreateDirectory(Path.Combine(root, "files", hash[..1], hash[..2]));
-                using var writer = new BinaryWriter(File.Create(Path.Combine(dir.FullName, hash)));
+                return Path.Combine(dir.FullName, hash);
+            }
+            void Sound(string filename, char id, bool exists = true)
+            {
+                string path = Asset(filename, id);
+                if (!exists) return;
+                using var writer = new BinaryWriter(File.Create(path));
                 const int size = 20 * 16000;
                 writer.Write("RIFF"u8); writer.Write(size + 36); writer.Write("WAVEfmt "u8);
                 writer.Write(16); writer.Write((short)1); writer.Write((short)1); writer.Write(8000);
                 writer.Write(16000); writer.Write((short)2); writer.Write((short)16);
                 writer.Write("data"u8); writer.Write(size); writer.Write(new byte[size]);
             }
-            void Map(string md5, string filename, string title, string unicode = "")
+            void Map(string md5, string filename, string title, string unicode = "", string? background = null)
             {
                 var meta = Row("Metadata");
                 meta.DynamicApi.Set("Title", title);
                 meta.DynamicApi.Set("TitleUnicode", unicode);
                 meta.DynamicApi.Set("Artist", "Local");
+                if (md5 == "normal") meta.DynamicApi.Set("Tags", "J-pop Anime opening");
                 meta.DynamicApi.Set("AudioFile", filename);
+                if (background != null) meta.DynamicApi.Set("BackgroundFile", background);
                 var map = Row("Beatmap");
                 map.DynamicApi.Set("MD5Hash", md5);
                 map.DynamicApi.Set("OnlineMD5Hash", "online-" + md5);
                 map.DynamicApi.Set("DifficultyName", md5);
                 map.DynamicApi.Set("Metadata", RealmValue.Object(meta));
                 set.DynamicApi.GetList<IRealmObjectBase>("Beatmaps").Add(map);
+            }
+            if (backgrounds)
+            {
+                // Only the UI decodes the contents. Here we check the path resolution.
+                void Picture(string name, char hash) => File.WriteAllBytes(Asset(name, hash), new byte[] { 1 });
+                Picture("art/dawn.JPG", 'e');
+                Map("dawn", "", "Dawn", background: @" ART\Dawn.jpg ");
+                set = Row("BeatmapSet");
+                Picture("shared.jpg", 'e');
+                Map("shared", "", "Shared", background: "shared.jpg");
+                set = Row("BeatmapSet");
+                Asset("gone.png", '7');
+                Picture("unsafe.png", 'z');
+                Picture("unrelated.png", '8');
+                Picture("song.wav", '9');
+                Map("gone", "", "Missing", background: "gone.png");
+                Map("unsafe", "", "Bad hash", background: "unsafe.png");
+                Map("nopic", "", "Wrong extension", background: "song.wav");
+                set = Row("BeatmapSet");
+                Picture("cover.png", 'f');
+                Picture("other.png", '1');
+                Map("normal", "", "Night", background: "cover.png");
+                Map("expert", "", "Night", background: "other.png");
+                set = Row("BeatmapSet");
+                set.DynamicApi.Set("DeletePending", true);
+                Picture("deleted.jpg", '2');
+                Map("deleted", "", "Deleted", background: "deleted.jpg");
+                return;
             }
             Sound("first.wav", 'a');
             Sound("sub/other.wav", 'b');
@@ -134,6 +171,25 @@ static class MusicTests
         queue.SetMode(MusicMode.Shuffle);
         check(queue.Current == a.Tracks[1] && queue.Move(1) && queue.Current == a.Tracks[0] && queue.Move(-1)
             && queue.Current == a.Tracks[1], "shuffle retains current song and previous order");
+
+        var covers = Fixture(store, backgrounds: true);
+        var db = Path.Combine(covers, "client.realm");
+        var original = File.ReadAllBytes(db);
+        var paths = LazerFiles.Backgrounds(covers, 12, default);
+        check(paths.Length == 2 && paths.All(File.Exists) && paths.Any(p => Path.GetFileName(p) == new string('e', 64)) &&
+            paths.Any(p => Path.GetFileName(p)[0] is 'f' or '1'),
+            "backgrounds resolve mixed paths without audio, one per set, skipping duplicate, deleted, missing and invalid files");
+        check(Path.GetFileName(paths[0])[0] is 'f' or '1' && Path.GetFileName(paths[1])[0] == 'e',
+            "anime-tagged sets take priority and untagged art fills the remaining slots");
+        check(LazerFiles.Backgrounds(covers, 1, default).Length == 1 && original.SequenceEqual(File.ReadAllBytes(db)),
+            "background sampling respects the limit and leaves the live Realm unchanged");
+        check(LazerFiles.Backgrounds(covers, 0, default).Length == 0 && LazerFiles.Backgrounds("", 10, default).Length == 0 &&
+            LazerFiles.Backgrounds(root, 10, default).Length == 0, "disabled, unconfigured and coverless libraries return no images");
+        var cancelled = new CancellationToken(true);
+        bool stopped = false;
+        try { LazerFiles.Backgrounds(covers, 4, cancelled); }
+        catch (OperationCanceledException ex) when (ex.CancellationToken == cancelled) { stopped = true; }
+        check(stopped, "cancelled background reads stop before opening the database");
     }
 
     static IEnumerable<DependencyObject> Tree(DependencyObject root)
@@ -173,7 +229,7 @@ static class MusicTests
                 async Task Wait(Func<bool> ready)
                 {
                     for (int i = 0; i < 150 && !ready(); i++) await Task.Delay(30);
-                    if (!ready()) throw new Exception("Playback timeout " + string.Join(" ", Tree(window)
+                    if (!ready()) throw new Exception("Window timeout " + string.Join(" ", Tree(window)
                         .OfType<TextBlock>().Select(t => t.Text).Where(s => s.Length > 4)));
                 }
                 window.ContentRendered += async (_, _) =>
@@ -243,6 +299,40 @@ static class MusicTests
                         page.ChangeRoot(true);
                         await Wait(() => page.Songs.Items.Count == 1);
                         check(page.FolderName.Text == "A", "library recovers after correcting the data folder");
+
+                        // One valid local picture alongside the fixture's undecodable image.
+                        session.Config.DataFolder = Fixture(store, backgrounds: true);
+                        string picture = Path.Combine(session.Config.DataFolder, "files", "e", "ee", new string('e', 64));
+                        using (var bitmap = new SkiaSharp.SKBitmap(320, 180))
+                        {
+                            bitmap.Erase(SkiaSharp.SKColors.Coral);
+                            using var png = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+                            File.WriteAllBytes(picture, png.ToArray());
+                        }
+                        Brush? Wall()
+                        {
+                            window.UpdateLayout();
+                            return Tree(window).OfType<Border>().Single(b => b.Name == "LocalCoverArt").Background;
+                        }
+                        session.Config.Covers = true;
+                        Click("谱面搜索");
+                        await Wait(() => Wall() is ImageBrush);
+                        var cover = (ImageBrush)Wall()!;
+                        check(cover.ImageSource.IsFrozen, "search displays a local cover despite a corrupt sibling");
+                        // A sharp gap has a steep red-channel step on either side of the coral tile.
+                        var image = (BitmapSource)cover.ImageSource;
+                        var line = new byte[image.PixelWidth * 4];
+                        image.CopyPixels(new Int32Rect(0, image.PixelHeight / 2, image.PixelWidth, 1), line, line.Length, 0);
+                        int Red(int x) => line[x * 4 + 2];
+                        check(Enumerable.Range(1, image.PixelWidth - 1).Count(x => Math.Abs(Red(x) - Red(x - 1)) > 100) >= 2,
+                            "search wall keeps sharp edges between local covers and dark gaps");
+                        Click("下载队列");
+                        Click("谱面搜索");
+                        check(ReferenceEquals(Wall(), cover), "returning to search reuses the same cover wall");
+                        Click("下载队列");
+                        session.Config.Covers = false;
+                        Click("谱面搜索");
+                        check(Wall() == null, "turning off covers clears the previous local artwork");
                     }
                     catch (Exception ex) { done.TrySetException(ex); }
                     finally { app.Shutdown(); }

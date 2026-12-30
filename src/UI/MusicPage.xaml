@@ -25,7 +25,8 @@
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="ListBoxItem">
-                            <Border x:Name="Surface" CornerRadius="7" Background="Transparent" Margin="0,1">
+                            <Border x:Name="Surface" CornerRadius="10" Background="Transparent" Margin="0,2"
+                                    BorderThickness="1">
                                 <ContentPresenter/>
                             </Border>
                             <ControlTemplate.Triggers>
@@ -36,6 +37,9 @@
                                     <Setter TargetName="Surface" Property="Background" Value="{DynamicResource Mania.Selected}"/>
                                     <Setter Property="Foreground" Value="{DynamicResource Mania.Accent}"/>
                                 </Trigger>
+                                <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                    <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource Mania.Accent}"/>
+                                </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
                     </Setter.Value>
@@ -44,8 +48,8 @@
         </ResourceDictionary>
     </UserControl.Resources>
     <DockPanel>
-        <Border x:Name="MusicControls" DockPanel.Dock="Bottom" Padding="14,12" CornerRadius="10"
-                Margin="0,14,0,0" Background="{DynamicResource Mania.Panel}">
+        <Border x:Name="MusicControls" DockPanel.Dock="Bottom" Padding="0,16,0,2" Margin="0,16,0,0"
+                BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Mania.Line}">
             <DockPanel>
                 <StackPanel x:Name="Transport" Orientation="Horizontal" DockPanel.Dock="Left"/>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
@@ -54,25 +58,28 @@
                                FontSize="16" Foreground="{DynamicResource Mania.Muted}"/>
                     <Slider x:Name="Volume" Minimum="0" Maximum="100" Width="92" Margin="10,0,5,0" AutomationProperties.Name="音乐音量"/>
                 </StackPanel>
-                <TextBlock x:Name="Elapsed" Text="0:00" Margin="18,0,10,0" Foreground="{DynamicResource Mania.Muted}"/>
-                <TextBlock x:Name="Duration" DockPanel.Dock="Right" Text="0:00" Margin="10,0,0,0" Foreground="{DynamicResource Mania.Muted}"/>
+                <TextBlock x:Name="Elapsed" Text="0:00" FontSize="13" Typography.NumeralAlignment="Tabular"
+                           Margin="18,0,10,0" Foreground="{DynamicResource Mania.Muted}"/>
+                <TextBlock x:Name="Duration" DockPanel.Dock="Right" Text="0:00" FontSize="13" Typography.NumeralAlignment="Tabular"
+                           Margin="10,0,0,0" Foreground="{DynamicResource Mania.Muted}"/>
                 <Slider x:Name="Progress" Maximum="1" SmallChange="5" LargeChange="15" AutomationProperties.Name="音乐进度"/>
             </DockPanel>
         </Border>
-        <Border DockPanel.Dock="Left" Width="246" Margin="0,0,15,0" Background="{DynamicResource Mania.Panel}"
-                CornerRadius="10" Padding="14">
+        <Border DockPanel.Dock="Right" Width="272" Margin="22,0,0,0" Background="{DynamicResource Mania.Panel}"
+                CornerRadius="16">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Top">
-                    <Border x:Name="Artwork" Height="136" Background="{DynamicResource Mania.Soft}" CornerRadius="7">
+                    <Border x:Name="Artwork" Height="154" Background="{DynamicResource Mania.Soft}" CornerRadius="16,16,0,0">
                         <TextBlock x:Name="NoCover" Text="&#xE8D6;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
                                    FontSize="44" HorizontalAlignment="Center" Foreground="{DynamicResource Mania.Accent}"/>
                     </Border>
-                    <TextBlock x:Name="NowPlaying" Foreground="{DynamicResource Mania.Accent}" FontSize="12" Margin="3,13,3,0"/>
-                    <TextBlock x:Name="Title" FontWeight="SemiBold" FontSize="17" Margin="3,4,3,0"/>
-                    <TextBlock x:Name="Artist" Foreground="{DynamicResource Mania.Muted}" Margin="3,4,3,0"/>
-                    <Border Background="{DynamicResource Mania.Line}" Height="1" Margin="3,16"/>
+                    <TextBlock x:Name="NowPlaying" Foreground="{DynamicResource Mania.Accent}" FontWeight="SemiBold"
+                               FontSize="12" Margin="18,16,18,0"/>
+                    <TextBlock x:Name="Title" FontWeight="Bold" FontSize="21" Margin="18,4,18,0"/>
+                    <TextBlock x:Name="Artist" Foreground="{DynamicResource Mania.Muted}" Margin="18,4,18,0"/>
+                    <Border Background="{DynamicResource Mania.Line}" Height="1" Margin="18,16"/>
                 </StackPanel>
-                <DockPanel x:Name="MusicFolders">
+                <DockPanel x:Name="MusicFolders" Margin="14,0,14,14">
                     <TextBlock DockPanel.Dock="Top" Text="osu!lazer 收藏夹" Margin="4,0,0,10" FontWeight="SemiBold" FontSize="14"/>
                     <TextBlock x:Name="FolderHint" DockPanel.Dock="Bottom" Margin="4,8,4,2" FontSize="12" TextWrapping="Wrap"
                                LineHeight="20" Foreground="{DynamicResource Mania.Muted}"/>
@@ -90,13 +97,13 @@
                 </DockPanel>
             </DockPanel>
         </Border>
-        <Border x:Name="MusicSongs" Background="{DynamicResource Mania.Panel}" CornerRadius="10" Padding="17,17,12,12">
+        <Border x:Name="MusicSongs" Padding="0,5,0,0">
             <DockPanel>
                 <DockPanel DockPanel.Dock="Top" Margin="3,0,5,10">
                     <ContentControl x:Name="PlayAllButton" DockPanel.Dock="Right" Margin="10,0,0,0"/>
                     <ContentControl x:Name="SearchBox" DockPanel.Dock="Right" Width="210" Margin="12,0,0,0"/>
                     <StackPanel>
-                        <TextBlock x:Name="FolderName" FontSize="19" FontWeight="SemiBold"/>
+                        <TextBlock x:Name="FolderName" FontSize="21" FontWeight="SemiBold"/>
                         <TextBlock x:Name="Count" FontSize="12" Margin="0,4,0,0" Foreground="{DynamicResource Mania.Muted}"/>
                     </StackPanel>
                 </DockPanel>
@@ -115,7 +122,7 @@
                     <ListBox x:Name="Songs" AutomationProperties.Name="音乐列表" IsTabStop="False">
                         <ListBox.ItemTemplate>
                             <DataTemplate>
-                                <Button Height="56" Background="Transparent" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBoxItem}}"
+                                <Button Height="60" Background="Transparent" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBoxItem}}"
                                         Padding="0" HorizontalContentAlignment="Stretch" Cursor="Hand" Click="PlayRow" AutomationProperties.Name="{Binding Title}">
                                     <Grid Margin="0,0,15,0">
                                         <Grid.ColumnDefinitions>
@@ -141,7 +148,7 @@
                                             </TextBlock.Style>
                                         </TextBlock>
                                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,18,0">
-                                            <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" FontSize="14" ToolTip="{Binding Title}"/>
+                                            <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" FontSize="15" ToolTip="{Binding Title}"/>
                                             <TextBlock Text="{Binding Difficulty}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Difficulty}" Foreground="{DynamicResource Mania.Muted}" Margin="0,3,0,0" FontSize="12"/>
                                         </StackPanel>
                                         <TextBlock Grid.Column="2" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="{Binding Artist}" ToolTip="{Binding Artist}" Margin="0,0,12,0"/>
