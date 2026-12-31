@@ -15,12 +15,13 @@ public partial class MainView : Window
     readonly List<(Border row, TextBlock mark, Chart c, Button listen)> visible = [];
     readonly string[] sources = ["公开目录", OsuAccount.Source, "Mania Tracker", "授权文件库", "本地谱库"];
     const int Size = 24;
-    const int FilterPage = 0, SearchPage = 12;
+    const int FilterPage = 0, SearchPage = 12, AccuracyPage = 13;
     int tab, selectedPreset = -1, autoPick;
     bool cards, wasSearching;
     string order = "综合排序", src;
     Filter draft = new();
-    readonly string[] titles = ["谱面筛选", "下载队列", "本地谱库", "我的收藏", "历史记录", "筛选预设", "软件设置", "我的数据", "osu! 账号", "回放录制", "PP 图推荐", "好友聊天", "谱面搜索"];
+    readonly string[] titles = ["谱面筛选", "下载队列", "本地谱库", "我的收藏", "历史记录", "筛选预设", "软件设置", "我的数据", "osu! 账号", "回放录制", "PP 图推荐", "好友聊天", "谱面搜索", "ACC 换算"];
+    AccuracyView? accuracyView;
     PpView? ppView;
     MusicPage? musicPage;
     readonly ContentControl miniMusic = new();
@@ -67,8 +68,9 @@ public partial class MainView : Window
             Width = 1340;
             Height = 872;
         }
+        sidebarCollapsed = vm.Store.Read("sidebar-collapsed", false);
+        nav.Width = sidebarCollapsed ? NarrowSidebar : WideSidebar;
         var sidebar = Box(nav, Side, 0, 0);
-        sidebar.Width = 196;
         sidebar.BorderBrush = B(Line);
         sidebar.BorderThickness = M(0, 0, 1);
         shell.Background = B(Bg);
@@ -321,9 +323,10 @@ public partial class MainView : Window
     static readonly (int Page, string Key, string Icon)[] sidebarItems =
     [
         (SearchPage, "search", "\uE721"), (FilterPage, "filters", "\uE9E9"),
-        (10, "pp", "\uE734"), (1, "queue", "\uE896"), (2, "library", "\uE8F1"),
-        (9, "replay", "\uE714"), (3, "favorites", "\uEB51"), (7, "tracker", "\uE9D9"),
-        (8, "account", "\uE77B"), (11, "chat", "\uE8BD"), (4, "history", "\uE81C"), (5, "presets", "\uE9E9"),
+        (1, "queue", "\uE896"), (3, "favorites", "\uEB51"),
+        (AccuracyPage, "accuracy", "\uE8EF"), (9, "replay", "\uE714"), (7, "tracker", "\uE9D9"),
+        (10, "pp", "\uE734"), (2, "library", "\uE8F1"),
+        (8, "account", "\uE77B"), (11, "chat", "\uE8BD"), (4, "history", "\uE81C"), (5, "presets", "\uE74E"),
         (6, "settings", "\uE713")
     ];
     void LaunchGame()
@@ -358,7 +361,8 @@ public partial class MainView : Window
             ReplayView?.Pause();
             player.Toggle();
         }, player.Playing ? "\uE769" : "\uE768").Tip(player.Playing ? "暂停音乐" : "继续播放音乐");
-        miniMusic.Content = Box(Dock(open, toggle), Soft).Space(12, 5, 12, 3);
+        toggle.Width = 42;
+        miniMusic.Content = Box(Dock(open, null, toggle), Soft).Space(13, 5, 13, 3);
     }
 
     void Navigate(int n, bool refreshSource = true, bool hearts = false)
@@ -393,9 +397,8 @@ public partial class MainView : Window
             Detach(item);
         previewDeck = null;
         tab = n;
-        if (!PrimaryPage(n)) sidebarExpanded = true;
         heartView = hearts;
-        Navigation();
+        Navigation(revealPage: true);
         content.Content = null;
         if (n == SearchPage)
         {
@@ -447,6 +450,12 @@ public partial class MainView : Window
                 ppView.Show();
             }
             if (n == 11) ChatPage();
+            if (n == AccuracyPage)
+            {
+                accuracyView ??= new AccuracyView(Say);
+                Detach(accuracyView);
+                content.Content = Frame(accuracyView, heading).Space(28, 24, 28, 16);
+            }
         }
     }
     void Header()
@@ -461,6 +470,7 @@ public partial class MainView : Window
             7 => "Mania Tracker  /  个人实力",
             8 => "osu!mania  /  官方数据",
             11 => vm.Osu.Connected ? $"osu!  /  {vm.Osu.Username}" : "osu!  /  私信",
+            AccuracyPage => "osu!mania  /  lazer → stable（ScoreV1）",
             _ => Current switch
             {
                 "公开目录" => "osu.direct  /  社区标签",

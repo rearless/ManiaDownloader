@@ -52,7 +52,7 @@ public static class PlayerApi
         if (string.IsNullOrWhiteSpace(key)) throw new InvalidOperationException("请在软件设置中填写 Tracker 个人密钥");
         var account = Account(user);
         var path = account[0]=='@' ? "@" + Uri.EscapeDataString(account[1..]) : account;
-        try { return await Net.Fetch(Root + path + "/" + endpoint,key,ct); }
+        try { return await Net.FetchPlayer(Root + path + "/" + endpoint,key,ct).ConfigureAwait(false); }
         catch (System.Net.Http.HttpRequestException e) when (e.StatusCode == System.Net.HttpStatusCode.NotFound)
         { throw new IOException("未找到该玩家，或玩家隐藏了评分。可核对 ID 后重试。"); }
     }

@@ -4,13 +4,14 @@ internal sealed partial class ReplayPage
 {
     // Snapshot the decoded timeline and immutable artwork. The UI can load a different
     // replay immediately. Preview and queued exports share the PCM file until last use.
-    sealed record VideoJob(string Path, string Exe, ReplayTimeline Timeline, ReplayOptions Options,
+    sealed record ExportJob(string Path, string? Exe, ReplayTimeline Timeline, ReplayOptions Options,
         ReplayCoverStyle Style, string? Audio, string? Hits)
     {
+        internal bool CoversOnly => Exe == null;
         internal TaskCompletionSource Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    readonly List<VideoJob> exports = [];
+    readonly List<ExportJob> exports = [];
     readonly TextBlock writing = T("", 12, Pink, true);
     DockPanel exportStatus = null!;
     Button clearWaiting = null!;
@@ -25,19 +26,21 @@ internal sealed partial class ReplayPage
         return exportStatus;
     }
 
-    internal Task ExportTo(string path, ReplayCoverStyle style = ReplayCoverStyle.Prism)
+    internal Task ExportTo(string path, ReplayCoverStyle style = ReplayCoverStyle.Prism, bool coversOnly = false)
     {
-        if (disposed || operation != null || ffmpeg == null || timeline == null) return Task.CompletedTask;
+        if (disposed || operation != null || timeline == null || (!coversOnly && ffmpeg == null)) return Task.CompletedTask;
         path = ReplayRecording.AvailableFolder(path, exports.Select(q => q.Path));
-        var job = new VideoJob(path, ffmpeg, timeline, settings, style, wave, effects);
+        var job = coversOnly
+            ? new ExportJob(path, null, timeline, settings with { Skin = null }, style, null, null)
+            : new ExportJob(path, ffmpeg, timeline, settings, style, wave, effects);
         exports.Add(job);
         clearWaiting.IsEnabled = exports.Count > 1;
         if (exports.Count == 1) _ = ProcessExports();
-        else Notify($"已加入队列，前面还有 {exports.Count - 1} 项录制。");
+        else Notify($"已加入队列，前面还有 {exports.Count - 1} 项导出任务。");
         return job.Done.Task;
     }
 
-    void RemoveJob(VideoJob job)
+    void RemoveJob(ExportJob job)
     {
         exports.Remove(job);
         if (!disposed) clearWaiting.IsEnabled = exports.Count > 1;
@@ -62,7 +65,7 @@ internal sealed partial class ReplayPage
             var job = exports[0];
             using var stop = encoding = new CancellationTokenSource();
             string name = Path.GetFileName(job.Path);
-            writing.Text = "准备导出  " + name;
+            writing.Text = (job.CoversOnly ? "正在保存封面  " : "准备导出  ") + name;
             writing.ToolTip = job.Path;
             var o = job.Options;
             var codec = o.Presentation.Encoder;
@@ -76,10 +79,10 @@ internal sealed partial class ReplayPage
             try
             {
                 encoderTask = Task.Run(() => ReplayRecording.Export(job.Exe, job.Timeline, o, job.Audio,
-                    job.Path, job.Style, progress, stop.Token, selected, job.Hits));
+                    job.Path, job.Style, job.CoversOnly ? null : progress, stop.Token, selected, job.Hits));
                 output = await encoderTask;
                 folder.ToolTip = output;
-                Notify($"已保存视频和两张封面   ·   {Path.GetFileName(output)}");
+                Notify((job.CoversOnly ? "已保存两张封面" : "已保存视频和两张封面") + "   ·   " + Path.GetFileName(output));
             }
             catch (OperationCanceledException) { Notify("已取消  " + name); }
             catch (Exception e) { failures.Add(name + "  " + e.Message); }

@@ -1,8 +1,53 @@
 using Mania;
 using System.IO;
+using System.Net;
+using System.Net.Http;
 
 static class PlayerTests
 {
+    sealed class Tracker(Func<int, HttpResponseMessage> reply) : HttpMessageHandler
+    {
+        public List<Version> Attempts { get; } = [];
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (request.Method != HttpMethod.Get || request.RequestUri?.AbsoluteUri != ProfileUrl ||
+                request.Headers.Authorization?.ToString() != "Bearer fixture")
+                throw new Exception("unexpected player request");
+            Attempts.Add(request.Version);
+            return Task.FromResult(reply(Attempts.Count));
+        }
+    }
+
+    const string ProfileUrl = "https://api.mania-tracker.com/api/public/v1/players/@unit/skills";
+    static async Task CheckRetries(Action<bool,string> check)
+    {
+        static async Task<PlayerProfile> Query(Tracker server, CancellationToken ct = default)
+        {
+            using var client = new HttpClient(server);
+            return PlayerApi.ParseProfile(await Net.FetchPlayer(ProfileUrl, "fixture", ct, client));
+        }
+
+        var slow = new Tracker(attempt => attempt == 1 ? throw new TaskCanceledException("timeout")
+            : new() { Content = new StringContent("""{"userId":101,"username":"unit"}""") });
+        var result = await Query(slow);
+        check(result.Id == 101 && slow.Attempts.SequenceEqual([HttpVersion.Version20, HttpVersion.Version11]),
+            "player timeout retries the same authenticated URL once with HTTP/1.1");
+
+        var lost = new Tracker(_ => throw new HttpRequestException(HttpRequestError.ConnectionError));
+        try { await Query(lost); throw new Exception("connection failure ignored"); }
+        catch (HttpRequestException) { check(lost.Attempts.Count == 2, "player connection failure has a bounded retry"); }
+
+        var missing = new Tracker(_ => new(HttpStatusCode.NotFound));
+        try { await Query(missing); throw new Exception("missing player ignored"); }
+        catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.NotFound)
+        { check(missing.Attempts.Count == 1, "no retry for an unknown or private player"); }
+
+        using var stop = new CancellationTokenSource();
+        var cancelled = new Tracker(_ => { stop.Cancel(); throw new OperationCanceledException(stop.Token); });
+        try { await Query(cancelled, stop.Token); throw new Exception("player cancellation ignored"); }
+        catch (OperationCanceledException) { check(cancelled.Attempts.Count == 1, "changing players cancels without retry"); }
+    }
+
     public static async Task Run(Store store, Action<bool,string> check)
     {
         string file = Path.Combine(store.Root,"game.ini");
@@ -57,5 +102,6 @@ static class PlayerTests
         catch (InvalidDataException) { check(true,"other player's scores rejected"); }
         try { await PlayerApi.Profile("","@unit",default); throw new Exception("missing token"); }
         catch (InvalidOperationException) { check(true,"missing API key handled locally"); }
+        await CheckRetries(check);
     }
 }

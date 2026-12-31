@@ -3,6 +3,8 @@ namespace Mania;
 public partial class MainView
 {
     CancellationTokenSource? playerRequest;
+    internal Func<string, string, CancellationToken, Task<PlayerProfile>> FetchPlayerProfile { get; init; } = PlayerApi.Profile;
+    string? pendingPlayer;
     PlayerProfile? player;
     int playerKeys = 7;
     bool playerRecent, showMsd;
@@ -21,6 +23,7 @@ public partial class MainView
     {
         playerRequest?.Cancel();
         playerRequest = null;
+        pendingPlayer = null;
     }
     void PlayerPage()
     {
@@ -30,7 +33,7 @@ public partial class MainView
         playerField.KeyDown += (_,e) => { if (e.Key == Key.Enter) { e.Handled = true; _ = LoadPlayer(playerField.Text); } };
         var account = Row(Flat("使用本机账号",()=>_ = LoadPlayer(""),"\uE77B").Tip("从 lazer 的 game.ini 读取用户名"),
             playerField.Space(6), Hot("查询",()=>_ = LoadPlayer(playerField.Text)).Space(7),
-            playerRefresh = Btn("",()=>_ = LoadPlayer(playerOverride),Soft,Pink,"\uE72C",36).Space(7).Tip("重新读取 Tracker 数据"));
+            playerRefresh = Btn("",()=>_ = LoadPlayer(player == null ? playerField.Text : playerOverride),Soft,Pink,"\uE72C",36).Space(7).Tip("重新读取 Tracker 数据"));
         account.IsEnabled = vm.Config.Secret.Length > 0;
         var host = new Grid();
         account.Name = "TrackerQuery";
@@ -45,7 +48,7 @@ public partial class MainView
     }
     static string PlayerProblem(Exception ex) => ex switch
     {
-        OperationCanceledException => "查询超时，请稍后重试",
+        OperationCanceledException => "Mania Tracker 查询超时，已重试一次。请检查网络后再试。",
         System.Net.Http.HttpRequestException => "暂时无法连接 Mania Tracker，请稍后刷新",
         JsonException => "Tracker 返回的数据格式异常",
         System.Security.Cryptography.CryptographicException => "请在软件设置中重新填写 Tracker 个人密钥",
@@ -53,6 +56,8 @@ public partial class MainView
     };
     async Task LoadPlayer(string account, int? mode = null)
     {
+        account = account.Trim();
+        if (mode == null && pendingPlayer == account) return;
         StopPlayer();
         using var request = new CancellationTokenSource();
         playerRequest = request;
@@ -69,19 +74,21 @@ public partial class MainView
         {
             var key = vm.Config.Token();
             if (key.Length == 0) throw new InvalidOperationException("请在软件设置中填写 Tracker 个人密钥，然后返回此页。");
-            account = account.Trim();
             if (mode == null)
             {
+                pendingPlayer = account;
+                string initialText = playerField.Text;
                 string name = account == "" ? await Task.Run(()=>PlayerApi.LazerAccount(vm.Config.DataFolder), ct) : account;
                 ct.ThrowIfCancellationRequested();
                 if (name == "") throw new InvalidOperationException("未识别到本机账号。请在右上方输入 osu! 玩家名或数字 ID。");
-                var result = await PlayerApi.Profile(key,name,ct);
+                var result = await FetchPlayerProfile(key,name,ct);
                 ct.ThrowIfCancellationRequested();
+                pendingPlayer = null;
                 player = result;
                 playerOverride = account.Length > 0 ? result.Id.ToString() : "";
                 if (vm.Store.Read("player-account","") != playerOverride)
                     vm.Store.Save("player-account", playerOverride);
-                playerField.Text = name;
+                if (playerField.Text == initialText) playerField.Text = name;
                 // Keep the selected mode visible even when this account has no rating for it.
             }
             if (player == null || !player.Modes.ContainsKey(playerKeys)) return;
@@ -112,6 +119,7 @@ public partial class MainView
             if (playerRequest == request)
             {
                 playerRequest = null;
+                pendingPlayer = null;
                 if (playerError != "" || player == null || !player.Modes.ContainsKey(playerKeys)) DrawPlayer();
             }
         }

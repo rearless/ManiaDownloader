@@ -60,6 +60,11 @@ static class SettingsUiTests
                 var workspace = shell.Children[0];
                 Button Sidebar(string label) => Tree(workspace).OfType<Button>()
                     .First(b => Tree(b).OfType<TextBlock>().Any(t => t.Text == label));
+                bool InMore(string label) => Sidebar(label).Parent is StackPanel { Name: "SecondaryNavigation" };
+                Button WidthToggle() => Tree(workspace).OfType<Button>().Single(b => b.Name == "SidebarToggle");
+                Point Center(FrameworkElement control) =>
+                    control.TranslatePoint(new Point(control.ActualWidth / 2, control.ActualHeight / 2), shell);
+                Point IconCenter(string label) => Center(Tree(Sidebar(label)).OfType<TextBlock>().First());
                 SettingsPanel Open()
                 {
                     Click(Sidebar("软件设置"));
@@ -137,8 +142,38 @@ static class SettingsUiTests
                 {
                     try
                     {
-                        session.Selected.Add("prior-selection");
                         await Capture("launch");
+                        string[] direct = ["谱面搜索", "谱面筛选", "下载队列", "我的收藏", "ACC 换算", "回放录制", "我的数据"];
+                        check(direct.All(label => !InMore(label) && Sidebar(label).IsVisible) &&
+                            InMore("本地谱库") && !Sidebar("本地谱库").IsVisible, "default primary and more groups");
+                        var originalIcons = direct.Select(IconCenter).ToArray();
+                        var wideToggle = Center(WidthToggle());
+                        Click(WidthToggle());
+                        await Task.Delay(80);
+                        await Capture("sidebar-narrow");
+                        check(direct.Select(IconCenter).Zip(originalIcons).All(p => (p.First - p.Second).Length < 1) &&
+                            Math.Abs(Center(WidthToggle()).X - originalIcons[0].X) < 1 &&
+                            wideToggle.X - Center(WidthToggle()).X > 100 && store.Read("sidebar-collapsed", false),
+                            "collapsing moves only the toggle onto the fixed icon column and remembers the width");
+                        Click(Sidebar("ACC 换算"));
+                        window.UpdateLayout();
+                        check(AutomationProperties.GetName(WidthToggle()) == "展开侧栏" && !Sidebar("本地谱库").IsVisible &&
+                            Sidebar("ACC 换算").ToolTip is "ACC 换算", "narrow navigation keeps labels accessible and More closed");
+                        Click(Sidebar("更多功能"));
+                        window.UpdateLayout();
+                        check(Sidebar("本地谱库").IsVisible && Center(WidthToggle()).X < 50, "More opens independently in icon mode");
+                        Click(Sidebar("更多功能"));
+                        Click(Sidebar("谱面搜索"));
+                        window.UpdateLayout();
+                        Click(WidthToggle());
+                        await Task.Delay(70);
+                        Click(WidthToggle());
+                        await Task.Delay(60);
+                        Click(WidthToggle());
+                        await Task.Delay(380);
+                        check((Center(WidthToggle()) - wideToggle).Length < 1 && !store.Read("sidebar-collapsed", true),
+                            "reversing a sidebar transition ends at the requested edge");
+                        session.Selected.Add("prior-selection");
                         window.Width = 780;
                         window.Height = 510;
                         await Capture("launch-small");
@@ -173,6 +208,14 @@ static class SettingsUiTests
                         window.Height = 510;
                         await Capture("settings-small");
                         check(panel.Save.IsVisible && panel.Body.ScrollableHeight > 0, "compact layout scrolls under a fixed save button");
+                        panel.Select(PreferenceTab.Sidebar);
+                        await Capture("settings-sidebar-small");
+                        Option("回放录制放入更多功能").IsChecked = true;
+                        check(panel.HasChanges && InMore("回放录制") && !InMore("我的数据"),
+                            "changing only the group marks settings as edited");
+                        Click(Action("恢复默认分组"));
+                        check(!panel.HasChanges && !InMore("回放录制"), "undoing only the group edit restores a clean draft");
+                        panel.Select(PreferenceTab.General);
                         window.Width = 1340;
                         window.Height = 872;
                         var toggle = Tree(panel.Body).OfType<CheckBox>().First();
@@ -272,17 +315,23 @@ static class SettingsUiTests
                             panel.Discard.IsVisible, "light confirmation keeps the selected theme");
                         Click(panel.Cancel);
                         panel.Select(PreferenceTab.Sidebar);
+                        Option("ACC 换算放入更多功能").IsChecked = true;
+                        Option("本地谱库放入主导航").IsChecked = true;
+                        check(InMore("ACC 换算") && !InMore("本地谱库") && !InMore("回放录制") &&
+                            store.LoadSettings().PrimarySidebar.Contains("accuracy"), "independent placement previews do not persist before save");
                         Toggle("谱面筛选").IsChecked = false;
+                        Toggle("ACC 换算").IsChecked = false;
                         Toggle("我的收藏").IsChecked = false;
                         Toggle("启动游戏").IsChecked = false;
-                        check(!Shown("谱面筛选") && !Shown("我的收藏") && !Shown("启动游戏") && Shown("谱面搜索") && Shown("软件设置"),
+                        check(!Shown("谱面筛选") && !Shown("ACC 换算") && !Shown("我的收藏") && !Shown("启动游戏") && Shown("谱面搜索") && Shown("软件设置"),
                             "sidebar preview hides only chosen shortcuts and keeps access to settings");
                         Click(Action("全部显示"));
-                        check(Shown("我的收藏") && Shown("启动游戏"), "show all restores navigation and launch button");
+                        check(Shown("我的收藏") && Shown("ACC 换算") && Shown("启动游戏") && InMore("ACC 换算"),
+                            "show all restores visibility without changing groups");
                         Toggle("回放录制").IsChecked = false;
                         Escape();
                         Click(panel.Discard);
-                        check(Shown("回放录制") && shellBrush.Color == Color.FromRgb(20,22,29) &&
+                        check(Shown("回放录制") && !InMore("ACC 换算") && InMore("本地谱库") && shellBrush.Color == Color.FromRgb(20,22,29) &&
                             primary.Color == Color.FromRgb(255,120,137) && Ui.MotionEnabled == SystemParameters.ClientAreaAnimation,
                             "discard fully rolls back palette, motion and navigation");
                         panel = Open();
@@ -295,14 +344,27 @@ static class SettingsUiTests
                         panel.CustomColor.Text = "#5849BB";
                         Toggle("减少动效").IsChecked = true;
                         panel.Select(PreferenceTab.Sidebar);
+                        foreach (var place in Tree(panel.Body).OfType<RadioButton>().Where(b => (string)b.Content == "主导航"))
+                            place.IsChecked = true;
+                        check(!Shown("更多功能") && !InMore("筛选预设"), "empty More group leaves no dead shortcut");
+                        Click(Action("恢复默认分组"));
+                        check(Shown("更多功能") && InMore("筛选预设") && !InMore("回放录制"), "restore default groups");
+                        Option("下载队列放入更多功能").IsChecked = true;
+                        Option("历史记录放入主导航").IsChecked = true;
                         Toggle("我的数据").IsChecked = false;
                         Toggle("我的收藏").IsChecked = false;
                         Click(panel.Save);
                         var preferences = store.LoadSettings();
                         check(preferences.Appearance == new Appearance(true, "#5849BB", true) &&
                             preferences.HiddenSidebar.SequenceEqual(new[] { "favorites", "tracker" }) &&
+                            preferences.PrimarySidebar.Contains("history") && !preferences.PrimarySidebar.Contains("queue") &&
                             !session.Scanning && !Shown("我的数据") && !Shown("我的收藏") && session.Selected.Contains("prior-selection"),
                             "saving appearance and sidebar preserves the active selection without rescanning");
+                        Click(WidthToggle());
+                        window.UpdateLayout();
+                        check(Center(WidthToggle()).X < 50, "reduced motion applies the new sidebar width immediately");
+                        Click(WidthToggle());
+                        Click(Sidebar("更多功能"));
                         await Capture("workspace-light");
                         session.Jobs.Add(new Job { Map = new Chart { Set = 11, Id = 33, Keys = 4, Title = "Demo" } });
                         Click(Sidebar("下载队列"));
@@ -386,9 +448,11 @@ static class SettingsUiTests
                         Click(Sidebar("谱面筛选"));
                         panel = Open();
                         panel.Select(PreferenceTab.Sidebar);
-                        check(Toggle("我的收藏").IsChecked == false && panel.DraftAppearance == preferences.Appearance,
+                        check(Toggle("我的收藏").IsChecked == false && panel.DraftAppearance == preferences.Appearance &&
+                            Option("历史记录放入主导航").IsChecked == true && Option("下载队列放入更多功能").IsChecked == true,
                             "saved choices survive reopening");
                         Click(Action("全部显示"));
+                        Click(Action("恢复默认分组"));
                         panel.Select(PreferenceTab.Appearance);
                         Click(Action("恢复默认"));
                         Click(panel.Save);

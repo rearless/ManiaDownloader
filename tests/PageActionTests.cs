@@ -41,6 +41,7 @@ static class PageActionTests
                     {
                         await Verify(window, vm, installed, check);
                         check(launches == 1, "only one simulated game launch");
+                        await VerifyPlayer(store, settings, check);
                         await VerifyTrackerStartup(store, settings, check);
                         await VerifyTracker(store, settings, check);
                         done.TrySetResult();
@@ -55,6 +56,53 @@ static class PageActionTests
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         return done.Task;
+    }
+
+    static async Task VerifyPlayer(Store store, Settings settings, Action<bool, string> check)
+    {
+        var profile = new Store(Path.Combine(store.Root, "player"));
+        profile.Save("onboarding", new Onboarding { Entered = true, Automatic = false });
+        File.WriteAllText(Path.Combine(profile.Root, "game.ini"), "Username = local");
+        var config = settings with { DataFolder = profile.Root };
+        config.SetToken("fixture");
+        var initial = new TaskCompletionSource<PlayerProfile>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var delayed = new TaskCompletionSource<PlayerProfile>(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken pending = default;
+        int calls = 0;
+        var window = new MainView(new Session(profile) { Config = config }, null)
+        {
+            ShowInTaskbar = false, ShowActivated = false, Opacity = 0,
+            FetchPlayerProfile = (_, name, ct) =>
+            {
+                if (name == "@local") return initial.Task;
+                if (name == "first") { calls++; pending = ct; return delayed.Task; }
+                if (name == "second") return Task.FromResult(new PlayerProfile(2, name, "pending", null, null, []));
+                throw new Exception("unexpected player name");
+            }
+        };
+        void Hit(string label) => Tree(window).OfType<Button>().Single(b => Tree(b).OfType<TextBlock>()
+            .Any(t => t.Text == label)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        bool Has(string name) => Tree(window).OfType<TextBlock>().Any(t => t.Text == name);
+        window.Show();
+        try
+        {
+            Hit("我的数据");
+            var field = Tree(window).OfType<TextBox>().Single();
+            field.Text = "first";
+            initial.SetResult(new(10, "local", "pending", null, null, []));
+            for (int i = 0; i < 100 && !Has("local"); i++) await Task.Delay(20);
+            check(Has("local") && field.Text == "first", "auto-loading the local profile preserves a newly typed name");
+            Hit("查询");
+            Hit("查询");
+            check(calls == 1 && !pending.IsCancellationRequested, "duplicate submissions keep the same pending query");
+            field.Text = "second";
+            Hit("查询");
+            delayed.SetResult(new(1, "first", "pending", null, null, []));
+            await window.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+            check(pending.IsCancellationRequested && Has("second") && field.Text == "second" &&
+                profile.Read("player-account", "") == "2", "late player results cannot replace a newer profile or saved ID");
+        }
+        finally { window.Close(); }
     }
 
     static async Task VerifyTrackerStartup(Store store, Settings settings, Action<bool, string> check)

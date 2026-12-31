@@ -100,6 +100,34 @@ internal sealed partial class OsuAccount
         return data.Field("scores").GetArrayLength() > 0;
     }
 
+    public async Task<Batch> LookupBeatmap(BeatmapTarget target, CancellationToken ct)
+    {
+        try
+        {
+            if (target.SetId > 0)
+            {
+                var set = await Get($"beatmapsets/{target.SetId}", ct);
+                if (set.Id("id") != target.SetId || set.Field("beatmaps").ValueKind != JsonValueKind.Array)
+                    throw new InvalidDataException("官网返回的谱面组数据异常。");
+                var maps = DirectCatalog.ParseSet(set, Source)
+                    .Where(m => target.MapId == 0 || m.Id == target.MapId).ToList();
+                if (maps.Count > 0) return new(maps, false);
+                return new([], false, target.MapId == 0 ? "该谱面组没有 mania 难度。" : "该谱面组中没有找到指定的 mania 难度。");
+            }
+
+            var map = await Get($"beatmaps/{target.MapId}", ct);
+            var parent = map.Field("beatmapset");
+            if (map.Id("id") != target.MapId || parent.Id("id") <= 0)
+                throw new InvalidDataException("官网返回的谱面数据异常。");
+            if (!DirectCatalog.IsMania(map)) return new([], false, "该链接指向其他游戏模式的难度。");
+            return new([DirectCatalog.ParseMap(parent, map, Source)], false);
+        }
+        catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.NotFound)
+        {
+            return new([], false, "官网没有找到该谱面，请检查 SID 或链接。");
+        }
+    }
+
     public Task<JsonElement> SearchSets(Filter f, string cursor, CancellationToken ct, bool rankedOnly = false)
     {
         var q = new List<string> { f.Query.Trim() };

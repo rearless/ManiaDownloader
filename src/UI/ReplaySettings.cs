@@ -113,6 +113,23 @@ internal sealed class ReplaySettings(ReplayOptions original, ReplayTimeline? tim
         Group("游玩数据", (ReplayPart.Score, "分数"), (ReplayPart.Accuracy, "准确率 ACC"), (ReplayPart.Progress, "歌曲进度"),
             (ReplayPart.Combo, "连击数字"), (ReplayPart.Judgement, "判定提示"), (ReplayPart.Counts, "判定次数"),
             (ReplayPart.Health, "血量条"), (ReplayPart.Meter, "判定偏差条"), (ReplayPart.Standings, "本地排行榜"));
+        var styles = Row();
+        void CountStyles()
+        {
+            styles.Children.Clear();
+            foreach (var (label, style) in new[] { ("竖排列表", ReplayCountStyle.List), ("双排直显", ReplayCountStyle.Grid),
+                ("双排滚动", ReplayCountStyle.RollingGrid) })
+                styles.Children.Add(Toggle(label, Value.CountStyle == style, () =>
+                {
+                    Value = Value with { CountStyle = style };
+                    CountStyles();
+                    redraw(ReplayPart.Counts);
+                }).Space(5));
+        }
+        CountStyles();
+        styles.SetBinding(UIElement.IsEnabledProperty, new System.Windows.Data.Binding(nameof(CheckBox.IsChecked))
+            { Source = checks[ReplayPart.Counts] });
+        panel.Children.Add(Dock(T("判定次数样式", 13), styles).Space(0, 6, 0, 2));
         Group("游玩信息", (ReplayPart.Song, "曲名和难度"), (ReplayPart.Mods, "键数和模组"),
             (ReplayPart.Player, "玩家名"), (ReplayPart.Rules, "计分规则"));
         Group("右侧分析", (ReplayPart.Record, "回放记录"), (ReplayPart.Offsets, "按下偏差"), (ReplayPart.Density, "密度图"));
@@ -193,6 +210,9 @@ internal sealed class ReplaySettings(ReplayOptions original, ReplayTimeline? tim
         ReplayPart scene = ReplayPart.None;
         bool expanded = false;
         ReplayCanvas? surface = null;
+        var countTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+        var countWatch = new Stopwatch();
+        double countAge = ReplayCanvas.CountRollMs;
         void Reposition(ReplayPart part, ReplayPlacement? position)
         {
             var placements = Value.Positions;
@@ -213,10 +233,17 @@ internal sealed class ReplaySettings(ReplayOptions original, ReplayTimeline? tim
                 ReplayPart.Results => current.Results + 950,
                 _ => sample
             };
+            surface.CountPreviewAge = countAge;
             surface.Draw(time, editor.Regions, Value.Positions);
             frame.WritePixels(new Int32Rect(0, 0, frame.PixelWidth, frame.PixelHeight), surface.Pixels, surface.Size, surface.Stride);
             editor.Refresh(Value);
         }
+        countTimer.Tick += (_, _) =>
+        {
+            countAge = Math.Min(countWatch.Elapsed.TotalMilliseconds, ReplayCanvas.CountRollMs);
+            if (countAge >= ReplayCanvas.CountRollMs) countTimer.Stop();
+            Paint();
+        };
         void Draw()
         {
             var options = original with { Presentation = Value, Approach = Approach };
@@ -234,12 +261,20 @@ internal sealed class ReplaySettings(ReplayOptions original, ReplayTimeline? tim
         }
         void Preview(ReplayPart part)
         {
+            countTimer.Stop();
+            bool roll = part == ReplayPart.Counts && Value.Shows(part) && Value.CountStyle == ReplayCountStyle.RollingGrid;
+            countAge = roll ? 0 : ReplayCanvas.CountRollMs;
             scene = (part & ReplayPart.Scenes) != 0 && Value.Shows(part) ? part : ReplayPart.None;
             scenes.Children.Clear();
             foreach (var (slot, label) in new[] { (ReplayPart.Intro, "片头"), (ReplayPart.None, "游玩"), (ReplayPart.Results, "结算") })
                 scenes.Children.Add(Toggle(label, slot == scene, () => Preview(slot))
                     .EnabledWhen(slot == ReplayPart.None || Value.Shows(slot), "先在画面元素中开启此片段").Space(5));
             Draw();
+            if (roll)
+            {
+                countWatch.Restart();
+                countTimer.Start();
+            }
         }
         var adjustments = Visuals(() =>
         {
@@ -371,6 +406,6 @@ internal sealed class ReplaySettings(ReplayOptions original, ReplayTimeline? tim
             dialog.DialogResult = true;
         }, "\uE73E");
         try { return dialog.ShowModal(body, Dock(hint, Row(Flat("取消", dialog.Close), save.Space(8))), tabs); }
-        finally { surface?.Dispose(); }
+        finally { countTimer.Stop(); surface?.Dispose(); }
     }
 }

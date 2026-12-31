@@ -25,8 +25,10 @@ public partial class MainView
         input.BorderThickness = new Thickness(0);
         input.FontSize = 16;
         input.MinHeight = 44;
+        const string prompt = "歌名、曲师、谱师、SID 或谱面链接";
         AutomationProperties.SetName(input, "搜索 osu! 官网谱面");
-        var hint = T("在 osu! 官网搜索谱面", 16, Muted).Space(9);
+        AutomationProperties.SetHelpText(input, prompt);
+        var hint = T(prompt, 16, Muted).Space(9);
         hint.IsHitTestVisible = false;
         var field = new Grid();
         field.Children.Add(input);
@@ -104,7 +106,7 @@ public partial class MainView
                 list.Visibility = Visibility.Collapsed;
                 ArrangeSearch();
             }
-            else rows.Children.Add(Centered("按回车搜索新的关键词").Space(0, 24));
+            else rows.Children.Add(Centered("按回车重新搜索").Space(0, 24));
         };
 
         void Submit()
@@ -124,13 +126,23 @@ public partial class MainView
 
     void LoadOfficialResults(string query, StackPanel rows, Button submit, CancellationToken ct)
     {
+        BeatmapTarget? target;
+        try { target = BeatmapTarget.Parse(query); }
+        catch (FormatException e)
+        {
+            rows.Children.Add(Centered(e.Message, 14, Gold).Space(0, 24));
+            return;
+        }
+
         // Keep the website's order and cursor independent of the filter page.
         var catalog = new OsuCatalog(vm.Osu);
+        if (query is ['"', _, .., '"'] && query[1..^1].All(char.IsAsciiDigit)) query = query[1..^1];
         var filter = new Filter { Keys = 0, Query = query };
         var seen = new HashSet<int>();
         var pending = new Queue<Chart>();
         int batch = 0;
         bool hasMore = false;
+        string empty = "没有匹配的谱面";
         var footer = new ContentControl { HorizontalAlignment = HorizontalAlignment.Center }.Space(0, 10, 0, 10);
         rows.Children.Add(footer);
         _ = More();
@@ -144,10 +156,13 @@ public partial class MainView
             {
                 if (pending.Count == 0)
                 {
-                    var result = await catalog.Page(filter, batch, ct);
+                    var result = target is { } exact
+                        ? await vm.Osu.LookupBeatmap(exact, ct)
+                        : await catalog.Page(filter, batch, ct);
                     ct.ThrowIfCancellationRequested();
                     batch++;
                     hasMore = result.More;
+                    if (result.Note != "") empty = result.Note;
                     foreach (var map in result.Maps)
                         if (seen.Add(map.Id)) pending.Enqueue(map);
                 }
@@ -163,7 +178,7 @@ public partial class MainView
                     rows.Children.Insert(rows.Children.Count - 1, entry.Space(0, 0, 8, 4));
                 }
                 footer.Content = pending.Count > 0 || hasMore ? Btn("加载更多", () => _ = More()) :
-                    seen.Count == 0 ? T("没有匹配的谱面", 14, Muted) : null;
+                    seen.Count == 0 ? T(empty, 14, Muted) : null;
             }
             catch (Exception e)
             {

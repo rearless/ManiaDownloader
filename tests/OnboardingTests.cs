@@ -2,6 +2,7 @@ using Mania;
 using System.IO;
 using System.Net.Http;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -100,6 +101,46 @@ static class OnboardingTests
                     }
                     check(Guide() == null, page + " returns to the page");
                 }
+                async Task CheckAccuracy()
+                {
+                    Click(window, "ACC 换算");
+                    await Tour("ACC 换算", 2);
+                    var accuracy = Tree(window).OfType<AccuracyView>().Single();
+                    TextBox Field(string name) => Tree(accuracy).OfType<TextBox>().Single(t => AutomationProperties.GetName(t) == name);
+                    var copy = Tree(accuracy).OfType<Button>().Single(b => Has(b, "复制 stable ACC"));
+                    var percent = Field("lazer ACC");
+                    percent.Text = "101%";
+                    check(!copy.IsEnabled && Has(accuracy, "请输入 0 到 100 之间的百分比"), "an invalid percentage and empty counts have no result");
+                    percent.Text = "98.23％";
+                    string[] grades = ["MAX", "300", "200", "100", "50", "MISS"];
+                    int[] counts = [1200, 250, 38, 7, 2, 3];
+                    for (int i = 0; i < grades.Length; i++) Field(grades[i] + " 次数").Text = counts[i].ToString();
+                    await Capture("accuracy-small");
+                    check(Has(accuracy, "98.23% – 99.87%") && Has(accuracy, "98.23%") && Has(accuracy, "98.53%") &&
+                        Has(accuracy, "+0.30") && copy.IsEnabled, "lazer estimate and exact conversion use all six grades");
+                    Click(window, "下载队列");
+                    await Layout();
+                    Click(window, "ACC 换算");
+                    window.Width = 1320;
+                    window.Height = 850;
+                    await Capture("accuracy");
+                    check(Guide() == null && Has(window, "98.53%"), "returning to the converter retains the previous inputs");
+                    Field("MISS 次数").Text = "-1";
+                    check(!copy.IsEnabled && !Has(accuracy, "98.53%"), "invalid counts cannot leave a stale result");
+                    accuracy.LoadReplay(ReplayTests.Replay(store.Root, "accuracy", lazer: true));
+                    check(Has(accuracy, "89.67%") && Has(accuracy, "90.00%") && copy.IsEnabled,
+                        "a lazer replay fills the judgement fields without a beatmap");
+                    var truncated = Path.Combine(store.Root, "truncated.osr");
+                    File.WriteAllBytes(truncated, [3]);
+                    accuracy.LoadReplay(truncated);
+                    check(Has(accuracy, "90.00%") && copy.IsEnabled, "a truncated replay preserves the previous valid result");
+                    Click(accuracy, "清空判定");
+                    check(!copy.IsEnabled && !Has(accuracy, "90.00%"), "clearing counts resets the exact result");
+                    Field("300 次数").Text = "61";
+                    check(Has(accuracy, "100.00%") && Has(accuracy, "98.36%"), "blank grades count as zero");
+                    window.Width = 780;
+                    window.Height = 510;
+                }
                 window.ContentRendered += RunSteps;
                 async void RunSteps(object? sender, EventArgs args)
                 {
@@ -182,13 +223,14 @@ static class OnboardingTests
                         Click(window, "更多功能");
                         await Layout();
                         check(Tree(window).OfType<Button>().Any(b => b.IsVisible && Has(b, "本地谱库")), "secondary navigation expands at minimum size");
+                        await CheckAccuracy();
                         foreach (var (page, count) in new[] { ("本地谱库",3), ("我的收藏",3), ("历史记录",2),
                             ("筛选预设",2), ("我的数据",2), ("osu! 账号",2), ("好友聊天",1), ("PP 图推荐",3), ("回放录制",3), ("软件设置",3) })
                         {
                             Click(window, page);
                             await Tour(page, count);
                         }
-                        check(Saved().Seen.Count == 13, "all sidebar modules remembered separately");
+                        check(Saved().Seen.Count == 14, "all sidebar modules remembered separately");
                         Press(window, Key.F1);
                         await Layout();
                         Press(window, Key.Escape);
@@ -229,13 +271,16 @@ static class OnboardingTests
                         await await login;
                         await Layout();
                         check(account.Connected && Has(window, "谱面搜索") && Guide() == null &&
-                            Has(window, "在 osu! 官网搜索谱面") && !Has(window, "没有匹配的谱面"),
+                            Has(window, "歌名、曲师、谱师、SID 或谱面链接") && !Has(window, "没有匹配的谱面"),
                             "successful connection enters the empty official search page");
                         await Capture("search-light");
                         Click(window, "更多功能");
                         await Layout();
                         Click(window, "osu! 账号");
                         await Tour("osu! 账号", 2);
+                        Click(window, "ACC 换算");
+                        await Tour("ACC 换算", 2);
+                        await Capture("accuracy-light");
                         await CloseWorkspace();
                         window = Create(new Session(fresh) { Config = light });
                         window.Show();

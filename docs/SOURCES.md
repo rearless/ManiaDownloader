@@ -29,6 +29,8 @@
 
 设置功能参考 OPP 的[外观选项](https://github.com/osuplusplus/OPP/blob/eef646046fbadef67ea36d9846134b989d7add0c/src/features/settings/panels/AppearancePanel.tsx)和[侧栏管理](https://github.com/osuplusplus/OPP/blob/eef646046fbadef67ea36d9846134b989d7add0c/src/features/settings/panels/SidebarFeaturesPanel.tsx)。本项目使用 WPF 和 Windows 系统图标实现，保留 Mania Downloader 的原配色和手动保存方式，另支持十六进制自定义主题色。所有外观偏好均保存在本机。
 
+侧栏伸缩参考 BeiYu-北煜的[侧边栏交互演示](https://www.bilibili.com/video/BV1iy2rzjEzG/?t=22)中第 05 种「按钮换位」。图标位置保持不变，开关跟随侧栏右边缘移动。
+
 ## osu! 账号和官网搜索
 
 登录参考 [OPP 的本机回调设计](https://github.com/osuplusplus/OPP/blob/eef646046fbadef67ea36d9846134b989d7add0c/src-tauri/src/features/account/oauth.rs) 和 [官方授权码流程](https://osu.ppy.sh/docs/index.html#authorization-code-grant)。使用用户自行注册的应用，默认仅请求 `public identify`。登录期间临时监听 `127.0.0.1:42831`，校验回调路径、Host 和随机 state。取消、超时或收到有效回调后关闭监听。凭据和刷新令牌存入当前 Windows 用户的 DPAPI 加密记录。访问令牌临近过期时自动刷新，遇到 401 最多刷新后重试一次。撤销使用 `DELETE /api/v2/oauth/tokens/current`。官方认证客户端不跟随重定向，账号令牌不会传给镜像、头像服务或 Tracker。
@@ -36,7 +38,7 @@
 - [osu! API v2](https://osu.ppy.sh/docs/index.html) 的 `me/mania` 和 `users/{user}/mania` 提供资料，头像从 a.ppy.sh 读取。BP 和近期记录来自 `users/{id}/scores/best` 和 `recent`，各读最多 100 条，近期记录含未通过成绩。查询其他玩家时建议也会切换到该玩家。谱面详情的「我的成绩」和列表的无成绩筛选始终查询登录账号。
 - [官方私信接口](https://osu.ppy.sh/docs/index.html#using-chat)需要单独授权。普通账号须使用本人注册的应用，额外申请 `friends.read`、`chat.read`、`chat.write` 和 `chat.write_manage`。通过 `friends` 读取好友，用 `chat/channels` 打开对应的 PM。通过 `chat/new` 发送首条私信，已有频道通过 `chat/channels/{id}/messages` 收发。使用 [WebSocket](https://osu.ppy.sh/docs/index.html#websocket) 连接 `wss://notify.ppy.sh` 接收通知，只从核实过的好友私聊读取正文。
 - 单谱成绩读取 `beatmaps/{id}/scores/users/{user}`。无成绩筛选查询同一资源的 `/all`，仅把返回空 scores 数组的难度列入结果。404 单独计为未知，网络错误、限流和格式错误会中止本批，可重试。不能由此判定玩家从未玩过。
-- 「谱面搜索」提交非空关键词后才请求 `beatmapsets/search`，使用 mania 模式和 `cursor_string` 分页。按官网顺序展示各难度，按难度 ID 去重，不附加默认键数或其他筛选条件。
+- 「谱面搜索」用 `beatmapsets/search` 查询关键词，使用 mania 模式和 `cursor_string` 分页。纯数字 SID 和谱面组链接走 `beatmapsets/{id}`，链接带难度 ID 时只保留该组内对应的难度。单独的难度链接走 `beatmaps/{id}`。精准查询未命中时不会改用关键词搜索。结果只展示 mania 难度，按官网顺序排列，按难度 ID 去重。
 - 在「谱面筛选」选择 osu! 官网时，[官网搜索参数实现](https://github.com/ppy/osu-web/blob/master/app/Libraries/Search/BeatmapsetSearchRequestParams.php) 中的键数、星数、BPM、时长和 OD 会参与预筛。之后按难度再次执行本地筛选。获取谱包仍走原有选源窗口。
 - 「低于 95%」在两组记录中取通过且准确率严格小于 95% 的成绩，按难度去重，保留最低一次。「练习建议」按键数取 BP 的原始星数中位数，推荐下浮 0.4 星到上浮 0.2 星的区间，没有 BP 时参考近期通过成绩。没有把倍速、模组和个人偏好折算进星数。
 - 对每张难度优先取最近一次通过记录，其次参考 BP。按本机已有的主键型或首个社区标签分组，至少 3 张且平均准确率低于 95% 才提示，最多 3 组。推荐结果排除 BP 和近期出现过的难度，优先匹配薄弱键型，再按接近中位数排序，按谱面组去重，最多 12 张。官网推荐每批另行排除本机已有。该算法属于软件内的练习建议，样本较少时仅供参考。
@@ -79,6 +81,8 @@
 ## 个人实力
 
 1.3 使用 [Mania Tracker 公开 API 的玩家接口](https://mania-tracker.com/developers)。请求路径均位于同一主机的 /api/public/v1/players/{user}/ 下，使用既有密钥和限速器。先用数字 ID 或 @用户名查基本信息，随后用返回的稳定 ID 按键数请求其他内容。
+
+玩家资料、历史和成绩请求优先复用 HTTP/2 连接。通过限速器后，首次请求最多等待 12 秒。遇到超时或连接中断时，程序会通过同一限速器用 HTTP/1.1 重试一次。切换玩家或离开页面会取消原查询。
 
 | GET 接口 | 页面内容与限制 |
 |---|---|

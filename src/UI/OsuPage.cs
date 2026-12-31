@@ -40,7 +40,7 @@ public partial class MainView
                 links.Children.Add(Box(Dock(Para(description), null,
                     Row(I(icon, 18, Pink), caption.Space(14))), Ui.Panel, 17).Space(0, 0, 0, 7));
             }
-            Entry("官方谱面搜索", "在「谱面搜索」输入关键词，按回车搜索 osu! 官网。", "\uE721");
+            Entry("官方谱面搜索", "在「谱面搜索」输入关键词、SID 或官网谱面链接，按回车搜索。", "\uE721");
             Entry("个人成绩", "在谱面详情查看自己的成绩，也可以逐张核对本页哪些难度没有官网成绩。", "\uE9D9");
             Entry("练习建议", "按键数分析最佳成绩和近期表现，挑出准确率低于 95% 的难度。", "\uE8D6");
             links.Children.Add(Para("使用公开目录、镜像下载和本地谱库无需登录。Tracker 个人实力仍在「我的数据」中查看。").Space(0, 12));

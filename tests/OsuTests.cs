@@ -87,6 +87,19 @@ static class OsuTests
             if (path == "/api/v2/beatmaps/11/scores/users/42/all" && query["ruleset"] == "mania")
                 return Json(Empty ? """{"scores":[]}""" : """{"scores":[{"id":1}]}""");
             if (path.Contains("/scores/users/42")) return new(HttpStatusCode.NotFound);
+            if (path == "/api/v2/beatmapsets/12345" && uri.Query == "")
+                return Json("""
+                    {"id":12345,"title":"Exact Match","creator":"Mapper","beatmaps":[
+                      {"id":50,"mode_int":0,"version":"Standard"},
+                      {"id":51,"mode_int":3,"cs":4,"version":"Light"},
+                      {"id":52,"mode":"mania","cs":7,"version":"Heavy"}]}
+                    """);
+            if (path == "/api/v2/beatmaps/52" && uri.Query == "")
+                return Json("""
+                    {"id":52,"beatmapset_id":12345,"mode":"mania","cs":7,"version":"Heavy",
+                     "beatmapset":{"id":12345,"title":"Exact Match","creator":"Mapper"}}
+                    """);
+            if (path == "/api/v2/beatmapsets/99999") return new(HttpStatusCode.NotFound);
             if (path == "/api/v2/beatmapsets/search" && query["m"] == "3" && query["s"] == "any")
             {
                 SearchQuery = query["q"] ?? "";
@@ -183,6 +196,7 @@ static class OsuTests
             "official search uses mode and numeric filters, excludes non-mania");
         await session.Search(f, OsuAccount.Source, true);
         check(!session.More && session.Remote.Count == 2 && session.Remote[1].Id == 19, "opaque cursor retained when loading next page");
+        await ExactSearch(account, server, check);
         var index = LibraryIndex.Create(best.Select(x => x.Map with { Main = "Jack", Tags = ["Jack"] }).Append(
             new Chart { Id = 16, Set = 6, Keys = 7, Stars = 4.2, Tags = ["Jack"] }));
         var plan = Practice.Suggest(7, best, recent, index);
@@ -205,5 +219,41 @@ static class OsuTests
         try { await account.Profile("", default); throw new Exception("429 ignored"); }
         catch (IOException) { check(!await account.Logout() && !account.Connected, "rate limited logout still clears local credential"); }
         await ChatTests.Run(store, check);
+    }
+
+    static async Task ExactSearch(OsuAccount account, Server server, Action<bool, string> check)
+    {
+        check(new[] { " 12345 ", "SID: 12345", "sid=12345", "osu.ppy.sh/beatmapsets/12345/",
+            "https://osu.ppy.sh/beatmapsets/12345?lang=zh#mania", "http://old.ppy.sh/s/12345", "osu://s/12345" }
+            .All(s => BeatmapTarget.Parse(s) == new BeatmapTarget(12345)), "set numbers, shared links and legacy links resolve to a SID");
+        check(BeatmapTarget.Parse("https://osu.ppy.sh/beatmapsets/12345#mania/52") == new BeatmapTarget(12345, 52) &&
+            new[] { "https://osu.ppy.sh/beatmaps/52", "https://osu.ppy.sh/b/52?m=3", "osu://b/52" }
+                .All(s => BeatmapTarget.Parse(s) == new BeatmapTarget(0, 52)), "difficulty links keep the BID separate from the SID");
+        check(new[] { "Camellia", "12345 Remix", "光 + 4K", "SID", "stars>=5" }.All(s => BeatmapTarget.Parse(s) == null),
+            "ordinary names and search terms are not IDs");
+        static bool Invalid(string text)
+        {
+            try { BeatmapTarget.Parse(text); return false; }
+            catch (FormatException) { return true; }
+        }
+        check(new[] { "0", "2147483648", "https://osu.ppy.sh/users/12345", "https://osu.ppy.sh.example.org/beatmapsets/12345",
+            "https://osu.ppy.sh/beatmapsets/12345#mania/oops" }.All(Invalid), "invalid IDs and unrelated URLs cannot select a set");
+
+        var set = await account.LookupBeatmap(new(12345), default);
+        check(!set.More && set.Maps.Select(m => m.Id).SequenceEqual([51, 52]) &&
+            set.Maps.All(m => m.Set == 12345 && m.Source == OsuAccount.Source), "exact set keeps official order and excludes other modes");
+        var pinned = await account.LookupBeatmap(new(12345, 52), default);
+        var single = await account.LookupBeatmap(new(0, 52), default);
+        check(pinned.Maps.Single() is { Id: 52, Set: 12345, Keys: 7 } &&
+            single.Maps.Single() is { Id: 52, Set: 12345, Title: "Exact Match", Mapper: "Mapper" },
+            "set fragment and standalone difficulty link both include the parent metadata");
+        var wrong = await account.LookupBeatmap(new(12345, 50), default);
+        var missing = await account.LookupBeatmap(new(99999), default);
+        check(wrong.Maps.Count == 0 && !wrong.More && missing.Maps.Count == 0 && !missing.More,
+            "non-mania and unknown targets do not broaden the search");
+        server.Fixture = _ => """{"id":12346,"beatmaps":[{"id":52,"mode":"mania"}]}""";
+        try { await account.LookupBeatmap(new(12345), default); throw new Exception("wrong set accepted"); }
+        catch (InvalidDataException) { check(true, "different set returned by the API is rejected"); }
+        finally { server.Fixture = null; }
     }
 }

@@ -47,20 +47,22 @@ internal static class ReplayRecording
         public void Report(double value) => progress.Report(value * .99);
     }
 
-    internal static async Task<string> Export(string exe, ReplayTimeline timeline, ReplayOptions options, string? audio,
+    // A cover-only job has no encoder and shares the same atomic folder commit.
+    internal static async Task<string> Export(string? exe, ReplayTimeline timeline, ReplayOptions options, string? audio,
         string path, ReplayCoverStyle style, IProgress<double>? progress, CancellationToken ct,
         IProgress<VideoEncoder>? selected = null, string? hits = null)
     {
         ct.ThrowIfCancellationRequested();
         path = Target(path);
-        // Keep the staging directory on the same volume so one rename publishes all three files.
+        // Keep the staging directory on the same volume so one rename publishes all files.
         string staging = Path.Combine(Path.GetDirectoryName(path)!, $".mania-{Guid.NewGuid():N}.part");
         Directory.CreateDirectory(staging);
         string destination;
         try
         {
-            await ReplayVideo.Export(exe, timeline, options, audio, Path.Combine(staging, "回放.mp4"),
-                progress == null ? null : new VideoProgress(progress), ct, selected, hits).ConfigureAwait(false);
+            if (exe != null)
+                await ReplayVideo.Export(exe, timeline, options, audio, Path.Combine(staging, "回放.mp4"),
+                    progress == null ? null : new VideoProgress(progress), ct, selected, hits).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             ReplayCover.Save(timeline, options, style, staging, ct);
             while (true)

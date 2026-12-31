@@ -188,7 +188,7 @@ static class OsuUiTests
                         check(Has(window, "7K") && Has(window, "4K"), "practice view separates key counts");
                         string previous = server.SearchQuery;
                         Click(window, "官网搜谱");
-                        await Wait(window, "在 osu! 官网搜索谱面");
+                        await Wait(window, "歌名、曲师、谱师、SID 或谱面链接");
                         var wall = Tree(window).OfType<Grid>().Single(g => g.Name == "SearchCoverWall");
                         check(wall.Visibility == Visibility.Visible && !wall.IsHitTestVisible, "home background leaves search controls interactive");
                         var field = Tree(window).OfType<TextBox>().Single();
@@ -212,6 +212,30 @@ static class OsuUiTests
                         int Titles(string title) => Tree(window).OfType<TextBlock>().Count(t => t.Text == title);
                         for (int i = 0; i < 100 && Titles("Daybreak") < 2; i++) await Task.Delay(20);
                         check(!Has(window, "加载更多") && Titles("Daybreak") == 2, "official search follows its own cursor");
+                        field.Text = "  12345  ";
+                        Click(window, "搜索");
+                        await Wait(window, "Exact Match");
+                        check(Titles("Exact Match") == 2 && Has(window, "Light   ·   4K") && Has(window, "Heavy   ·   7K") &&
+                            !Has(window, "Standard") && !Has(window, "加载更多"), "numeric SID lists only the set's mania difficulties");
+                        field.Text = "https://osu.ppy.sh/beatmapsets/12345#mania/52";
+                        Click(window, "搜索");
+                        await Wait(window, "Heavy   ·   7K");
+                        check(Titles("Exact Match") == 1 && !Has(window, "Light   ·   4K") && !Has(window, "加载更多"),
+                            "a shared difficulty URL selects just that difficulty");
+                        field.Text = "99999";
+                        Click(window, "搜索");
+                        await Wait(window, "没有找到");
+                        check(!Has(window, "重试") && !Has(window, "详情") && server.SearchQuery == "dawn + 光",
+                            "a missing SID never falls back to keyword search");
+                        field.Text = "12345 Remix";
+                        Click(window, "搜索");
+                        await Wait(window, "Daybreak");
+                        check(server.SearchQuery == "12345 Remix" && Has(window, "加载更多"),
+                            "a name starting with digits still starts a fresh keyword search");
+                        field.Text = "\"12345\"";
+                        Click(window, "搜索");
+                        await Wait(window, "Daybreak");
+                        check(server.SearchQuery == "12345" && Has(window, "加载更多"), "quoted numeric titles use the original keyword API");
                         field.Clear();
                         check(wall.Visibility == Visibility.Visible, "clearing search restores the background");
                         check(!Has(window, "Daybreak") && !Has(window, "详情") && !Has(window, "没有匹配"),

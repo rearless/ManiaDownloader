@@ -2,7 +2,7 @@ using SkiaSharp;
 
 namespace Mania;
 
-internal enum ReplayCoverStyle { Prism, Glow }
+internal enum ReplayCoverStyle { Prism, Glow, Plain }
 
 // Both the export dialog and the PNGs use this layout. Coordinates are in a
 // 378-unit-high frame. The 4:3 version crops only the illustration, never the type.
@@ -57,6 +57,11 @@ internal sealed class ReplayCover
 
     internal static SKBitmap Render(ReplayTimeline timeline, ReplayOptions options, ReplayCoverStyle style, SKImage? background, int width)
     {
+        if (style == ReplayCoverStyle.Plain)
+        {
+            if (background == null) throw new InvalidDataException("谱面没有可用的背景图，无法导出纯封面。");
+            return ReplayCanvas.LoadCover(background, width, 1080, transparent: true);
+        }
         var art = ReplayCanvas.LoadCover(background, width, 1080);
         try
         {

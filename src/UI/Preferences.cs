@@ -120,18 +120,19 @@ public partial class MainView
             startupTracker.IsChecked != config.PrefetchTrackerOnStartup ||
             concurrency.SelectedIndex + 1 != config.ConcurrentDownloads ||
             closeAction.SelectedIndex != (int)config.OnClose || checkUpdates.IsChecked != config.CheckUpdates || !panel.ValidColor ||
-            panel.DraftAppearance != config.Appearance || !panel.DraftHidden.SequenceEqual(config.HiddenSidebar));
+            panel.DraftAppearance != config.Appearance || !panel.DraftHidden.SequenceEqual(config.HiddenSidebar) ||
+            !panel.DraftPrimary.SequenceEqual(config.PrimarySidebar));
 
         panel.AddAppearance(config.Appearance, () =>
         {
             ApplyAppearance(this, panel.DraftAppearance);
             UpdateDraft();
         });
-        panel.AddSidebar(config.HiddenSidebar, sidebarItems.Where(item => item.Page is not (SearchPage or 6))
+        panel.AddSidebar(config.HiddenSidebar, config.PrimarySidebar, sidebarItems.Where(item => item.Page is not (SearchPage or 6))
             .Select(item => (item.Key, titles[item.Page], item.Page is 4 or 5))
             .Append(("launch", "启动游戏", true)), () =>
         {
-            Navigation(panel.DraftHidden);
+            Navigation(panel.DraftHidden, panel.DraftPrimary);
             UpdateDraft();
         });
         source.SelectionChanged += (_, _) => UpdateDraft();
@@ -163,6 +164,7 @@ public partial class MainView
                 return;
             }
             var personalized = vm.Config with { Appearance = panel.DraftAppearance, HiddenSidebar = panel.DraftHidden,
+                PrimarySidebar = panel.DraftPrimary,
                 PrefetchTracker = prefetchTracker.IsChecked == true,
                 PrefetchTrackerOnStartup = startupTracker.IsChecked == true,
                 DeleteImportedPacks = deletePacks.IsChecked == true,
@@ -262,7 +264,8 @@ public partial class MainView
             shell.Children.Remove(panel);
             workspace.IsEnabled = true;
             ApplyAppearance(this, vm.Config.Appearance);
-            if (!panel.DraftHidden.SequenceEqual(vm.Config.HiddenSidebar) || config.Game != vm.Config.Game)
+            if (!panel.DraftHidden.SequenceEqual(vm.Config.HiddenSidebar) ||
+                !panel.DraftPrimary.SequenceEqual(vm.Config.PrimarySidebar) || config.Game != vm.Config.Game)
                 Navigation();
             if (previousFocus is UIElement { IsVisible: true } target) target.Focus();
             else if (nav.Content is FrameworkElement links) links.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));

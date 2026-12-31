@@ -54,14 +54,18 @@ internal sealed partial class ReplayCanvas
         return SKImage.FromBitmap(art);
     }
 
-    internal static SKBitmap LoadCover(SKImage? art, int width, int height)
+    internal static SKBitmap LoadCover(SKImage? art, int width, int height, bool transparent = false)
     {
-        var bg = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Opaque);
+        var bg = new SKBitmap(width, height, SKColorType.Bgra8888, transparent ? SKAlphaType.Premul : SKAlphaType.Opaque);
         using var b = new SKCanvas(bg);
-        using var gradient = SKShader.CreateLinearGradient(new(0, 0), new(width, height),
-            [new(36, 27, 67), new(16, 16, 33), new(18, 45, 64)], null, SKShaderTileMode.Clamp);
-        using var brush = new SKPaint { Shader = gradient };
-        b.DrawPaint(brush);
+        if (transparent) b.Clear(SKColors.Transparent);
+        else
+        {
+            using var gradient = SKShader.CreateLinearGradient(new(0, 0), new(width, height),
+                [new(36, 27, 67), new(16, 16, 33), new(18, 45, 64)], null, SKShaderTileMode.Clamp);
+            using var brush = new SKPaint { Shader = gradient };
+            b.DrawPaint(brush);
+        }
         if (art != null)
         {
             float scale = Math.Max((float)width / art.Width, (float)height / art.Height);

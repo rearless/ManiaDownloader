@@ -4,6 +4,17 @@ static class ReplayJudgeTests
 {
     public static void Run(Store store, Action<bool, string> check)
     {
+        var oneMiss = new ManiaAccuracy(60, 0, 0, 0, 0, 1);
+        var allGreat = new ManiaAccuracy(0, 61, 0, 0, 0, 0);
+        check(oneMiss.Lazer == allGreat.Lazer && oneMiss.Stable == 60d / 61 && allGreat.Stable == 1 &&
+              ManiaAccuracy.StableRange(oneMiss.Lazer) == (oneMiss.Stable, allGreat.Stable),
+            "identical lazer accuracy can yield either endpoint of the stable range");
+        check(ManiaAccuracy.StableRange(.90) == (.90, .915) && ManiaAccuracy.StableRange(.99) == (.99, 1d),
+            "stable accuracy scales up to the 100% ceiling");
+        var large = new ManiaAccuracy(int.MaxValue, int.MaxValue, 0, 0, 0, int.MaxValue);
+        check(large.Total == 3L * int.MaxValue && large.Stable == 2d / 3 && large.Lazer == 605d / 915,
+            "large judgement totals and weights avoid integer overflow");
+
         // No recorded grades, combo or score to guide these reconstructions.
         ReplayJudge Play(Note[] notes, KeyState[] frames, double od = 5, ReplayRules mode = ReplayRules.Lazer)
         {

@@ -6,6 +6,7 @@ namespace Mania;
 internal enum ReplayLayout { Classic, Modern, Analysis, Track, Immersive }
 internal enum VideoEncoder { Auto, NVENC, QSV, AMF, CPU }
 internal enum ReplayAccuracy { Auto, Stable, Lazer }
+internal enum ReplayCountStyle { List, Grid, RollingGrid }
 
 [Flags]
 internal enum ReplayPart
@@ -46,6 +47,7 @@ internal sealed record ReplayPresentation
     public bool BarNotes { get => barNotes ?? Layout == ReplayLayout.Classic; init => barNotes = value; }
     public ImmutableDictionary<ReplayPart, ReplayPlacement> Positions { get; init; } = ImmutableDictionary<ReplayPart, ReplayPlacement>.Empty;
     public ReplayAccuracy Accuracy { get; init; }
+    public ReplayCountStyle CountStyle { get; init; }
     public bool Hitsounds { get; init; } = true;
     public int MusicVolume { get; init; } = 100;
     public int HitVolume { get; init; } = 100;
@@ -61,7 +63,7 @@ internal sealed record ReplayPresentation
     internal bool Valid => Enum.IsDefined(Layout) && (Parts & ~ReplayPart.All) == 0 &&
         Positions != null && Positions.All(p => p.Value.Valid && (p.Key == ReplayPart.Track ||
             int.IsPow2((int)p.Key) && (p.Key & (ReplayPart.All & ~ReplayPart.Track)) != 0)) &&
-        Enum.IsDefined(Encoder) && Enum.IsDefined(Accuracy) &&
+        Enum.IsDefined(Encoder) && Enum.IsDefined(Accuracy) && Enum.IsDefined(CountStyle) &&
         MusicVolume is >= 0 and <= 100 && HitVolume is >= 0 and <= 100 && AudioDelay is >= -1000 and <= 1000 &&
         Mbps is >= 0 and <= 200 && Brightness is >= -1 and <= 100 && ScrollSpeed is 0 or >= 1 and <= 40 &&
         LaneTransparency is >= 0 and <= 100 && HudTransparency is >= 0 and <= 100 &&

@@ -288,6 +288,8 @@ public record Settings
 {
     public Appearance Appearance { get; set; } = new();
     public string[] HiddenSidebar { get; set; } = [];
+    public static string[] DefaultPrimarySidebar => ["filters", "queue", "favorites", "accuracy", "replay", "tracker"];
+    public string[] PrimarySidebar { get; set; } = DefaultPrimarySidebar;
     public int PreferredKeys { get; set; } = 7;
     public string Game { get; set; } = "";
     public string DataFolder { get; set; } = "";
@@ -322,6 +324,7 @@ public record Settings
     {
         Appearance ??= new();
         HiddenSidebar ??= [];
+        PrimarySidebar ??= DefaultPrimarySidebar;
         if (Game == "")
             Game = new[] { "current/osu!.exe", "osu!.exe" }.Select(p => Path.GetFullPath(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "osulazer", p))).FirstOrDefault(File.Exists) ?? "";
         if (DataFolder == "")

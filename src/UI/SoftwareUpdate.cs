@@ -13,35 +13,40 @@ public partial class MainView
     bool installingUpdate, checkedUpdates;
     string updateError = "";
     int updatePercent;
-    Button? updateShortcut;
-    Action? refreshUpdateCard;
+    Action? refreshUpdateShortcut, refreshUpdateCard;
 
-    Button UpdateShortcut()
+    Button UpdateShortcut(out StackPanel details)
     {
-        updateShortcut = Flat("", () =>
+        var updateShortcut = Flat("", () =>
         {
             if (bulkStop != null) return;
             SettingsPage(PreferenceTab.Updates);
             if (availableUpdate == null && updateStop == null) _ = CheckUpdates();
         });
-        updateShortcut.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        updateShortcut.HorizontalContentAlignment = HorizontalAlignment.Left;
+        updateShortcut.Padding = M(13, 0, 7);
+        updateShortcut.ClipToBounds = true;
         updateShortcut.Height = 30;
-        RefreshUpdate();
+        var icon = SidebarIcon("\uE895", 15, Muted);
+        var label = T("", 12, Muted, true);
+        details = Row(label, T($"v{App.ProductVersion}", 12, Muted).Space(12)).Space(12);
+        updateShortcut.Content = Row(icon, details);
+        refreshUpdateShortcut = () =>
+        {
+            var action = pendingUpdate != null ? "重启更新" : availableUpdate == null ? "检查更新"
+                : updateStop != null ? $"下载 {updatePercent}%" : "发现新版";
+            icon.Foreground = label.Foreground = B(availableUpdate == null ? Muted : Pink);
+            label.Text = action;
+            updateShortcut.ToolTip = availableUpdate == null ? $"{action} · v{App.ProductVersion}" : $"可更新至 {availableUpdate.Version}";
+            AutomationProperties.SetName(updateShortcut, action);
+        };
+        refreshUpdateShortcut();
         return updateShortcut;
     }
 
     void RefreshUpdate()
     {
-        if (updateShortcut != null)
-        {
-            var action = pendingUpdate != null ? "重启更新" : availableUpdate == null ? "检查更新"
-                : updateStop != null ? $"下载 {updatePercent}%" : "发现新版";
-            var tone = availableUpdate == null ? Muted : Pink;
-            updateShortcut.Content = Dock(T($"v{App.ProductVersion}", 12, Muted),
-                Row(I("\uE895", 13, tone), T(action, 12, tone, true).Space(5)));
-            updateShortcut.ToolTip = availableUpdate == null ? "软件更新" : $"可更新至 {availableUpdate.Version}";
-            AutomationProperties.SetName(updateShortcut, action);
-        }
+        refreshUpdateShortcut?.Invoke();
         refreshUpdateCard?.Invoke();
     }
 

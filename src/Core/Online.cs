@@ -93,16 +93,35 @@ public static class Net
             finally { turn.Release(); }
         }
     }
-    public static async Task<byte[]> Fetch(string url, string key, CancellationToken ct, bool image = false, int cost = 1,
+    internal static bool TransientFailure(Exception e) => e is OperationCanceledException
+        or HttpRequestException { HttpRequestError: HttpRequestError.ConnectionError or HttpRequestError.ResponseEnded }
+        or HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError, InnerException: IOException }
+        or HttpIOException { HttpRequestError: HttpRequestError.ResponseEnded };
+
+    enum RequestKind { Standard, Image, TrackerSearch, Player }
+
+    public static Task<byte[]> Fetch(string url, string key, CancellationToken ct, bool image = false, int cost = 1,
         bool trackerSearch = false, Action<ReadOnlyMemory<byte>>? onPause = null, bool retry = true)
+        => FetchCore(http, url, key, ct, image ? RequestKind.Image : trackerSearch ? RequestKind.TrackerSearch : RequestKind.Standard,
+            cost, onPause, retry);
+
+    internal static Task<byte[]> FetchPlayer(string url, string key, CancellationToken ct, HttpClient? client = null)
+        => FetchCore(client ?? http, url, key, ct, RequestKind.Player);
+
+    static async Task<byte[]> FetchCore(HttpClient client, string url, string key, CancellationToken ct, RequestKind kind,
+        int cost = 1, Action<ReadOnlyMemory<byte>>? onPause = null, bool retry = true)
     {
+        bool image = kind == RequestKind.Image;
         var gate = key.Length > 0 ? tracker : image ? covers : search;
-        int spacing = image ? 350 : trackerSearch ? 500 : key == "" ? 780 : 1150;
+        int spacing = image ? 350 : kind == RequestKind.TrackerSearch ? 500 : key == "" ? 780 : 1150;
         if (key.Length > 0 && (cost is < 1 or > 50)) throw new ArgumentOutOfRangeException(nameof(cost));
         for (int i = 0; ; i++)
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, url);
-            if (trackerSearch)
+            // Share one HTTP/2 connection across the profile and its three sections.
+            // Fall back to HTTP/1.1 on the second player attempt.
+            bool firstPlayerAttempt = kind == RequestKind.Player && i == 0;
+            if (kind == RequestKind.TrackerSearch || firstPlayerAttempt)
             {
                 req.Version = HttpVersion.Version20;
                 req.VersionPolicy = HttpVersionPolicy.RequestVersionOrLower;
@@ -111,25 +130,36 @@ public static class Net
             if (key != "")
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
             await gate.Wait(spacing, key == "" ? 0 : cost, ct).ConfigureAwait(false);
-            using var response = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-            if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
+            try
             {
-                var wait = response.Headers.RetryAfter?.Delta ?? (response.Headers.RetryAfter?.Date - DateTimeOffset.UtcNow) ?? TimeSpan.FromSeconds(10);
-                if (wait < TimeSpan.FromSeconds(1))
-                    wait = TimeSpan.FromSeconds(1);
-                gate.BackOff(Environment.TickCount64 + (long)Math.Ceiling(wait.TotalMilliseconds));
-                if (!retry || i >= 1 || wait.TotalSeconds > (key.Length > 0 ? 65 : 30))
-                    throw new IOException($"服务限流，请在 {Math.Ceiling(wait.TotalSeconds)} 秒后再试");
-                await Task.Delay(wait, ct);
-                continue;
+                // Start the network deadline only after the shared rate limiter admits us.
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                if (firstPlayerAttempt) timeout.CancelAfter(TimeSpan.FromSeconds(12));
+                using var response = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead,
+                    firstPlayerAttempt ? timeout.Token : ct).ConfigureAwait(false);
+                if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
+                {
+                    var wait = response.Headers.RetryAfter?.Delta ?? (response.Headers.RetryAfter?.Date - DateTimeOffset.UtcNow) ?? TimeSpan.FromSeconds(10);
+                    if (wait < TimeSpan.FromSeconds(1))
+                        wait = TimeSpan.FromSeconds(1);
+                    gate.BackOff(Environment.TickCount64 + (long)Math.Ceiling(wait.TotalMilliseconds));
+                    if (!retry || i >= 1 || wait.TotalSeconds > (key.Length > 0 ? 65 : 30))
+                        throw new IOException($"服务限流，请在 {Math.Ceiling(wait.TotalSeconds)} 秒后再试");
+                    await Task.Delay(wait, ct);
+                    continue;
+                }
+                if (response.StatusCode == HttpStatusCode.Unauthorized)
+                    throw new IOException("Mania Tracker 密钥无效或已被撤销");
+                response.EnsureSuccessStatusCode();
+                if (!firstPlayerAttempt) timeout.CancelAfter(22000);
+                using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
+                return await ReadBody(stream, image ? 3000000 : 12000000, timeout.Token, onPause);
             }
-            if (response.StatusCode == HttpStatusCode.Unauthorized)
-                throw new IOException("Mania Tracker 密钥无效或已被撤销");
-            response.EnsureSuccessStatusCode();
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(22000);
-            using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
-            return await ReadBody(stream, image ? 3000000 : 12000000, timeout.Token, onPause);
+            catch (Exception e) when (firstPlayerAttempt && !ct.IsCancellationRequested && (TransientFailure(e) ||
+                e is HttpRequestException { HttpRequestError: HttpRequestError.HttpProtocolError or HttpRequestError.VersionNegotiationError }))
+            {
+                // The next iteration reserves a fresh slot and shares the 429/503 retry budget.
+            }
         }
     }
 
@@ -222,17 +252,17 @@ public class DirectCatalog : ICatalog
             throw new InvalidDataException("公开目录返回格式已变化");
         return new(ParseSets(root, "公开目录"), root.GetArrayLength() == 100);
     }
-    internal static List<Chart> ParseSets(JsonElement root, string source)
+    internal static List<Chart> ParseSets(JsonElement root, string source) =>
+        root.EnumerateArray().SelectMany(s => ParseSet(s, source)).ToList();
+
+    internal static bool IsMania(JsonElement map) => map.Id("mode_int") == 3 || map.Text("mode") == "mania";
+
+    internal static IEnumerable<Chart> ParseSet(JsonElement s, string source)
     {
-        List<Chart> maps = [];
-        foreach (var s in root.EnumerateArray())
+        if (s.Id("id") <= 0) yield break;
         foreach (var m in s.Field("beatmaps").Items())
-        {
-            if (m.Id("mode_int") != 3 && m.Text("mode") != "mania" || m.Id("id") <= 0 || s.Id("id") <= 0)
-                continue;
-            maps.Add(ParseMap(s, m, source));
-        }
-        return maps;
+            if (IsMania(m) && m.Id("id") > 0)
+                yield return ParseMap(s, m, source);
     }
     internal static Chart ParseMap(JsonElement s, JsonElement m, string source)
     {
@@ -319,9 +349,7 @@ public partial class TrackerCatalog(string key, bool retry = true) : ICatalog
         Action<ReadOnlyMemory<byte>>? partial = preview == null || details ? null : OnPause;
         byte[] bytes;
         try { bytes = await FetchPage(url, key, token, partial); }
-        catch (Exception e) when (retry && !token.IsCancellationRequested && (e is OperationCanceledException ||
-            e is HttpRequestException { HttpRequestError: HttpRequestError.ConnectionError or HttpRequestError.ResponseEnded } ||
-            e is HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError, InnerException: IOException }))
+        catch (Exception e) when (retry && !token.IsCancellationRequested && Net.TransientFailure(e))
         {
             // Retry one timeout or dropped connection through the same rate limiter.
             await Task.Delay(500, token);

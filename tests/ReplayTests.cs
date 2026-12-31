@@ -112,7 +112,7 @@ static class ReplayTests
         var config = new Settings { OwnedFolder = dir, DataFolder = Path.Combine(dir, "empty") };
         var library = LibraryIndex.Scan(config, store, _ => { }, default);
         check(library.Replays.Length == 1 && ReplaySource.Find(library, replay.Header.Md5) == pack, "library pairs local .osr by raw map MD5");
-        using var source = ReplaySource.Open(pack, replay.Header.Md5, "", default);
+        using var source = ReplaySource.Open(pack, replay.Header.Md5, "", default, visuals: true);
         check(source.Chart.Id == 1234 && File.Exists(source.Audio), "matching difficulty and audio inside multi-difficulty archive");
         Duration length = TimeSpan.FromSeconds(10);
         check(SongPreview.StartPosition(source.Chart.PreviewTime, length).TotalMilliseconds == 1200 &&
@@ -293,6 +293,8 @@ static class ReplayTests
             restored.Parts == (old.Parts & ~ReplayPart.Score) && restored is { BarNotes: true, Brightness: 42, HitVolume: 36 } &&
             !saved.Contains("Layout"), "old preferences migrate once and preserve independent settings");
         check(!(visible with { Parts = (ReplayPart)(1 << 28) }).Valid, "reject unknown replay flags");
+        check(old.CountStyle == ReplayCountStyle.List && !(visible with { CountStyle = (ReplayCountStyle)99 }).Valid,
+            "old preferences retain the vertical list and unknown count styles are invalid");
         var placed = empty with { Parts = ReplayPart.Score, Positions = empty.Positions.Add(ReplayPart.Score, new(320, 180, 2)) };
         var restoredPosition = System.Text.Json.JsonSerializer.Deserialize<ReplayPresentation>(
             System.Text.Json.JsonSerializer.Serialize(placed))!;
@@ -385,6 +387,62 @@ static class ReplayTests
         check(t.Judge.Final.Counts.All(n => n == 1) && Left(ranked, 3200).SequenceEqual(previous) &&
             !Left(ranked, 3200, 0, 100).SequenceEqual(Left(canvas, 3200, 0, 100)) && Left(canvas, 999).SequenceEqual(start),
             "five standings fit above the six live counts and hiding them preserves all rows");
+
+        var grid = hud with { Parts = ReplayPart.Counts, CountStyle = ReplayCountStyle.Grid };
+        var rolling = grid with { CountStyle = ReplayCountStyle.RollingGrid };
+        using var direct = new ReplayCanvas(t, 1280, 720, options with { Presentation = grid });
+        using var animated = new ReplayCanvas(t, 1280, 720, options with { Presentation = rolling });
+        var regions = new List<ReplayRegion>();
+        direct.Draw(0, regions);
+        var panel = regions.Single();
+        check(panel.Part == ReplayPart.Counts && panel.Width > panel.Height && panel.Position.X > 640,
+            "two rows of counts share one draggable region on the right");
+
+        // Read just the digits, excluding the fading grade labels.
+        byte[] Number(ReplayCanvas surface, int time, int grade, int width = 60)
+        {
+            // All fixtures below start with a hit at 1000 ms and have a 1400 ms lead-in.
+            surface.Draw(time - t.Start);
+            int x = (int)panel.Position.X + (grade % 3 - 1) * 60 - 30;
+            int y = (int)panel.Position.Y + grade / 3 * 52 - 31;
+            var result = new byte[25 * width * 4];
+            for (int row = 0; row < 25; row++)
+                System.Runtime.InteropServices.Marshal.Copy(surface.Pixels + (y + row) * surface.Stride + x * 4,
+                    result, row * width * 4, width * 4);
+            return result;
+        }
+        var zero = Number(direct, 999, 0);
+        var one = Number(direct, 1000, 0);
+        foreach (var hit in t.Judge.Events)
+        {
+            var mid = Number(animated, hit.Time + 40, hit.Grade);
+            check(Number(direct, hit.Time - 1, hit.Grade).SequenceEqual(zero) &&
+                Number(direct, hit.Time, hit.Grade).SequenceEqual(one) &&
+                !mid.SequenceEqual(zero) && !mid.SequenceEqual(one) &&
+                Number(animated, hit.Time + 150, hit.Grade).SequenceEqual(one) &&
+                Number(animated, hit.Time + 40, hit.Grade).SequenceEqual(mid),
+                $"grid cell {hit.Grade} updates directly or rolls to the same count and rewinds deterministically");
+        }
+        var run = new ReplayTimeline(taps with { Notes = [
+            .. Enumerable.Range(0, 10).Select(i => new Note(1000 + i * 200, 0, 1000 + i * 200)),
+            new(3000, 0, 3000), new(3000, 1, 3000), new(3040, 2, 3040)] }, null);
+        using var fast = new ReplayCanvas(run, 1280, 720, options with { Presentation = rolling });
+        using var reference = new ReplayCanvas(run, 1280, 720, options with { Presentation = grid });
+        check(!Number(fast, 2840, 0).SequenceEqual(Number(reference, 2800, 0)) &&
+            Number(fast, 2950, 0).SequenceEqual(Number(reference, 2800, 0)) &&
+            Number(fast, 3060, 0, 30).SequenceEqual(Number(reference, 2800, 0, 30)) &&
+            run.Judge.Final.Max == 13 && Number(fast, 3180, 0).SequenceEqual(Number(reference, 3180, 0)),
+            "rolling counts carry from 9 to 10 and keep the tens digit still through a chord and a rapid tap");
+        fast.CountPreviewAge = 0;
+        var firstFrame = Number(fast, 3060, 0);
+        fast.CountPreviewAge = ReplayCanvas.CountRollMs;
+        var lastFrame = Number(fast, 3060, 0);
+        check(!firstFrame.SequenceEqual(lastFrame) && lastFrame.SequenceEqual(Number(reference, 3060, 0)),
+            "the editor animates a frozen sample and stops with the full count visible");
+        var dt = new ReplayTimeline(taps, input with { Rate = 1.5 });
+        using var faster = new ReplayCanvas(dt, 1280, 720, options with { Presentation = rolling });
+        check(Number(faster, 1040, 0).SequenceEqual(Number(animated, 1040, 0)) &&
+            Number(faster, 1140, 0).SequenceEqual(one), "DT keeps the same real-time digit animation");
     }
 
     static void CheckJudgement(ReplaySource source, Osr replay, Action<bool,string> check)
@@ -466,6 +524,15 @@ static class ReplayTests
         check(ReplayCover.Grade(auto, 1) == "AUTO" && ReplayCover.Grade(replay, 1) == "SS" &&
             ReplayCover.Grade(replay, .999999) == "S" && ReplayCover.Grade(replay, .95) == "A",
             "cover distinguishes autoplay and evaluates the grade before display rounding");
+        using var background = ReplayCanvas.DecodeBackground(replay);
+        foreach (int width in new[] { 1920, 1440 })
+        {
+            using var original = ReplayCanvas.LoadCover(background, width, 1080);
+            using var plain = ReplayCover.Render(replay, new() { Presentation = new() { Brightness = 0 } },
+                ReplayCoverStyle.Plain, background, width);
+            check(background != null && plain.GetPixelSpan().SequenceEqual(original.GetPixelSpan()),
+                $"plain {width}x1080 cover preserves the cropped artwork without dimming or overlays");
+        }
         using var prism = ReplayCover.Render(special, new(), ReplayCoverStyle.Prism, null, 1440);
         using var glow = ReplayCover.Render(special, new(), ReplayCoverStyle.Glow, null, 1440);
         check(prism.GetPixel(1200, 50) == glow.GetPixel(1200, 50) &&
@@ -540,10 +607,10 @@ static class ReplayTests
                         Click("更多功能");
                         Click("回放录制");
                         var view = window.ReplayView!;
-                        async Task<string> ExportRecording(string name)
+                        async Task<string> ExportRecording(string name, ReplayCoverStyle style = ReplayCoverStyle.Prism)
                         {
                             string folder = Path.Combine(store.Root, name);
-                            await view.ExportTo(folder);
+                            await view.ExportTo(folder, style);
                             string video = Path.Combine(folder, "回放.mp4");
                             check(File.Exists(video) && new FileInfo(video).Length > 1000 &&
                                 Directory.EnumerateFileSystemEntries(folder).Count() == 3,
@@ -665,6 +732,14 @@ static class ReplayTests
                                 !before.SequenceEqual(SamplePixels(dialog)), "empty customizer has a working example and track shortcut");
                             ChooseButton(dialog, "恢复默认");
                             check(before.SequenceEqual(SamplePixels(dialog)), "reset visibly restores the defaults");
+                            ChooseButton(dialog, "双排直显");
+                            var grid = SamplePixels(dialog);
+                            ChooseButton(dialog, "双排滚动");
+                            check(!before.SequenceEqual(grid) && !grid.SequenceEqual(SamplePixels(dialog)),
+                                "both grid styles update the example preview");
+                            ChooseButton(dialog, "游玩");
+                            check(grid.SequenceEqual(SamplePixels(dialog)), "the stationary preview shows the settled digits");
+                            CaptureDialog(dialog, "count-styles");
                             TogglePart(dialog, "分数");
                             ChooseButton(dialog, "取消");
                         });
@@ -740,6 +815,7 @@ static class ReplayTests
                             var editor = Tree(dialog).OfType<ReplayEditor>().Single();
                             ReplayRegion Find(ReplayPart part) => editor.Regions.Single(r => r.Part == part);
                             var stats = Find(ReplayPart.Counts);
+                            check(stats.Height > stats.Width, "cancelling a grid selection preserves the list");
                             var box = editor.Bounds(stats);
                             var center = new Point(box.X + box.Width / 2, box.Y + box.Height / 2);
                             var target = center + new Vector(box.Width * .15, -box.Height * .72);
@@ -776,11 +852,16 @@ static class ReplayTests
                             check(editor.Regions.All(r => r.Part != ReplayPart.Counts), "hidden layers no longer capture the pointer");
                             TogglePart(dialog, "判定次数");
                             check(Find(ReplayPart.Counts).Position == resized.Position, "re-enabling a layer restores its position");
+                            ChooseButton(dialog, "双排滚动");
+                            var grid = Find(ReplayPart.Counts);
+                            check(grid.Position == resized.Position && grid.Width > grid.Height,
+                                "changing count style preserves the custom position and updates the selection bounds");
                             ChooseButton(dialog, "应用");
                         });
                         var chosen = store.Read("replay-presentation-v1", new ReplayPresentation());
                         var selected = ReplayPart.Default | ReplayPart.Offsets | ReplayPart.Song | ReplayPart.Density;
                         check(chosen.Parts == (selected & ~(ReplayPart.Score | ReplayPart.Intro)) &&
+                            chosen.CountStyle == ReplayCountStyle.RollingGrid &&
                             Math.Abs(chosen.Positions[ReplayPart.Counts].Scale - 1.4) < .001 &&
                             Math.Abs(playhead.Value - SkinTests.FrameTime) < 1 &&
                             Math.Abs(playhead.Maximum - (view.Current.Duration - view.Current.Intro)) < 1,
@@ -788,14 +869,17 @@ static class ReplayTests
                         Customize(dialog =>
                         {
                             var editor = Tree(dialog).OfType<ReplayEditor>().Single();
-                            check(editor.Regions.Single(r => r.Part == ReplayPart.Counts).Position == chosen.Positions[ReplayPart.Counts],
-                                "editor restores saved positions on reopen");
+                            var restoredGrid = editor.Regions.Single(r => r.Part == ReplayPart.Counts);
+                            check(restoredGrid.Position == chosen.Positions[ReplayPart.Counts] && restoredGrid.Width > restoredGrid.Height,
+                                "editor restores saved count style and positions on reopen");
+                            ChooseButton(dialog, "竖排列表");
                             ChooseButton(dialog, "全部复位");
                             check(editor.Regions.Single(r => r.Part == ReplayPart.Counts).Position.Scale == 1,
                                 "reset all restores all automatic placements");
                             ChooseButton(dialog, "取消");
                         });
-                        check(store.Read("replay-presentation-v1", new ReplayPresentation()).Positions.Count == 1,
+                        check(store.Read("replay-presentation-v1", new ReplayPresentation()) is
+                            { Positions.Count: 1, CountStyle: ReplayCountStyle.RollingGrid },
                             "cancel discards layout edits");
                         Customize(dialog =>
                         {
@@ -907,7 +991,7 @@ static class ReplayTests
                         Select(names[0]);
                         await WaitForSkin(names[0]);
                         await Capture("skin-a");
-                        var videoA = ExportRecording("skin-a");
+                        var videoA = ExportRecording("skin-a", ReplayCoverStyle.Plain);
                         check(!Control("清空等待").IsEnabled, "running export alone cannot clear waiting jobs");
                         Select(names[1]);
                         await WaitForSkin(names[1]);
@@ -942,7 +1026,7 @@ static class ReplayTests
                         await Capture("skin-seven");
                         await ExportRecording("skin-seven");
                         var analysis = ReplayPart.Track | ReplayPart.Analysis | ReplayPart.Song | ReplayPart.Counts | ReplayPart.Combo;
-                        view.ChangePresentation(playback with { Parts = analysis, Encoder = VideoEncoder.CPU,
+                        view.ChangePresentation(playback with { Parts = analysis, Encoder = VideoEncoder.CPU, CountStyle = ReplayCountStyle.RollingGrid,
                             Positions = playback.Positions.Add(ReplayPart.Track, new(485, 375, .8f))
                                 .Add(ReplayPart.Counts, new(112, 255, 1.12f)).Add(ReplayPart.Combo, new(755, 120, 1.4f)) });
                         check(Math.Abs(playhead.Value - SkinTests.FrameTime) < 1 &&
@@ -999,6 +1083,26 @@ static class ReplayTests
                             var pixels = new byte[saved.ByteCount];
                             expectedPreview!.CopyPixels(pixels, saved.RowBytes, 0);
                             check(saved.GetPixelSpan().SequenceEqual(pixels), "glow PNG matches the selected cover preview pixel for pixel");
+                        }
+                        Customize(dialog =>
+                        {
+                            ChooseButton(dialog, "纯封面");
+                            CaptureDialog(dialog, "plain");
+                            Tree(dialog).OfType<TextBox>().Single().Text = "artwork";
+                            ChooseButton(dialog, "仅导出封面");
+                        }, "导出录制");
+                        await WaitFor(() => !view.Exporting);
+                        string artwork = Path.Combine(store.Root, "artwork");
+                        check(Directory.EnumerateFileSystemEntries(artwork).Count() == 2 &&
+                            Control("打开目录").ToolTip as string == artwork, "cover-only export creates a separate two-file folder");
+                        foreach (var (file, width) in new[] { ("封面-16x9.png", 1920), ("封面-4x3.png", 1440) })
+                        {
+                            using var crop = ReplayCanvas.LoadCover(view.Current!, width, 1080);
+                            using var standalone = SkiaSharp.SKBitmap.Decode(Path.Combine(artwork, file));
+                            using var bundled = SkiaSharp.SKBitmap.Decode(Path.Combine(store.Root, "skin-a", file));
+                            check(standalone.GetPixelSpan().SequenceEqual(crop.GetPixelSpan()) &&
+                                bundled.GetPixelSpan().SequenceEqual(crop.GetPixelSpan()),
+                                $"{file} contains just the original crop with and without video");
                         }
                         string exe = ReplayVideo.Locate()!;
                         string old = Path.Combine(store.Root, "old.mp4");

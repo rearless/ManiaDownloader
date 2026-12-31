@@ -5,7 +5,11 @@ namespace Mania;
 internal sealed partial class ReplayCanvas
 {
     static readonly string[] GradeValues = ["320", "300", "200", "100", "50", "0"];
+    static readonly string[] Digits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
     static readonly SKColor HudHeading = new(213, 212, 230);
+    internal const int CountRollMs = 140;
+    // The layout editor can replay the last change while the rest of the sample stays still.
+    internal double? CountPreviewAge { get; set; }
 
     void DrawHud(LiveScore score, float progress, double now, double elapsed, int count)
     {
@@ -45,7 +49,11 @@ internal sealed partial class ReplayCanvas
             using var rankings = Place(ReplayPart.Standings, 26, top - 20, 226, 72 + timeline.Rivals.Length * 44);
             DrawStandings(score, 218, top);
         }
-        if (film.Shows(ReplayPart.Counts)) DrawLiveCounts(score);
+        if (film.Shows(ReplayPart.Counts))
+        {
+            if (film.CountStyle == ReplayCountStyle.List) DrawLiveCounts(score);
+            else DrawCountGrid(score, now);
+        }
         outlineText = false;
         if (film.Shows(ReplayPart.Meter)) DrawMeter(score, now);
     }
@@ -99,6 +107,77 @@ internal sealed partial class ReplayCanvas
             Right(GradeValues[i], gradeX, y, 21, Colors[i]);
             Right(counts[i].ToString("N0"), countX, y, 24, Light);
         }
+    }
+
+    void DrawCountGrid(LiveScore score, double now)
+    {
+        const float top = 472;
+        float center = showStats ? 128 : 1136;
+        using var layer = Place(ReplayPart.Counts, center - 102, top, 204, 120);
+        Rect(center - 102, top, 204, 120, new(8, 14, 24, 158), 16);
+
+        // Each recent hit contributes one step. Summing the unfinished fractions keeps
+        // chords and rapid taps continuous, even when drawing frames out of order.
+        if (CountPreviewAge is double previewAge && score.Judged > 0)
+            now = timeline.Judge.Events[score.Judged - 1].Time + previewAge * timeline.Rate;
+        Span<double> pending = [0, 0, 0, 0, 0, 0];
+        Span<float> highlight = [0, 0, 0, 0, 0, 0];
+        for (int i = score.Judged - 1; i >= 0; i--)
+        {
+            var hit = timeline.Judge.Events[i];
+            double age = (now - hit.Time) / timeline.Rate;
+            if (age >= 500) break;
+            highlight[hit.Grade] = Math.Max(highlight[hit.Grade], (float)Math.Min(1, (500 - age) / 300));
+            if (film.CountStyle == ReplayCountStyle.RollingGrid && age < CountRollMs)
+            {
+                double remaining = 1 - age / CountRollMs;
+                pending[hit.Grade] += remaining * remaining;
+            }
+        }
+
+        var counts = score.Counts;
+        for (int i = 0; i < GradeValues.Length; i++)
+        {
+            float x = center + (i % 3 - 1) * 60, y = top + 24 + i / 3 * 52;
+            var active = i switch { 0 => SKColors.White, 1 => new SKColor(255, 185, 48), _ => Colors[i] };
+            float intensity = highlight[i];
+            byte Tint(byte channel) => (byte)(255 + (channel - 255) * intensity);
+            paint.Color = Overlay(new(Tint(active.Red), Tint(active.Green), Tint(active.Blue), (byte)(140 + 115 * intensity)));
+            font.Size = 12.5f;
+            g.DrawText(GradeValues[i], x, y, SKTextAlign.Center, font, paint);
+            DrawCountNumber(x, y + 25, counts[i] - pending[i]);
+        }
+    }
+
+    void DrawCountNumber(float x, float baseline, double value)
+    {
+        int whole = (int)value;
+        float progress = (float)(value - whole);
+        string from = whole.ToString(CultureInfo.InvariantCulture);
+        string to = progress > 0 ? (whole + 1).ToString(CultureInfo.InvariantCulture) : from;
+        // Align from the units digit and widen smoothly at 9 -> 10, 99 -> 100, etc.
+        float slots = from.Length + (to.Length - from.Length) * progress;
+        float advance = Math.Min(12, 54 / slots);
+        font.Size = advance * 1.6f;
+        paint.Color = Overlay(SKColors.White);
+        const float pitch = 25;
+        g.Save();
+        g.ClipRect(SKRect.Create(x - 30, baseline - 20, 60, pitch));
+        for (int place = 1; place <= to.Length; place++)
+        {
+            float cx = x + ((slots + 1) / 2 - place) * advance;
+            char old = place <= from.Length ? from[^place] : ' ';
+            char next = to[^place];
+            if (old == next)
+                g.DrawText(Digits[next - '0'], cx, baseline, SKTextAlign.Center, font, paint);
+            else
+            {
+                float y = baseline - pitch * progress;
+                if (old != ' ') g.DrawText(Digits[old - '0'], cx, y, SKTextAlign.Center, font, paint);
+                g.DrawText(Digits[next - '0'], cx, y + pitch, SKTextAlign.Center, font, paint);
+            }
+        }
+        g.Restore();
     }
 
     void DrawCombo(int combo, float y, float pulse)

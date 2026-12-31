@@ -103,7 +103,7 @@ internal sealed partial class ReplayPage : Grid, IDisposable
         options = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
         options.Children.Add(Row(speed, SkinButton().Space(6)).Space(0, 2, 6, 2));
         options.Children.Add(Row(resolution, frameRate.Space(6)).Space(0, 2, 0, 2));
-        export = Hot("导出录制", Save, "\uE74E").Tip("选择封面风格，导出 MP4 和 16:9、4:3 两张封面。");
+        export = Hot("导出录制", Save, "\uE74E").Tip("导出视频和两张封面，也可以单独保存 16:9 和 4:3 封面。");
         cancel = Btn("取消", () => operation?.Cancel());
         folder = Flat("打开目录", ShowFolder, "\uE8B7");
         message.TextWrapping = TextWrapping.Wrap;
@@ -152,7 +152,7 @@ internal sealed partial class ReplayPage : Grid, IDisposable
         };
         vm.Changed += LibraryChanged;
         RefreshList();
-        Notify(ffmpeg == null ? "未找到 FFmpeg，可指定 ffmpeg.exe 后导出" : "空格播放或暂停，左右方向键跳转 5 秒");
+        Notify(ffmpeg == null ? "可单独保存封面。导出视频需要指定 ffmpeg.exe。" : "空格播放或暂停，左右方向键跳转 5 秒");
         State();
     }
 
@@ -259,7 +259,7 @@ internal sealed partial class ReplayPage : Grid, IDisposable
         customize.IsEnabled = renderSettings.IsEnabled = idle;
         options.IsEnabled = idle;
         skinPanel.IsEnabled = idle;
-        export.IsEnabled = idle && loaded && ffmpeg != null;
+        export.IsEnabled = idle && loaded;
         export.Visibility = idle ? Visibility.Visible : Visibility.Collapsed;
         cancel.Visibility = idle ? Visibility.Collapsed : Visibility.Visible;
         folder.Visibility = idle && output != null ? Visibility.Visible : Visibility.Collapsed;
@@ -384,7 +384,7 @@ internal sealed partial class ReplayPage : Grid, IDisposable
             string notice = wave != null ? $"{data.Judge.Label} 重算   ·   空格播放   ·   F11 全屏" +
                 (settings.Presentation.Shows(ReplayPart.Results) ? "   ·   End 跳至结算" : "") :
                 error != null ? $"音频不可用，可重新选择  {error}" :
-                ffmpeg == null ? "未找到 FFmpeg，当前为静音预览" :
+                ffmpeg == null ? "未找到 FFmpeg，仍可静音预览和单独导出封面。" :
                 effects != null ? "当前只有键音。可点「选音频」添加音乐。" : "没有找到音频，可手选本地音频或导出静音视频";
             bool rewound = replay?.Rewound == true;
             Notify((skinNotice ?? "") + (rewound ? "回放中有时间回退，重叠段采用后一次按键。 " : "") + notice, wave == null || rewound || skinNotice != null);

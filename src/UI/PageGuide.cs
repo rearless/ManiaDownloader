@@ -193,7 +193,7 @@ public partial class MainView
     GuideStep[] GuideSteps(string key) => key switch
     {
         "search" => [
-            new("OfficialSearchBar", "搜索 osu! 官网", "输入歌名、曲师或谱师，按回车搜索。首次搜索需要连接 osu! 账号。要按键数、星数或键型选谱，打开「谱面筛选」。")
+            new("OfficialSearchBar", "搜索 osu! 官网", "输入歌名、曲师、谱师、SID 或官网谱面链接，按回车搜索。纯数字按 SID 查询，搜数字歌名请加英文双引号。首次搜索需要连接 osu! 账号。按键数、星数或键型选谱请打开「谱面筛选」。")
         ],
         "filters" => [
             new("PageActions", "选择谱面来源", vm.Osu.Connected
@@ -207,6 +207,10 @@ public partial class MainView
             new("PpSources", "选择推荐方式", "「本地推荐」会同步你的 osu! 成绩，在本机计算。想按玩家名查询，可以切换到 AlphaOSU。"),
             new("PpFilters", "找有机会刷新纪录的谱面", "选好键数和筛选范围，再点「查找 PP 图」。首次使用本地推荐可点「连接账号并查找」。"),
             new("PpList", "读懂推荐结果", "预测 PP 是这张图的预估表现分，期望涨幅还会考虑现有成绩。双击查看详情，勾选后可以批量下载。")
+        ],
+        "accuracy" => [
+            new("AccuracyEstimate", "只有 lazer ACC 时，先看范围", "输入结算页的百分比，例如 98.50。相同的 lazer ACC 可能有不同的 MAX 占比，因此 stable ACC 也可能不同。"),
+            new("AccuracyCounts", "用判定次数换算", "按结算页填写六项判定，空白按 0 次计算。也可以直接拖入一份 osu!mania 的 .osr 回放，自动填入判定并计算 stable ACC。")
         ],
         "queue" => [
             new("TaskList", "查看每组谱面的进度", "从「谱面搜索」或「谱面筛选」加入的任务会列在这里。同一谱面组的难度会合并显示。下载失败时可以重试或换源。"),
@@ -237,7 +241,7 @@ public partial class MainView
             new("PageActions", "保存常用筛选", "点「保存当前筛选」核对条件并命名，也可以点「导入预设」读取导出的 JSON 文件。同名预设会自动加序号。")
         ],
         "settings" => [
-            new("Categories", "按用途查找设置", "在「账号」管理官网授权和 Tracker 密钥，在「游戏目录」指定 lazer。想调整主题或隐藏不用的模块，打开「外观」或「侧栏管理」。"),
+            new("Categories", "按用途查找设置", "在「账号」管理官网授权和 Tracker 密钥，在「游戏目录」指定 lazer。「侧栏管理」能把常用页面放在主导航，把其他页面移入「更多功能」或隐藏。"),
             new("Body", "调整当前分类", "切换分类会保留正在编辑的内容。「常规」可以修改谱面筛选的数据源、启动扫描和自动导入等选项。"),
             new("Save", "保存更改", "点「保存设置」或按 Ctrl+S 应用修改。按 Esc 可返回原页面，有未保存的更改时会先询问。")
         ],
@@ -263,7 +267,7 @@ public partial class MainView
         "replay" => [
             new("LocalReplays", "载入一段回放", "点「扫描」查找本机记录，按曲名或玩家筛选。也可以把 .osr 拖入页面，缺少谱面时再补选 .osu 或 .osz。"),
             new("Playback", "预览和定位", "空格播放或暂停，F11 全屏，左右键跳转 5 秒。点「自定义画面」勾选要显示的内容。按 Ctrl+O 调整亮度、卷速、ACC 算法和导出音量。"),
-            new("ExportOptions", "导出视频和封面", "选好皮肤、分辨率和帧率后，点「导出录制」预览并选择封面风格。每个文件夹包含 MP4 和 16:9、4:3 两张封面。导出需要 FFmpeg，排队期间可以继续换谱。")
+            new("ExportOptions", "导出视频和封面", "点「导出录制」预览 16:9 和 4:3 封面。选「纯封面」只保留谱面原图。点「仅导出封面」保存两张图，或点「开始导出」同时保存 MP4 视频。导出视频需要 FFmpeg。")
         ],
         _ => []
     };

@@ -14,9 +14,8 @@ internal readonly record struct LiveScore(int Score, int Combo, int Best, double
     internal double AccuracyFor(ReplayAccuracy mode)
     {
         if (mode == ReplayAccuracy.Auto) return Accuracy;
-        if (Judged == 0) return 1;
-        double perfect = mode == ReplayAccuracy.Stable ? 300 : 305;
-        return (perfect * Max + 300d * Great + 200d * Good + 100d * Ok + 50d * Meh) / (perfect * Judged);
+        var hits = new ManiaAccuracy(Max, Great, Good, Ok, Meh, Miss);
+        return mode == ReplayAccuracy.Stable ? hits.Stable : hits.Lazer;
     }
 }
 
